@@ -2,6 +2,14 @@
 
 **Post-quantum encryption for files and messages.**
 
+[![CI](https://github.com/samkerrcode/afterq/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/samkerrcode/afterq/actions/workflows/ci.yml)
+[![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-red)](ROADMAP.md)
+[![Phase 0 of 8](https://img.shields.io/badge/roadmap-phase%200%20of%208-orange)](#roadmap)
+[![Version 0.0.0](https://img.shields.io/badge/version-0.0.0-lightgrey)](CHANGELOG.md)
+[![Security: unaudited](https://img.shields.io/badge/security-unaudited-critical)](SECURITY.md)
+[![MSRV 1.88](https://img.shields.io/badge/MSRV-1.88-blue?logo=rust)](rust-toolchain.toml)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
+
 A Rust library and CLI for post-quantum envelope encryption, with key rotation built in.
 
 > [!WARNING]
@@ -18,6 +26,19 @@ The Rust crate and the command-line tool are both called **`afterq`**.
 - **Ready for the next algorithm.** The PQ standards are still settling. Algorithms are registry entries, not code paths, so new KEMs, signatures or final codepoints arrive without a format redesign.
 - **Standards, not invented crypto.** Built from HPKE (RFC 9180), X-Wing, STREAM chunked AEAD, HKDF, COSE and the NIST SP 800-57 key lifecycle.
 - **Runs anywhere.** Pure-Rust, `no_std`, WASM, a FIPS-validated backend, and bindings for C and Python.
+
+## Try it (Phase 0)
+
+Phase 0 is the layer everything else builds on: the algorithm registry, the primitive traits and the RustCrypto backend, checked against published test vectors. There is no `seal`/`open` API yet (that is Phase 1). With Rust installed (`rustup` fetches the pinned toolchain):
+
+```sh
+git clone https://github.com/samkerrcode/afterq && cd afterq
+cargo run --release --example kem_roundtrip   # ML-KEM-768, ML-KEM-1024 and X-Wing round trips
+cargo xtask kat --verbose                     # 2,851 known-answer and negative checks
+cargo test --workspace
+```
+
+The KEM demo picks each algorithm by its wire identifier, as a header parser will, and shows sizes, timings, seed export and implicit rejection of a tampered ciphertext. Benchmarks: [docs/benchmarks.md](docs/benchmarks.md).
 
 ## How it works
 
@@ -123,35 +144,25 @@ Full list with requirements: [ROADMAP.md › Use cases](ROADMAP.md#use-cases).
 
 ## Roadmap
 
+**Current status: Phase 0** (🚧 in progress). The task checklists are in [ROADMAP.md › Phase 0 tasks](ROADMAP.md#phase-0-tasks).
+
 Every phase ends with a demo that runs from a clean clone, with no cloud accounts or secrets. External services run as local Docker emulators.
 
-| Phase | What gets built | Demo |
-|---|---|---|
-| **0** | Workspace, primitive traits, algorithm registry, RustCrypto backend, known-answer tests | KEM round-trip example and first benchmarks |
-| **1** | Wire-format spec, threat model, one-shot `seal` / `open` | `hello_seal` example and golden test vectors |
-| **2** | Streaming, multiple recipients, minimal CLI | Archive encryption (U1), team sharing (U2), tamper detection (U3), queue messages (U11) |
-| **MVP** | **`afterq` 0.1 on crates.io: library + CLI** | |
-| **3** | libcrux, aws-lc-rs and `no_std` backends | Backend conformance matrix; embedded device under QEMU (U8) |
-| **4** | Keyring: lifecycle, rotation, header-only rewrap, audit log | SaaS tenants (U4), secrets in git (U6), algorithm migration (U10) |
-| **5** | Vault, AWS KMS and PKCS#11 key stores | `just demo-vault`, `demo-kms`, `demo-hsm` via Docker (U5) |
-| **6** | COSE mode and post-quantum sender signatures (ML-DSA, SLH-DSA) | Rust ↔ Python interop (U9) |
-| **7** | WASM, Python and C bindings | Browser demo page (U7), Python notebook |
-| **8** | Hardening: constant-time tests, fuzzing, full threat model | Fuzzing coverage report; 1.0 only after an external audit |
-| **A** | Ongoing algorithm track: add algorithms as standards finalize | Migration demo with each new algorithm |
+| Phase | Status | What gets built | Demo |
+|---|---|---|---|
+| **0** | 🚧 **In progress** | Workspace, primitive traits, algorithm registry, RustCrypto backend, known-answer tests | KEM round-trip example and first benchmarks |
+| **1** | Planned | Wire-format spec, threat model, one-shot `seal` / `open` | `hello_seal` example and golden test vectors |
+| **2** | Planned | Streaming, multiple recipients, minimal CLI | Archive encryption (U1), team sharing (U2), tamper detection (U3), queue messages (U11) |
+| **MVP** | | **`afterq` 0.1 on crates.io: library + CLI** | |
+| **3** | Planned | libcrux, aws-lc-rs and `no_std` backends | Backend conformance matrix; embedded device under QEMU (U8) |
+| **4** | Planned | Keyring: lifecycle, rotation, header-only rewrap, audit log | SaaS tenants (U4), secrets in git (U6), algorithm migration (U10) |
+| **5** | Planned | Vault, AWS KMS and PKCS#11 key stores | `just demo-vault`, `demo-kms`, `demo-hsm` via Docker (U5) |
+| **6** | Planned | COSE mode and post-quantum sender signatures (ML-DSA, SLH-DSA) | Rust ↔ Python interop (U9) |
+| **7** | Planned | WASM, Python and C bindings | Browser demo page (U7), Python notebook |
+| **8** | Planned | Hardening: constant-time tests, fuzzing, full threat model | Fuzzing coverage report; 1.0 only after an external audit |
+| **A** | Ongoing | Ongoing algorithm track: add algorithms as standards finalize | Migration demo with each new algorithm |
 
 Current status and task checklists: [ROADMAP.md](ROADMAP.md).
-
-### Try Phase 0
-
-Phase 0 is the layer everything else builds on: the algorithm registry, the primitive traits and the RustCrypto backend, checked against published test vectors. There is no `seal`/`open` API yet (that is Phase 1). With Rust installed (`rustup` fetches the pinned toolchain):
-
-```sh
-cargo run --release --example kem_roundtrip   # ML-KEM-768, ML-KEM-1024 and X-Wing round trips
-cargo xtask kat --verbose                     # 2,851 known-answer and negative checks
-cargo test --workspace
-```
-
-The KEM demo picks each algorithm by its wire identifier, as a header parser will, and shows sizes, timings, seed export and implicit rejection of a tampered ciphertext. Benchmarks: [docs/benchmarks.md](docs/benchmarks.md).
 
 ## What AfterQ is not
 
