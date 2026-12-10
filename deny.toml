@@ -1,0 +1,30 @@
+# Dependency policy, checked by `cargo deny check` (cargo xtask ci, and CI).
+# Changes here are reviewed like code: a new license or source widens what users inherit.
+
+[graph]
+# The backend features are mutually exclusive, so never resolve with all features.
+all-features = false
+
+[advisories]
+version = 2
+# Every RustSec advisory fails the check unless it is listed here with a reason.
+yanked = "deny"
+ignore = []
+
+[licenses]
+version = 2
+# Permissive licenses only, compatible with AfterQ's "MIT OR Apache-2.0".
+allow = ["MIT", "Apache-2.0", "BSD-3-Clause", "Unicode-3.0"]
+confidence-threshold = 0.93
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Workspace path dependencies carry an exact version too, so they are not wildcards.
+allow-wildcard-paths = false
+
+[sources]
+# crates.io only: no git dependencies, no other registries.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

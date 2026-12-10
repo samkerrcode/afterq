@@ -1,0 +1,20 @@
+[package]
+name = "afterq-kat"
+description = "Known-answer test harness for AfterQ backends, driven by registry IDs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# The backend under test. Mirrors the backend features of `afterq`; Phase 3 adds more.
+default = ["rustcrypto"]
+rustcrypto = ["dep:afterq-backend-rustcrypto"]
+
+[dependencies]
+afterq-core = { workspace = true, features = ["alloc"] }
+afterq-backend-rustcrypto = { workspace = true, optional = true, features = ["alloc"] }
+
+[lints]
+workspace = true

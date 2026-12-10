@@ -1,0 +1,58 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "examples", "xtask"]
+default-members = ["crates/*", "examples"]
+
+[workspace.package]
+# Every crate stays unpublished until the MVP (ROADMAP.md). Releases stay 0.x and
+# "experimental, unaudited" until an external audit.
+version = "0.0.0"
+edition = "2024"
+# The highest MSRV among the pinned crypto crates (sha2 0.11.3 needs 1.88).
+# Recorded as decision D0.4 in ROADMAP.md; keep in step with clippy.toml and CI.
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+afterq-core = { path = "crates/afterq-core", version = "=0.0.0", default-features = false }
+afterq-backend-rustcrypto = { path = "crates/afterq-backend-rustcrypto", version = "=0.0.0", default-features = false }
+afterq = { path = "crates/afterq", version = "=0.0.0" }
+
+# Crypto crates for the `rustcrypto` backend. Exact pins, chosen in Phase 0 task 1;
+# docs/STANDARDS.md records why each version was chosen. Only the backend crate may
+# depend on these (layering rule in AGENTS.md).
+ml-kem = { version = "=0.3.7", default-features = false, features = ["zeroize", "hazmat"] }
+x-wing = { version = "=0.1.1", default-features = false, features = ["zeroize", "hazmat"] }
+aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "zeroize"] }
+chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["zeroize"] }
+hkdf = { version = "=0.13.0", default-features = false }
+hmac = { version = "=0.13.0", default-features = false, features = ["zeroize"] }
+sha2 = { version = "=0.11.3", default-features = false, features = ["zeroize"] }
+getrandom = { version = "=0.4.3", default-features = false }
+
+# Secret handling, used by afterq-core.
+zeroize = { version = "=1.9.2", default-features = false }
+subtle = { version = "=2.6.1", default-features = false }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+cast_lossless = "warn"
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+checked_conversions = "warn"
+doc_markdown = "warn"
+manual_assert = "warn"
+redundant_clone = "warn"
+semicolon_if_nothing_returned = "warn"
+unnecessary_wraps = "warn"
+
+# Optimise dependencies in dev builds: the KATs run thousands of ML-KEM operations.
+# Our own crates stay at opt-level 0 so debug assertions and debuggability are kept.
+[profile.dev.package."*"]
+opt-level = 2

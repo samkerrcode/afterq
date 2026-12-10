@@ -1,0 +1,3 @@
+msrv = "1.88"
+# Proper nouns that the `doc_markdown` lint would otherwise want in backticks.
+doc-valid-idents = ["AfterQ", "RustCrypto", "ChaCha20", "XChaCha20", "WebAssembly", ".."]

@@ -5,7 +5,7 @@
 A Rust library and CLI for post-quantum envelope encryption, with key rotation built in.
 
 > [!WARNING]
-> **Experimental, unaudited.** AfterQ is an R&D project in early development. There is no code yet, and nothing here has had a security review. Don't use it to protect real data. Releases will stay `0.x` until an external audit.
+> **Experimental, unaudited.** AfterQ is an R&D project in early development. Only the lowest layer exists so far (Phase 0: primitives, algorithm registry, one backend), and nothing here has had a security review. Don't use it to protect real data. Releases will stay `0.x` until an external audit.
 
 AfterQ encrypts files, objects and messages so that data recorded today stays confidential after large quantum computers arrive. It manages the keys too: you can rotate keys, move to new algorithms and retire old ones without re-encrypting your data.
 
@@ -141,6 +141,18 @@ Every phase ends with a demo that runs from a clean clone, with no cloud account
 
 Current status and task checklists: [ROADMAP.md](ROADMAP.md).
 
+### Try Phase 0
+
+Phase 0 is the layer everything else builds on: the algorithm registry, the primitive traits and the RustCrypto backend, checked against published test vectors. There is no `seal`/`open` API yet (that is Phase 1). With Rust installed (`rustup` fetches the pinned toolchain):
+
+```sh
+cargo run --release --example kem_roundtrip   # ML-KEM-768, ML-KEM-1024 and X-Wing round trips
+cargo xtask kat --verbose                     # 2,851 known-answer and negative checks
+cargo test --workspace
+```
+
+The KEM demo picks each algorithm by its wire identifier, as a header parser will, and shows sizes, timings, seed export and implicit rejection of a tampered ciphertext. Benchmarks: [docs/benchmarks.md](docs/benchmarks.md).
+
 ## What AfterQ is not
 
 So that nobody relies on it for the wrong thing:
@@ -160,12 +172,18 @@ The full scope is in [docs/DESIGN.md › Security scope](docs/DESIGN.md#security
 | [ROADMAP.md](ROADMAP.md) | Phases, tasks, use cases, demos and the decision register |
 | [docs/DESIGN.md](docs/DESIGN.md) | Architecture, suites, key lifecycle, crypto agility and open questions |
 | `docs/SPEC.md` *(Phase 1)* | The exact wire format |
-| `docs/STANDARDS.md` *(Phase 0)* | The standards and drafts used, with versions and codepoints |
+| [docs/STANDARDS.md](docs/STANDARDS.md) | The standards and drafts used, with versions, codepoints and crate versions |
+| [docs/backend-api-check.md](docs/backend-api-check.md) | How the three planned backends' APIs shaped the primitive traits |
+| [tests/vectors/README.md](tests/vectors/README.md) | Where every test vector comes from |
 | `docs/THREAT_MODEL.md` *(Phase 1, completed in Phase 8)* | Assets, adversaries and non-goals |
+
+## AI Development
+
+AfterQ is human-designed and AI-led. The maintainer and contributors shape its architecture and features. The design follows current open standards for post-quantum cryptography and tracks emerging drafts and research. Almost all code is written and reviewed by frontier AI models, which is recommended for contributors.
 
 ## Contributing and security
 
-AfterQ is open source and contributions are welcome. `CONTRIBUTING.md` and `SECURITY.md` arrive in Phase 0. Until then, please report suspected vulnerabilities privately through GitHub security advisories, not public issues.
+AfterQ is open source and contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Please report suspected vulnerabilities privately as described in [SECURITY.md](SECURITY.md), not in public issues.
 
 ## License
 

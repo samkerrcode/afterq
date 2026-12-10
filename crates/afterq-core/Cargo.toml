@@ -1,0 +1,23 @@
+[package]
+name = "afterq-core"
+description = "AfterQ L0: primitive traits, algorithm registry, secret types and errors (experimental, unaudited)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+categories = ["cryptography", "no-std"]
+keywords = ["post-quantum", "ml-kem", "x-wing", "envelope", "encryption"]
+
+[features]
+default = ["alloc"]
+# The object-safe (`dyn`) traits and the `Backend` trait return boxed keys, so they need
+# `alloc`. The typed traits, registry, secret types and errors work without it.
+alloc = ["zeroize/alloc"]
+
+[dependencies]
+zeroize.workspace = true
+subtle.workspace = true
+
+[lints]
+workspace = true

@@ -43,8 +43,33 @@ These are invariants, not plans. The rationale is in DESIGN.md.
 
 ## Commands
 
-None yet. The repository has no code; Phase 0 creates the workspace. When it does, document here:
-- build, test, lint (`fmt`, `clippy`, `cargo-deny`)
-- how to run a single test
-- how to select each backend feature (`rustcrypto`, `libcrux`, `aws-lc-rs`)
-- `cargo xtask` subcommands (`kat`, `vectors`, …) and `just` demo targets
+The toolchain is pinned in `rust-toolchain.toml` (1.100.0); the MSRV is 1.88.
+
+```sh
+cargo build --workspace                       # default backend: rustcrypto
+cargo test --workspace                        # unit, integration, doc and KAT tests
+cargo test -p afterq-core registry::tests::grease_values   # one test: -p <crate> <path filter>
+cargo test -p afterq-kat --test kat           # one integration-test file
+cargo fmt --all                               # CI runs `cargo fmt --all --check`
+cargo clippy --workspace --all-targets -- -D warnings
+cargo deny check                              # advisories, licenses, sources (deny.toml)
+```
+
+`cargo xtask` (std-only, in `xtask/`):
+
+| Command | Does |
+|---|---|
+| `cargo xtask kat [--verbose]` | KAT and negative-test report from `tests/vectors/manifest.json`; exit 1 on failure |
+| `cargo xtask examples` | Runs every demo in release mode |
+| `cargo xtask bench` | Runs `crates/afterq/benches/primitives.rs`, rewrites `docs/benchmarks.md` |
+| `cargo xtask features` | Checks that no backend, or two backends, fails to build |
+| `cargo xtask targets` | `no_std` build for `thumbv7em-none-eabihf`, WASM build for `wasm32-unknown-unknown` |
+| `cargo xtask ci [--strict]` | Everything CI runs; missing targets/toolchains/tools are skipped unless `--strict` |
+
+`cargo xtask vectors` (golden vectors) arrives in Phase 1.
+
+Backends: `afterq` has exactly one backend feature. `rustcrypto` is the default; select another with `--no-default-features --features <name>`. `libcrux` and `aws-lc-rs` exist but deliberately fail to build until Phase 3. Never use `--all-features`.
+
+Demos: `cargo run --release --example kem_roundtrip`, or `just demo-kem-roundtrip` (`just --list` shows the aliases; `just` is optional).
+
+Test vectors: never edit files in `tests/vectors/`. After adding one, regenerate the manifest with `python3 -I tests/vectors/tools/make_manifest.py tests/vectors` (see `tests/vectors/README.md`).

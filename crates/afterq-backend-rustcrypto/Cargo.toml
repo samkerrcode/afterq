@@ -1,0 +1,31 @@
+[package]
+name = "afterq-backend-rustcrypto"
+description = "AfterQ L0 backend built on the pure-Rust RustCrypto crates (experimental, unaudited)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+categories = ["cryptography", "no-std"]
+keywords = ["post-quantum", "ml-kem", "x-wing", "rustcrypto"]
+
+[features]
+default = ["alloc"]
+# The `Backend` implementation and the dyn adapters need an allocator. The typed
+# implementations (MlKem768, Aes256Gcm, ...) do not.
+alloc = ["afterq-core/alloc", "ml-kem/alloc"]
+
+[dependencies]
+afterq-core.workspace = true
+ml-kem.workspace = true
+x-wing.workspace = true
+aes-gcm.workspace = true
+chacha20poly1305.workspace = true
+hkdf.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+getrandom.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true

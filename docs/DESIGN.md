@@ -56,7 +56,7 @@ So a reader needs no hidden table: the profile ID names the payload processing, 
 | `Default` | `aes256gcm-sha256` | X-Wing (X25519 + ML-KEM-768) | HKDF-SHA256, AES-256-GCM | |
 | `DefaultXChaCha` | `xchacha20-sha256` | X-Wing | HKDF-SHA256, ChaCha20-Poly1305 | No AES hardware; WASM |
 | `Cnsa2` | `aes256gcm-sha384` | ML-KEM-1024 | HKDF-SHA384, AES-256-GCM | |
-| `Fips` | as `Cnsa2` | | | Only with `aws-lc-rs` built against its validated module. The name is under review (open question 26) |
+| `Fips` | as `Cnsa2` | | | Only with `aws-lc-rs` built against its validated module. The name is under review (open question 26); not in the Phase 0 registry until D3.4 decides it |
 | `Embedded` | `chacha20-sha256` | ML-KEM-768 | HKDF-SHA256, ChaCha20-Poly1305 | `no_std`, fixed buffers |
 
 - The header MAC is named in the profile, not derived from the KDF. "HMAC with the KDF's hash" would have no meaning for a future SHAKE-based KDF.
@@ -266,6 +266,8 @@ The design treats all of these as **additions**, not redesigns.
 6. **Combiners are just KEMs.** X-Wing, any future generic hybrid (for example ML-KEM + P-256) or a triple hybrid (ML-KEM + HQC + X25519) gets a KEM ID and implements `Kem`. L1 never knows something is a hybrid, except through the registry's PQ flag.
 7. **Traits support runtime dispatch.** The reader picks algorithms from header bytes at run time. The L0 traits therefore come in two forms: typed, with compile-time sizes, for fast paths and `no_std`; and object-safe (`dyn`-friendly), with runtime sizes, built from the registry. Associated constants alone would make the traits unusable for this.
    - The `Kdf` trait models both shapes HPKE now has: two-stage (HKDF extract and expand) and one-stage (the SHAKE-based KDFs that the HPKE revision and the HPKE-PQ draft add). An HKDF-only trait would need a redesign for the first SHA-3 suite.
+   - Each backend owns its random number generator; no trait method takes one, because `aws-lc-rs` cannot accept injected randomness ([backend API check](backend-api-check.md)). Deterministic encapsulation, needed for KATs and golden vectors, is a separate capability in `afterq_core::hazmat` that the public `afterq` crate does not expose.
+   - Private keys cross the trait boundary with a `KeyEncoding` tag (`Seed` or `Expanded`), and a backend may refuse an encoding with "unsupported". The registry records both sizes. This is the hook for open question 15.
 8. **Moving keys between algorithms is a normal rotation.** Rotate a KEK to a version that uses a new algorithm, then rewrap. Payload ciphertext is untouched (see the algorithm-migration demo in the roadmap).
 
 ### Algorithm status
@@ -281,6 +283,8 @@ Every registry entry and every suite has a status:
 
 Callers and `RotationPolicy` can set a minimum status. This mirrors the key lifecycle: algorithms age the same way keys do.
 
+A suite's status is the worst status of the algorithms it uses. In Phase 0 every KEM is `Experimental` (X-Wing is a draft, and ML-KEM's HPKE binding is the HPKE-PQ draft), so every suite is too; decision D2.1 settles what `Default` does about that. XChaCha20-Poly1305 is `Experimental` only because its specification is an expired draft. Current statuses are in [STANDARDS.md](STANDARDS.md).
+
 ### Draft tracking
 
 - `docs/STANDARDS.md` lists every external document the project depends on: the version or draft number used, the codepoints taken from it, its status, and the date it was last checked.
@@ -289,6 +293,7 @@ Callers and `RotationPolicy` can set a minimum status. This mirrors the key life
 - **A registry entry has two IDs: the wire ID and the HPKE ID.** HPKE feeds its KEM, KDF and AEAD codepoints into the key schedule, and the draft test vectors only pass with the IANA values. IANA has already registered codepoints for the ML-KEM and X-Wing HPKE KEMs from drafts. So the HPKE computation always uses the IANA codepoint the pinned draft specifies, while the *wire* ID for a draft algorithm comes from our private-use range. If a draft changes behaviour under an unchanged IANA codepoint, the two behaviours still have different wire IDs and old files keep their meaning.
 - The registry records the **exact draft revision** an implementation follows, and a backend whose upstream crate implements a different revision reports "unsupported" unless the KATs for the pinned revision pass.
 - **GREASE:** tests insert unknown stanza types, non-critical extensions and profile IDs from a reserved range, so parsers keep handling the unknown correctly and the format doesn't ossify.
+- **Identifier spaces** (decision D0.7, implemented in `afterq_core::registry`): each kind (KEM, AEAD, KDF, MAC, hash, signature, payload profile) has its own 16-bit space. `0x0000` is never assigned, so zeroed memory never reads as an algorithm. `0xFE00`–`0xFEFF` is private use, for drafts and for algorithms with no IANA codepoint (XChaCha20-Poly1305). The 16 values `0x?A?A` (the RFC 8701 pattern) are GREASE and never assigned. Where IANA has a final HPKE codepoint, the wire ID equals it. IDs are newtypes over `u16`, not enums, so a reader can hold and skip an identifier it does not know. The current assignments are in [STANDARDS.md](STANDARDS.md#registry-assignments-provisional-until-phase-1) and are provisional until gate G1.
 
 ### Candidates on the watch list
 

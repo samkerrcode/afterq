@@ -1,0 +1,6 @@
+# Pinned toolchain for development and CI (decision D0.4 in ROADMAP.md).
+# The MSRV is separate: `rust-version` in Cargo.toml, checked in CI with `cargo +1.88`.
+[toolchain]
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

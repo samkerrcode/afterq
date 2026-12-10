@@ -1,0 +1,19 @@
+[package]
+name = "afterq-examples"
+description = "Runnable examples and demos for AfterQ, one per use case"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# The demos are examples, so the library they use is a dev-dependency.
+[dev-dependencies]
+afterq.workspace = true
+
+[[example]]
+name = "kem_roundtrip"
+path = "kem_roundtrip.rs"
+
+[lints]
+workspace = true

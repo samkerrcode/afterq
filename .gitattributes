@@ -1,0 +1,3 @@
+# Test vectors are compared byte-for-byte against the SHA-256 digests in
+# tests/vectors/manifest.json, so git must never rewrite their line endings.
+tests/vectors/** -text linguist-vendored

@@ -77,6 +77,7 @@ Every wire-format version that ships keeps its golden vectors in `tests/vectors/
 crates/
   afterq-core/             L0 traits, IDs, secret types, error (no_std)
   afterq-backend-rustcrypto/
+  afterq-kat/              KAT harness driven by registry IDs (not published)
   afterq-backend-libcrux/  (Ph 3)
   afterq-backend-awslc/    (Ph 3)
   afterq/                  public crate: L1 envelope (+ L2 behind the `keyring` feature)
@@ -84,14 +85,14 @@ crates/
   afterq-stores/           Vault / KMS / PKCS#11 (Ph 5)
   afterq-cli/              binary `afterq` (Ph 2)
   afterq-ffi/  afterq-wasm/  afterq-py/  (Ph 7)
-examples/                  one directory or file per use case (U1–U11)
+examples/                  one directory or file per use case (U1–U11); package `afterq-examples`
 demos/                     shell scripts + VHS .tape files; output goes to docs/demos/
 web/                       static WASM demo page (U7)
 interop/                   cross-implementation tests (U9)
 fuzz/                      cargo-fuzz targets + seed corpus
 tests/vectors/             third-party KATs (with provenance) + our own golden vectors
 docs/                      DESIGN.md, SPEC.md, STANDARDS.md, THREAT_MODEL.md, demos/, benchmarks
-xtask/                     cargo xtask: kat, vectors, demos, bench
+xtask/                     cargo xtask: kat, examples, bench, features, targets, ci (vectors from Ph 1)
 docker-compose.yml         Vault dev, LocalStack, SoftHSM2 (Ph 5)
 justfile                   short aliases: `just demo-tamper`, `just demo-vault`, ...
 ```
@@ -109,14 +110,14 @@ Every major decision has a phase, a proposed answer and a place where the result
 
 | | ID | Decision | Proposed answer | Recorded in |
 |---|---|---|---|---|
-| [ ] | D0.1 | First backend | RustCrypto | Task 1 |
-| [ ] | D0.2 | Default backend feature | `rustcrypto` is the default; others need `default-features = false` | Task 2 |
+| [x] | D0.1 | First backend | Decided 2026-12-10: RustCrypto, with exact pins chosen after reading each changelog (`ml-kem` 0.3.7 for its timing fixes; `getrandom` held at 0.4.3). Versions and reasons in [STANDARDS.md](docs/STANDARDS.md#crates-the-rustcrypto-backend) | Task 1 |
+| [x] | D0.2 | Default backend feature | Decided 2026-12-10: `rustcrypto` is the default; others need `default-features = false`. No backend, or two, is a `compile_error!`; `libcrux` and `aws-lc-rs` exist as features that fail with "planned for Phase 3". `cargo xtask features` checks both failure cases | Task 2 |
 | [x] | D0.3 | Crate name | Decided 2026-12-10: brand **AfterQ** ("post-quantum encryption for files and messages"); crate, CLI and package names `afterq` (`afterq-core`, `afterq-cli`, …). Availability on crates.io, PyPI and npm is still to be confirmed in Task 3 | Task 3 |
-| [ ] | D0.4 | Toolchain and MSRV | Pinned stable; MSRV is the highest that the pinned crypto crates need (1.87 today) | Task 7 |
-| [ ] | D0.5 | X-Wing revision | Pin revision 11 if the `x-wing` crate passes its vectors. If not, X-Wing is "unsupported" and Phase 1 develops against ML-KEM-768 | Tasks 1, 1a |
-| [ ] | D0.6 | L0 trait shape | Backend-owned RNG; deterministic operations as an optional capability; `Kdf` with two-stage and one-stage forms. Confirmed by the paper check | Tasks 9a–11 |
-| [ ] | D0.7 | Registry scheme | Separate wire ID and HPKE ID; private-use and GREASE ranges; payload profiles separate from suites | Task 10b |
-| [ ] | D0.8 | What `backend_info()` reports | Library, module, version, build configuration, algorithms served. No bare FIPS boolean | Task 2 |
+| [x] | D0.4 | Toolchain and MSRV | Decided 2026-12-10: toolchain pinned to 1.100.0; MSRV **1.88** (needed by `sha2` 0.11.1+), checked in CI. The MSRV-aware resolver keeps `aes` at 0.9.2 (0.9.3+ needs 1.89 and has no security fix) | Task 7 |
+| [x] | D0.5 | X-Wing revision | Decided 2026-12-10: revision 11. The crate implements draft 06, whose construction and Appendix C vectors are identical to revision 11; all three revision-11 vectors pass. Decapsulation accepts an all-zero X25519 output, as revision 11 specifies; on the watch list in STANDARDS.md | Tasks 1, 1a |
+| [x] | D0.6 | L0 trait shape | Decided 2026-12-10, after the [paper check](docs/backend-api-check.md): backend-owned RNG; typed traits with caller-provided output buffers sized from the registry, plus `dyn` traits for run-time choice; deterministic encapsulation only in `afterq_core::hazmat`, not reachable from `afterq`; `Kdf` with extract/expand and a one-stage `derive`; private keys tagged `Seed` or `Expanded` | Tasks 9a–11 |
+| [x] | D0.7 | Registry scheme | Decided 2026-12-10: 16-bit IDs per kind; `0x0000` reserved; private use `0xFE00`–`0xFEFF` for drafts and algorithms without IANA codepoints; 16 GREASE values `0x?A?A`; separate HPKE ID; profiles and suites as data. Assignments are provisional until gate G1 ([table](docs/STANDARDS.md#registry-assignments-provisional-until-phase-1)) | Task 10b |
+| [x] | D0.8 | What `backend_info()` reports | Decided 2026-12-10: backend name, each library with its exact version and what it provides, the validated module (or none), build configuration, RNG source, algorithms served per kind, and which KEMs offer deterministic encapsulation. No FIPS boolean. A test compares the versions with `Cargo.lock` | Task 2 |
 
 ### Phase 1: gate G1, before the first golden vector is committed
 
@@ -183,21 +184,9 @@ G4 also needs these tests: rewrap of a header with an altered unrelated stanza o
 | [ ] | D8.1 | 8 | Draft wire IDs at 1.0 (Q25) | Recognized forever; opening moves behind a legacy feature after the migration tools have shipped | DESIGN.md |
 | [ ] | D8.2 | 8 | External audit | Required for 1.0, if funded | README.md |
 
-## Standards snapshot
+## Standards
 
-Phase 0 task 1a moves this table into `docs/STANDARDS.md`, which then becomes the only copy. Drafts get private-use wire IDs and `Experimental` status, while HPKE computations use the IANA codepoint of the pinned draft ([DESIGN.md › Draft tracking](docs/DESIGN.md#draft-tracking)).
-
-Snapshot from the review on 2026-12-09:
-
-| Document | State on 2026-12-09 | Effect here |
-|---|---|---|
-| `draft-connolly-cfrg-xwing-kem` | Revision 11, individual draft in the Independent Submission stream; not an RFC | X-Wing stays `Experimental` |
-| `draft-ietf-hpke-pq` | Revision 05, Standards Track; IANA lists HPKE KEM IDs `0x0041` (ML-KEM-768), `0x0042` (ML-KEM-1024), `0x647A` (X-Wing) and one-stage SHAKE KDF IDs | HPKE-PQ KEMs stay `Experimental`; the `Kdf` trait must allow one-stage KDFs |
-| FIPS 203 / 204 / 205 | Final | ML-KEM, ML-DSA and SLH-DSA can be `Recommended` |
-| FIPS 206 (FN-DSA), HQC standard | No public draft | Watch list only |
-| RustCrypto `x-wing` crate | 0.1.1, describes itself as implementing draft 06 | Task 1 checks it against the revision-11 vectors |
-| RustCrypto `ml-kem` crate | 0.3.x; releases on 2026-12-08 fixed secret-dependent timing on some embedded targets | Pin a version that includes those fixes |
-| `aws-lc-rs` KEM API | `encapsulate()` takes no RNG; decapsulation keys import from raw key bytes (1.16.0 and later) | Task 9a; open questions 15 and 16 |
+The state of every standard, draft, codepoint and crate version the project depends on is kept in [docs/STANDARDS.md](docs/STANDARDS.md), the only copy. It replaced the snapshot that was here (Phase 0 task 1a).
 
 ## Algorithm track: adding or changing an algorithm
 
@@ -221,51 +210,51 @@ Use this checklist for every new KEM, KDF, AEAD, signature or combiner, and for 
 
 ### A. Decisions
 
-- [ ] **1. POC backend: RustCrypto.**
+- [x] **1. POC backend: RustCrypto.** Done 2026-12-10: all revision-11 X-Wing vectors pass; pins and reasons in [STANDARDS.md](docs/STANDARDS.md#crates-the-rustcrypto-backend).
   - Pure Rust; builds for `no_std` and WASM.
   - Has `ml-kem`, `aes-gcm`, `chacha20poly1305`, `hkdf`, `hmac`, `sha2` and an `x-wing` crate.
   - The `x-wing` crate says it implements draft 06 and the draft is now at revision 11. Run the revision-11 test vectors against it. If they pass, record that in the registry source field; if not, X-Wing is "unsupported" on this backend until they do.
   - Pin exact versions of the crypto crates in `Cargo.lock` and read their changelogs for security fixes before choosing. Prefer releases at least a week old unless a newer one is a security fix.
-- [ ] **2. Backend-selection rule.** Exactly one backend feature is enabled at a time. Any other combination fails the build with `compile_error!`, so `fips` builds can't silently fall back to another library.
+- [x] **2. Backend-selection rule.** Done 2026-12-10: `afterq::backend()` and `afterq::backend_info()`; `cargo xtask features` proves the failure cases. Exactly one backend feature is enabled at a time. Any other combination fails the build with `compile_error!`, so `fips` builds can't silently fall back to another library.
   - Decide whether `afterq` has a default backend feature. Proposed: `rustcrypto` is the default, and other backends need `default-features = false`.
   - CI tests each backend on its own and never uses `--all-features`. Set `[package.metadata.docs.rs]` to one backend.
   - Add `backend_info()` (library name and version, module name, version and build configuration, algorithms served) so embedders can assert what they got. It reports facts and makes no compliance claim.
-- [ ] **1a. Minimal `docs/STANDARDS.md`.** Move the [standards snapshot](#standards-snapshot) into it and delete the table here. Record, for everything Phase 0 pins: document and revision, codepoints taken from it, the crate and exact version that implements it, the vector source, and the date checked. The first KATs and the registry's source fields point at this file.
-- [ ] **3. Crate name.** The name is **AfterQ** / `afterq`. Still to do: confirm `afterq` is free on crates.io, PyPI and npm and usable as a brand, and raise it if not. Reserve the name once there is something worth publishing (at the MVP).
+- [x] **1a. Minimal `docs/STANDARDS.md`.** Done 2026-12-10. Move the standards snapshot into it and delete the table here. Record, for everything Phase 0 pins: document and revision, codepoints taken from it, the crate and exact version that implements it, the vector source, and the date checked. The first KATs and the registry's source fields point at this file.
+- [ ] **3. Crate name.** The name is **AfterQ** / `afterq`. Still to do (by a maintainer, not automated, so the name is not sent to outside services from tooling): confirm `afterq` is free on crates.io, PyPI and npm and usable as a brand, and raise it if not. Reserve the name once there is something worth publishing (at the MVP).
 
 ### B. Repository and open-source hygiene
 
-- [ ] **4. `git init`, plus `LICENSE-MIT`, `LICENSE-APACHE`, `README.md`** with the "experimental, unaudited" notice, and `CONTRIBUTING.md`.
-- [ ] **5. A stub `SECURITY.md`** (how to report a vulnerability privately via GitHub security advisories) and `CHANGELOG.md` (Keep a Changelog format).
-- [ ] **6. Cargo workspace** following the layout above, starting with `afterq-core`, `afterq-backend-rustcrypto`, `afterq` and `xtask`.
+- [x] **4. `git init`, plus `LICENSE-MIT`, `LICENSE-APACHE`, `README.md`** with the "experimental, unaudited" notice, and `CONTRIBUTING.md`. Copyright holder: "The AfterQ Contributors".
+- [x] **5. A stub `SECURITY.md`** (how to report a vulnerability privately via GitHub security advisories) and `CHANGELOG.md` (Keep a Changelog format).
+- [x] **6. Cargo workspace** following the layout above, starting with `afterq-core`, `afterq-backend-rustcrypto`, `afterq` and `xtask`. Also `afterq-kat` (the KAT harness, reused by every backend) and `afterq-examples` (the demos). All crates are `publish = false` at version 0.0.0 until the MVP.
   - `afterq-core`: `#![no_std]` with `alloc` behind a feature, and `#![forbid(unsafe_code)]`.
-- [ ] **7. Tooling.** `rust-toolchain.toml` with a pinned toolchain and an MSRV (the RustCrypto KEM crates currently need Rust 1.87); `rustfmt` and `clippy` configuration with warnings treated as errors; `cargo-deny` (advisories, licences, sources); a committed `Cargo.lock`; a `justfile`.
+- [x] **7. Tooling.** `rust-toolchain.toml` with a pinned toolchain (1.100.0) and an MSRV (1.88, set by `sha2`; see D0.4); `rustfmt` and `clippy` configuration with warnings treated as errors; `cargo-deny` (advisories, licences, sources); a committed `Cargo.lock`; a `justfile`.
 
 ### C. L0 traits and shared types
 
-- [ ] **8. Secret types.** Implement `Zeroize` and `ZeroizeOnDrop`; redact `Debug` output; use constant-time equality via `subtle`. No `Clone`, `Serialize` or `Display` on secret types unless a caller asks for bytes explicitly. Seed sizes come from the registry (64 bytes for ML-KEM, 32 bytes for X-Wing), never from constants in L1 or L2.
-- [ ] **9. Error type.** Single and opaque, so that it can't act as an oracle. Usage errors that depend only on public input (unsupported algorithm, malformed public key, policy refusal) may be distinct; anything that depends on secret data or on a decryption result may not.
-- [ ] **9a. Paper check of the traits against the other two backends.** Before writing the traits, read the current `libcrux` and `aws-lc-rs` KEM, AEAD, HKDF and HMAC APIs and write a short note in `docs/` answering: can each one generate a key from a seed, import a stored key, encapsulate with injected randomness, and run on `no_std`? `aws-lc-rs` is known to encapsulate with its own RNG only and to import decapsulation keys from raw key bytes. The traits in tasks 10–11 must be implementable by all three on paper. This costs hours now and saves a trait redesign in Phase 3.
-- [ ] **10. `Kem` trait.** Key generation from the backend's RNG, and from a seed where the backend supports it; `encap` using the backend's RNG; `decap`; public-key parsing that validates the key; associated size constants. Deterministic `encap` with injected randomness is a separate optional capability (for KATs and golden vectors), not a required method, and is not reachable from the public `afterq` API.
-- [ ] **10a. Object-safe `dyn` versions of the traits**, with runtime sizes, so the reader can pick algorithms from header bytes. Check it now with two KEMs (ML-KEM-768 and X-Wing) behind one `dyn` interface.
-- [ ] **10b. Algorithm registry** in `afterq-core`: an ID enum per primitive kind with codepoint, sizes, PQ/hybrid/classical flag, status (`Experimental`/`Recommended`/`Deprecated`/`Forbidden`) and a source reference. Each entry has a wire ID and, where HPKE uses the algorithm, a separate HPKE ID. Payload profiles (KDF, payload AEAD, header MAC) and suites (a profile plus writer defaults) are registry data. Reserve a private-use range and a GREASE range.
-- [ ] **11. `Aead`, `Kdf`, `Mac`, `Hash`, `Rng` and `Sig` traits.** `Aead`: in-place seal and open. `Kdf`: two-stage (HKDF extract and expand) and room for one-stage (SHAKE) KDFs. `Mac`: HMAC with constant-time verify. `Hash`: SHA-256/384. `Rng`: the backend's generator, caller-supplied on `no_std`. `Sig`: the trait only for now (ML-DSA comes in Phase 4).
+- [x] **8. Secret types.** Implement `Zeroize` and `ZeroizeOnDrop`; redact `Debug` output; use constant-time equality via `subtle`. No `Clone`, `Serialize` or `Display` on secret types unless a caller asks for bytes explicitly. Seed sizes come from the registry (64 bytes for ML-KEM, 32 bytes for X-Wing), never from constants in L1 or L2.
+- [x] **9. Error type.** Single and opaque, so that it can't act as an oracle. Usage errors that depend only on public input (unsupported algorithm, malformed public key, policy refusal) may be distinct; anything that depends on secret data or on a decryption result may not.
+- [x] **9a. Paper check of the traits against the other two backends.** Done 2026-12-10: [docs/backend-api-check.md](docs/backend-api-check.md). Before writing the traits, read the current `libcrux` and `aws-lc-rs` KEM, AEAD, HKDF and HMAC APIs and write a short note in `docs/` answering: can each one generate a key from a seed, import a stored key, encapsulate with injected randomness, and run on `no_std`? `aws-lc-rs` is known to encapsulate with its own RNG only and to import decapsulation keys from raw key bytes. The traits in tasks 10–11 must be implementable by all three on paper. This costs hours now and saves a trait redesign in Phase 3.
+- [x] **10. `Kem` trait.** Key generation from the backend's RNG, and from a seed where the backend supports it; `encap` using the backend's RNG; `decap`; public-key parsing that validates the key; associated size constants. Deterministic `encap` with injected randomness is a separate optional capability (for KATs and golden vectors), not a required method, and is not reachable from the public `afterq` API.
+- [x] **10a. Object-safe `dyn` versions of the traits**, with runtime sizes, so the reader can pick algorithms from header bytes. Check it now with two KEMs (ML-KEM-768 and X-Wing) behind one `dyn` interface.
+- [x] **10b. Algorithm registry** in `afterq-core`: an ID enum per primitive kind with codepoint, sizes, PQ/hybrid/classical flag, status (`Experimental`/`Recommended`/`Deprecated`/`Forbidden`) and a source reference. Each entry has a wire ID and, where HPKE uses the algorithm, a separate HPKE ID. Payload profiles (KDF, payload AEAD, header MAC) and suites (a profile plus writer defaults) are registry data. Reserve a private-use range and a GREASE range. Implemented as a `u16` newtype per kind rather than an enum, so unknown and GREASE identifiers from a header can be held, compared and skipped (D0.7).
+- [x] **11. `Aead`, `Kdf`, `Mac`, `Hash`, `Rng` and `Sig` traits.** `Aead`: in-place seal and open. `Kdf`: two-stage (HKDF extract and expand) and room for one-stage (SHAKE) KDFs. `Mac`: HMAC with constant-time verify. `Hash`: SHA-256/384. `Rng`: the backend's generator, caller-supplied on `no_std`. `Sig`: the trait only for now (ML-DSA comes in Phase 4).
 
 ### D. Backend, KATs and first demo
 
-- [ ] **12. RustCrypto backend.** ML-KEM-768/1024, X-Wing, AES-256-GCM, ChaCha20-Poly1305, XChaCha20-Poly1305, HKDF-SHA256/384, HMAC-SHA256/384, SHA-256/384.
-- [ ] **13. KAT harness** in `tests/vectors/`, driven by registry IDs so new algorithms plug in without changes to the harness. Each file records where it came from (URL and commit or date). Sources: NIST ACVP-Server JSON (ML-KEM), Wycheproof (ML-KEM edge cases, AEADs, HMAC), the X-Wing draft's vectors, RFC 5869 (HKDF) and RFC 4231 (HMAC). The runner is generic over the traits so every Phase 3 backend reuses it. Run it with `cargo xtask kat`.
-- [ ] **14. Negative tests.** A tampered ML-KEM ciphertext gives the implicit-rejection key, not an error; an ML-KEM encapsulation key with out-of-range coefficients is rejected at parse time; a bad AEAD tag fails and leaves no plaintext in the caller's buffer; wrong lengths are rejected.
-- [ ] **15. Demo.** `examples/kem_roundtrip.rs` prints key and ciphertext sizes and timings. `cargo bench` (criterion) writes `docs/benchmarks.md`.
+- [x] **12. RustCrypto backend.** ML-KEM-768/1024, X-Wing, AES-256-GCM, ChaCha20-Poly1305, XChaCha20-Poly1305, HKDF-SHA256/384, HMAC-SHA256/384, SHA-256/384.
+- [x] **13. KAT harness** in `tests/vectors/`, driven by registry IDs so new algorithms plug in without changes to the harness. Each file records where it came from (URL and commit or date). Sources: NIST ACVP-Server JSON (ML-KEM), Wycheproof (ML-KEM edge cases, AEADs, HMAC), the X-Wing draft's vectors, RFC 5869 (HKDF) and RFC 4231 (HMAC). The runner is generic over the traits so every Phase 3 backend reuses it. Run it with `cargo xtask kat`. Done 2026-12-10 in `crates/afterq-kat`: 2,851 checks pass; also NIST CAVP SHA-2 vectors; every file is pinned by SHA-256 in `tests/vectors/manifest.json`, and mutation tests prove the harness reports a wrong answer.
+- [x] **14. Negative tests.** A tampered ML-KEM ciphertext gives the implicit-rejection key, not an error; an ML-KEM encapsulation key with out-of-range coefficients is rejected at parse time; a bad AEAD tag fails and leaves no plaintext in the caller's buffer; wrong lengths are rejected.
+- [x] **15. Demo.** `examples/kem_roundtrip.rs` prints key and ciphertext sizes and timings. `cargo xtask bench` writes `docs/benchmarks.md`. Changed from criterion to a dependency-free `harness = false` benchmark, to keep the dependency tree to the crypto crates; criterion can return if statistical rigour is needed.
 
 ### E. CI
 
-- [ ] **16. GitHub Actions.**
+- [ ] **16. GitHub Actions.** Written (`.github/workflows/ci.yml`) and every step passes locally through `cargo xtask ci`; tick after the first green run on GitHub.
   - `fmt`, `clippy` and `test` on stable and on the MSRV.
   - `cargo-deny`. Actions are pinned by commit hash and the workflow token is read-only.
   - A `no_std` build (`thumbv7em-none-eabihf`) and a `wasm32` check.
   - Every `examples/` binary runs.
-  - Add the real build, test and single-test commands to `CLAUDE.md`.
+  - Add the real build, test and single-test commands to `AGENTS.md`. (Done.)
 
 ### Order
 
