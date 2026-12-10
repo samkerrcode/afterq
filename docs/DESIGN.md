@@ -1,0 +1,383 @@
+# Design
+
+This document holds the architecture and the design rules: **what** the system is and **why**. The build order and status are in [ROADMAP.md](../ROADMAP.md). Byte-level detail lives in `docs/SPEC.md` once Phase 1 writes it, and from then on SPEC.md is authoritative for the wire format. This file then keeps only the rationale.
+
+## Goals
+
+A Rust library for post-quantum envelope encryption with key lifecycle management. The public crate is `afterq`.
+
+1. **Follow standards rather than invent.** Use HPKE (RFC 9180) and its PQ KEMs, X-Wing, COSE, NIST SP 800-57 lifecycle states and Tink-compatible keysets. Where no standard exists yet, copy the closest well-reviewed design (age, Tink, TLS) and say so in the spec.
+2. **Keep the layers strictly separate.**
+3. **Be crypto-agile by construction.** New algorithms, combiners and draft revisions are added as data and backends, never as a redesign. See [Crypto agility](#crypto-agility).
+
+## Layered architecture
+
+```
+L3  Adapters: CLI · C FFI · WASM · Python · KMS/HSM backends
+L2  Keyring & lifecycle: KeySet, KeyVersion, RotationPolicy, rewrap engine, signed audit log, KeyStore / RootWrap / Signer traits
+L1  Envelope: seal/open (one-shot), Sealer/Opener (streaming), native + COSE_Encrypt wire formats
+L0  Primitive backends behind traits Kem, Aead, Kdf, Mac, Hash, Sig, Rng, plus the algorithm registry
+```
+
+L0 has to cover **every** primitive the upper layers use, or the layering rule can't hold. `header_mac` needs HMAC (`Mac`), key fingerprints and signature digests need a hash (`Hash`), and sealing needs randomness (`Rng`). HPKE itself (the RFC 9180 key schedule) is implemented once in L1 over the L0 traits and tested against published HPKE vectors; it is a composition, not a primitive.
+
+**Dependency rules:**
+- Upper layers use only the L0 traits and registry. They never import a crypto library directly.
+- L1 must work without L2. Nothing in the envelope layer may depend on the keyring.
+- The backend is chosen by a **build-time feature flag**. Exactly one of these is enabled, and any other combination fails the build with `compile_error!`:
+  - `rustcrypto`: pure Rust, `no_std`, embedded and WASM
+  - `libcrux`: implementations with machine-checked proofs. `docs/STANDARDS.md` names, per algorithm, which implementation is used and which property the proof covers; the project claims nothing broader.
+  - `aws-lc-rs`: can be built against a FIPS 140-3 validated module. That is a statement about the module, not about any deployment.
+- A backend implements whatever subset of the registry it can. Asking for an algorithm the compiled backend lacks gives a clean "unsupported" error, never a fallback to another library.
+- **Known cost of mutually exclusive features:** Cargo unifies features across a dependency graph, so two crates in one build that ask for different backends fail to compile. That is the intended behaviour (loud failure, no silent fallback), but it means: CI never uses `--all-features` and tests each backend separately; docs.rs builds with one named backend; and the library exposes a `backend_info()` call so an embedder can assert at run time which backend it actually got. It reports facts (library name and version, module name, version and build configuration, the algorithms served), not a bare `fips: true`, because a validated module being present doesn't mean an operation was an approved one.
+- **Backends are tested by capability, not by label.** For every backend and algorithm the conformance matrix states the expected result: must pass, must report "unsupported", or open-only (the backend can't seal deterministically, so it is checked by opening committed vectors). CI fails on any unexpected change, including an algorithm that silently starts working.
+- **Randomness belongs to the backend.** By default a backend uses its own RNG (the OS RNG, or the validated module's DRBG for `aws-lc-rs`). Some backends give no way to inject randomness into encapsulation, and in a FIPS build injecting it would leave approved mode. Deterministic (`derand`) operations are therefore an optional backend capability used for KATs and golden vectors, not part of the required trait surface. On `no_std` the caller supplies the RNG and owns its entropy quality.
+
+## L1: Envelope
+
+### Suites
+
+Callers pick a **suite**, never individual primitives. A suite is two things, and they have different lifetimes:
+
+- A **payload profile**: the KDF, the payload AEAD and the header MAC. Its ID is in the fixed header. It is fixed for the life of the object, because every chunk is bound to it; only a re-seal changes it.
+- **Writer defaults**: the recipient KEM and the HPKE KDF and AEAD used to wrap the DEK. These are not in the fixed header. Each stanza records its own IDs, and a rewrap may change them without touching the profile.
+
+So a reader needs no hidden table: the profile ID names the payload processing, and each stanza names its own wrapping.
+
+| Payload profile | KDF | Payload AEAD | Header MAC |
+|---|---|---|---|
+| `aes256gcm-sha256` | HKDF-SHA256 | AES-256-GCM | HMAC-SHA256 |
+| `xchacha20-sha256` | HKDF-SHA256 | XChaCha20-Poly1305 | HMAC-SHA256 |
+| `aes256gcm-sha384` | HKDF-SHA384 | AES-256-GCM | HMAC-SHA384 |
+| `chacha20-sha256` | HKDF-SHA256 | ChaCha20-Poly1305 | HMAC-SHA256 |
+
+| Suite | Payload profile | Recipient KEM (default) | DEK wrap (HPKE KDF, AEAD) | Notes |
+|---|---|---|---|---|
+| `Default` | `aes256gcm-sha256` | X-Wing (X25519 + ML-KEM-768) | HKDF-SHA256, AES-256-GCM | |
+| `DefaultXChaCha` | `xchacha20-sha256` | X-Wing | HKDF-SHA256, ChaCha20-Poly1305 | No AES hardware; WASM |
+| `Cnsa2` | `aes256gcm-sha384` | ML-KEM-1024 | HKDF-SHA384, AES-256-GCM | |
+| `Fips` | as `Cnsa2` | | | Only with `aws-lc-rs` built against its validated module. The name is under review (open question 26) |
+| `Embedded` | `chacha20-sha256` | ML-KEM-768 | HKDF-SHA256, ChaCha20-Poly1305 | `no_std`, fixed buffers |
+
+- The header MAC is named in the profile, not derived from the KDF. "HMAC with the KDF's hash" would have no meaning for a future SHAKE-based KDF.
+- HPKE has no XChaCha20 AEAD, so the DEK-wrap AEAD is listed separately from the payload AEAD.
+- `Fips` means "every primitive call goes to a FIPS-validated module". Whether a deployment as a whole runs in an approved mode is the embedder's compliance question, and the docs must say so.
+- The pure-Rust `Default` suite relies on the backend's constant-time software AES where there is no AES hardware; prefer `DefaultXChaCha` on such targets.
+
+Algorithm IDs reuse the HPKE / IANA codepoints wherever those exist and are final. Algorithms that are still drafts get private-use wire IDs until their specifications are final (see [Draft tracking](#draft-tracking)).
+
+### Sealing
+
+1. Generate a random 256-bit DEK and a random payload nonce. A DEK is used for exactly one object and is never reused, cached or derived from anything else.
+2. Derive subkeys from the DEK with the profile's KDF: HKDF-Extract with the payload nonce as salt, then HKDF-Expand with distinct labels for the payload key, the STREAM nonce prefix and the header MAC key. Every label includes the fixed-header bytes and the caller's **context** (see [Caller context](#caller-context)), so keys derived under one profile, version, chunk size or context can never be valid under another.
+3. Encrypt the data with STREAM-chunked AEAD (64 KiB chunks by default, set by `chunk_log2`). Each chunk nonce is `prefix ‖ counter (u32, big-endian) ‖ last_flag (1 byte)`, the layout Tink's streaming AEAD uses, with the prefix filling the rest of the profile's nonce length. Reordering and truncation are detected and decryption runs in constant memory. The chunk AAD is the **fixed header** only. The last chunk may be empty only when the whole payload is empty (as in age), so every plaintext has exactly one encoding.
+   - **Size limits are two separate things.** The counter gives a structural ceiling of 2^32 chunks (256 TiB at 64 KiB). SPEC.md also sets, per profile, a maximum number of bytes and chunks under one key, taken from the AEAD's published usage limits; it may be lower than the structural ceiling and is the one that is enforced. The sealer fails before either limit is passed, and the opener rejects a stream that passes them. The boundary is tested by injecting the counter state, not with a giant file.
+4. Wrap the DEK for each recipient with HPKE base mode, using a PQ or hybrid KEM. Each recipient stanza records its own HPKE (KEM, KDF, AEAD) IDs. Mixed algorithms are allowed, but **if any recipient is post-quantum, classical-only recipients are rejected** (the same rule as age). The registry knows which KEMs count as PQ. The rule is checked on seal *and* on rewrap, so a rewrap can never weaken a file. Public keys are validated when they are parsed (for ML-KEM, the FIPS 203 encapsulation-key check), not when they are first used.
+5. Compute `header_mac` with the header MAC key over every header byte before it: the fixed header, `header_len`, the stanzas and the extensions.
+
+**Why chunks bind only the fixed header:** rewrap replaces recipient stanzas. If chunks authenticated the stanzas, every rewrap would mean re-encrypting all the data, which breaks the L2 promise. The stanzas are covered by `header_mac` instead. Whoever rewraps holds the DEK, so they can recompute it.
+
+**The key-commitment claim, stated for review.** This envelope is our own composition of standard parts. HPKE's and Tink's proofs don't cover it, and vectors we generate ourselves only show that the code keeps doing what it does. So the claim is written down precisely and reviewed independently in Phase 1 (open question 20):
+
+- *Adversary:* a malicious sender who chooses every byte of the file, including the profile ID, the stanzas and a different DEK per recipient.
+- *Claim:* for one file, there are no two different (DEK, context) pairs under which `header_mac` verifies. Every reader who gets past the MAC therefore holds the same DEK and context, derives the same payload key and sees the same plaintext or the same failure ("invisible salamanders" on non-committing AEADs such as GCM are ruled out).
+- *What is committed:* the DEK and context (through the MAC key), and every header byte (through the MAC input). The profile ID is in the fixed header, so one file has one MAC algorithm and one label set; the claim has to hold across profiles and across draft and final algorithm IDs, not just within one.
+- *What it rests on:* collision resistance of the profile's HMAC over (key, message) with fixed-length keys, and of the KDF from (DEK, nonce, fixed header, context) to subkeys.
+- *What it needs from the reader:* `header_mac` is checked **before** any plaintext is released.
+
+The exact labels, the MAC input and the HPKE `info` and `aad` are frozen in SPEC.md before any vector is called normative. Any later change must keep the claim.
+
+### Caller context
+
+`seal` and `open` take an optional **context**: bytes the application supplies on both sides, such as tenant, object ID and purpose. It is not stored in the file. It is mixed into the key schedule with a length prefix, so opening with a different context fails at the header MAC, before any plaintext, with the usual opaque error.
+
+- **Why it exists:** `header_mac` and the chunk AAD bind a header to its payload. They do not tell an application that this valid header-and-payload pair is the object it asked for. Without a context, a storage adversary can swap two complete objects sealed to the same tenant key and both open cleanly. This is the same role associated data plays in Tink's streaming AEAD.
+- **What goes in it:** stable identity only. It must survive rotation, so it never contains a key version or a generation number.
+- **Rewrap needs it.** The rewrap engine supplies the context for the object it believes it is rewrapping, so a rewrap also checks identity.
+- **What it does not give:** freshness. An old but once-valid header for the same object still opens (see [Object identity and freshness](#object-identity-and-freshness)). It is also not a replay defence: an application that must detect duplicate delivery puts a message ID in the context or the payload and tracks it itself.
+- The empty context is the default and is a distinct value, not "skip the binding". The encoding and maximum length are open question 18.
+
+### Opening
+
+The order of checks is part of the design, because a reader handles hostile input. The caller supplies its keys, the expected context and an open policy; none of these come from the file.
+
+1. Parse the fixed header and `header_len`. Reject an unknown `ver`, any reserved flag bit that is set, a `chunk_log2` outside the range SPEC.md allows, and a `header_len` above the maximum. All of this happens before anything is allocated from attacker-controlled lengths.
+2. Parse stanzas and extensions strictly inside `header_len`. Reject unknown critical extensions; skip unknown stanza types and unknown non-critical extensions.
+3. Try stanzas the caller holds a key for. `key_id` is an unauthenticated hint that narrows the search; it is never trusted. A stanza that fails to open is skipped, not reported.
+4. Derive the subkeys and verify `header_mac` in constant time.
+5. Only then decrypt chunks.
+
+Every failure after step 2 returns the same opaque error.
+
+**Work is budgeted, not just memory.** `header_len` bounds allocation, but a hostile header can still demand work: many stanzas, many candidates per `key_id`, or a remote unwrap per candidate. SPEC.md sets a maximum recipient count, and the opener enforces a maximum number of candidate keys per hint and a maximum number of unwrap attempts per file, with a lower default when unwrapping calls a remote key service. Keys are found by an indexed lookup on `key_id`, never by scanning a keyring.
+
+**Three questions a reader answers separately,** each with its own non-secret error: is the format recognized (the IDs are in the registry), is the backend able (this build implements them), and does policy permit it (algorithm status and the caller's minimum). They are checked on public header bytes, before any secret operation.
+
+**What "opened" means.** There are three levels and the API keeps them apart:
+
+- *Chunk authenticated:* this chunk is what the sealer wrote at this position. The streaming `Opener` yields plaintext at this level, and truncation is only detected at the final chunk.
+- *Object authenticated:* every chunk and the final-chunk marker verified. One-shot `open` returns only at this level. For streams there is a verified-output path that withholds or stages output until `finish` succeeds; the CLI uses it (temporary file, rename on success).
+- *Sender authenticated:* a signature from a signer the caller expects verified. Who is expected, and whether a signature is required, is part of the open policy supplied by the caller. A flag inside the file can't be that policy: a recipient holds the DEK and can always produce a fresh, validly sealed, unsigned file.
+
+### Header placement
+
+The header and the payload are separable byte strings: nothing in the payload depends on the stanzas. That matters because **header-only rewrap is only real if the header can be replaced without moving the payload.** A rewrap usually changes the header's length (an ML-KEM-1024 stanza is larger than an X-Wing one), and object stores cannot overwrite the front of an object in place. Two placements are therefore supported from Phase 1:
+
+- **Attached** (default for the CLI and one-shot use): `header ‖ payload` in one stream. Rewrapping an attached file in place rewrites the file unless the new header fits the old length, which a non-critical padding extension can arrange.
+- **Detached** (what the keyring uses for object stores): the header is stored as its own small object or as object metadata, and the payload object is immutable. Rewrap reads and writes headers only. This is the mode the "zero payload bytes read" claim refers to.
+
+Both carry identical bytes; attached is the concatenation of detached.
+
+### Small messages, and what the envelope is not
+
+One-shot `seal` and `open` treat the payload as bytes, so a queue event, an email body or an HTTP request body is one authenticated chunk. That makes the envelope a good fit for **store-and-forward messages**: a self-contained body sealed to known recipient keys, which may sit in a queue, a database or a proxy, and which recipients open later, possibly offline.
+
+It is not a session protocol and must not be described as one:
+
+- There is no ratchet and no forward secrecy. Compromise of a long-lived recipient key exposes every recorded message sealed to it.
+- There is no ordering or replay detection *between* envelopes. Chunk counters cover one payload only.
+- It does not authenticate a connection or bind a message to a transport, an HTTP method or a route unless the application puts those in the context. It complements TLS and SSH (the object stays sealed after delivery); it replaces neither.
+- A sender signature, when used, proves origin. It does not prove freshness or prevent duplicate delivery.
+
+The cost for small messages is the header, not chunking. A short message pays one 16-byte tag, but also one KEM encapsulation and one wrapped DEK **per recipient**, plus the fixed header and MAC: roughly 1.3 KB for a single X-Wing recipient and about 1.2 KB more for each additional one (SPEC.md gives exact sizes). That is reasonable for a message that is stored or forwarded on its own, and a poor default for every packet on an established connection.
+
+### Native wire format (v0 draft; SPEC.md becomes authoritative)
+
+```
+fixed header:   magic "PQE1" | ver u8 | profile u16 | chunk_log2 u8 | flags u8 | payload_nonce (24B)
+header_len:     u32, length of everything from here to the end of header_mac (not part of the chunk AAD)
+recipients:     count varint | stanza*
+  stanza:       type u16 | len varint | body
+    type HPKE:  kem_id u16 | kdf_id u16 | aead_id u16 | key_id (16B) | enc (len-prefixed) | wrapped_dek (len-prefixed)
+extensions:     count varint | ext*
+  ext:          type u16 (top bit = critical) | len varint | body
+header_mac:     length set by the profile (32B for HMAC-SHA256, 48B for HMAC-SHA384)
+payload:        chunk_0 … chunk_n (last)
+trailer:        optional, only if its flag is set (framing is open question 19)
+```
+
+- **Finding the end of the payload is not yet specified, and it must be before the trailer bit is reserved.** The last-chunk flag is an input to the nonce, not a byte on the wire. Without a trailer, a reader finds the final chunk at end of input: a short chunk is final, and a full one is final if nothing follows. With a trailer after the last chunk, a reader that cannot seek has no way to tell where a short final chunk stops. Two candidate answers: the MAC-covered header declares the trailer's exact length, so the reader holds back that many bytes and treats them as the trailer at end of input; or every chunk carries an explicit length or final marker. SPEC.md picks one and shows the bytes for an empty payload, a short final chunk and an exactly full final chunk, each with and without a trailer, for a reader that cannot seek.
+
+- `header_len` lets a reader bound its allocation, find the payload and split off a detached header without parsing stanzas. It sits outside the fixed header because a rewrap changes it.
+- `flags` bits that are not defined must be zero, and a reader rejects any it doesn't know. One bit is reserved now for "a trailer follows the last chunk" (see sender authentication below), so adding a trailer later is not a structural change.
+- `key_id` is 16 opaque bytes to L1. The keyring fills it with the key version ID. Standalone use fills it with the first 16 bytes of the SHA-256 of `algorithm ID ‖ public key`. It is a lookup hint only. It is visible in clear, so files sealed to the same key are linkable: **recipient anonymity is a non-goal** (age makes the opposite choice).
+- Input smaller than one chunk uses the same format. The only streaming overhead is one 16-byte tag per chunk.
+- Data is treated as bytes. Armored (base64) output is optional, and the decoder is strict: one canonical encoding, no trailing data.
+- A COSE_Encrypt mode, following the COSE PQ-KEM / HPKE drafts, exists for cross-language interoperability.
+- Optional sender authentication uses a registered signature algorithm (ML-DSA first). HPKE base mode alone does not authenticate the sender. **A signature over the header alone is not enough:** every recipient, and the rewrap engine, holds the DEK and could replace the payload while keeping such a signature valid, and a signature that covered the stanzas would be broken by every rewrap. The signature therefore has to cover the fixed header and the payload and exclude the stanzas. A streaming sealer only knows a payload digest at the end, so the signature goes in a trailer after the last chunk. The exact construction is open question 13 and is settled, with review, before Phase 6. Whether a signature is *required*, and from whom, is decided by the caller's open policy, never by the file (see [Opening](#opening)).
+
+## L2: Keyring and lifecycle
+
+- **Store seeds, not expanded keys:** for example a 64-byte ML-KEM seed (`d ‖ z`) and a 32-byte X-Wing seed. Seed sizes are registry data. Every stored key records its **algorithm ID, parameter set and key encoding** next to the key bytes. Keys expand on use and are zeroized afterwards. The store makes no assumption about key size, because some future KEMs have public keys in the megabytes. The encoding tag exists because not every backend can import a seed: if the FIPS backend only accepts expanded decapsulation keys, a `Fips` keyring stores that encoding under its own tag rather than leaving the validated module to expand seeds (open question 15).
+- **Hierarchy:** root key (in an HSM/KMS, never exported) → per-tenant/domain KEK (a PQ KEM keypair) → per-object DEK.
+  - **The root must not be the weak link.** The root wrap uses a 256-bit symmetric key (AES-256 key wrap or AEAD in the KMS/HSM), or a PQ KEM where the device offers one. A classical asymmetric root (RSA or ECC wrapping) is rejected, because it would make the whole hierarchy harvestable.
+  - The connection to a remote KMS is outside this library. The threat model records that a classical-only TLS channel to the KMS exposes wrap and unwrap traffic to harvest-now-decrypt-later.
+- **Lifecycle states (NIST SP 800-57):** `Pending → Active → DecryptOnly → Retired → Destroyed`, plus `Compromised`, which can be entered from any state before `Destroyed`.
+  - Only `Active` keys encrypt.
+  - `DecryptOnly` keys still decrypt.
+  - `Retired` forces a rewrap.
+  - `Compromised` keys never encrypt and decrypt only for recovery, with an explicit flag. Objects under a compromised key need a **re-seal**, not a rewrap (see below).
+  - `Destroyed` wipes the key material and records the destruction in the audit log.
+- **Rotation:**
+  1. Create a `Pending` version and distribute its public key.
+  2. Promote it to `Active` and demote the old version to `DecryptOnly`.
+  3. Rewrap each object's header (procedure below). Only the header is rewritten; **bulk ciphertext is never read or rewritten.**
+  4. Once no *live* object references the old version, move it to `Retired`, then `Destroyed`.
+- **Rewrap procedure.** A rewriter is held to a stricter standard than a reader, because what it publishes becomes the authentic header:
+  1. Unwrap the DEK and **verify the complete old header** (`header_mac`, with the object's context) exactly as `open` does. Being able to unwrap the DEK says nothing about whether the other stanzas or the extensions are authentic.
+  2. Apply one authorized change to the recipient set.
+  3. Enforce policy over the **complete resulting recipient set**, not just the new stanza: the PQ-recipient rule and the minimum algorithm status. A reader may skip a stanza type or non-critical extension it doesn't know; a rewriter must not carry one forward silently, because it can't classify the protection it offers. It fails unless the caller explicitly chooses to drop or keep it.
+  4. Build the new header, recompute `header_mac`, and verify that the new header opens to the same DEK.
+  5. Publish it only if the stored header is still the one read in step 1 (rename, or a conditional put). On a conflict, start again from step 1 with the new stored header.
+
+  A crash or failure at any step leaves the old header in place and publishes nothing. Test: altering an unrelated stanza or extension, while leaving the operator's own wrap intact, makes rewrap fail.
+- **Rotation is safe under concurrency.** Two rotations running at once, a writer still sealing to the old public key, and a restart after a write conflict all end with every object openable and none left on a retired version.
+- **Retirement needs evidence.** The keyring knows that no live object references a version either from an index it maintains or from a full scan that completed after the version stopped being `Active`. Copies in backups and versioned storage are a different matter: they keep referring to the old version, and the docs say that destroying a key makes those copies unreadable.
+- **A new version may use a different algorithm from the old one.** Rotation is the mechanism for migrating between algorithms (see below).
+- **Rewrap and re-seal are different operations:**
+  - Rewrap changes how the DEK is wrapped (recipient KEM, key version). It is cheap and touches only the header.
+  - Re-seal generates a new DEK and rewrites everything. It is needed when a payload primitive (AEAD, KDF) is deprecated, **and whenever the old wrapping can no longer be trusted.**
+- **Rewrap is not revocation.** A rewrap keeps the DEK. Anyone who holds the old KEK, or who later breaks the old KEM, and who has a copy of the *old* header can still recover the DEK and read the payload. So:
+  - Routine rotation and planned algorithm migration: rewrap is enough, and it stops the exposure from growing.
+  - Key compromise, or migration away from a KEM that is believed broken, where old headers may have been copied: re-seal. The API and CLI say this in their docs, and `Compromised` keys route to re-seal by default.
+  - Old headers are deleted, not archived, once a rewrap commits.
+- **Signed key chain and its signing authority.** A tenant KEK is a KEM keypair and the root is a symmetric wrapping key; neither can produce a publicly verifiable signature. Key-version records are therefore signed by a separate **keyring authority**:
+  - The authority is a signature keypair (ML-DSA or SLH-DSA), held in the HSM/KMS where one can sign, otherwise in the keyring under the root. Its public key is the **trust anchor**, which verifiers get out of band.
+  - It signs each key-version record: keyset (tenant) ID, version number, purpose, algorithm ID, public key, and the hash of the previous record. Every signature records its algorithm ID, so the chain can move to another signature algorithm.
+  - Only the authority can introduce a new version. A verifier accepts a recipient public key only with a valid chain to its anchor.
+  - Recovery when the authority is compromised needs a second, offline **recovery key** (SLH-DSA is a good fit) named in the trust anchor, which can sign a replacement authority. Without one, recovery means redistributing the anchor by hand.
+  - Who may hold the authority, and the exact record, are open question 24.
+- **`RotationPolicy`:** crypto-period per key version, maximum number of objects encrypted per KEK version, minimum algorithm status (see [Algorithm status](#algorithm-status)), and scheduling hooks.
+- **Three capabilities, three traits.** Storing records, wrapping under the root and signing are different capabilities that different providers offer, so they are not one interface:
+  - `KeyStore`: persistent key-version records: `get`, `put`, `list_versions`, and `set_state` as a compare-and-swap.
+  - `RootWrap`: `wrap` and `unwrap` under the root key.
+  - `Signer`: `sign` and `public_key` for the keyring authority.
+
+  A deployment combines providers: for example records in a local file or database, `RootWrap` in a KMS, `Signer` in an HSM. No provider has to pretend to be all three, and a local emulator tests each contract on its own. Backends: an encrypted local file, HashiCorp Vault, AWS KMS and PKCS#11. GCP and Azure may be added later.
+- **Audit log:** append-only and hash-chained (each entry includes the hash of the previous one), with checkpoints signed by the keyring authority, so removing or reordering entries is detectable, not just editing them. Entries never contain key material or plaintext. A checkpoint stored next to the log can be rolled back together with it, so detecting truncation needs the latest checkpoint to be kept somewhere the storage adversary can't rewrite. `audit verify` takes an expected checkpoint for that reason and says plainly when it was run without one.
+
+### Object identity and freshness
+
+These are two different properties and the design treats them separately.
+
+- **Identity:** "this is the object I asked for". L1 provides it through the [caller context](#caller-context). The keyring always sets a context of tenant, object ID and purpose. Test: swapping two complete objects under one tenant key makes both fail to open.
+- **Freshness:** "this is the *current* header for that object". Cryptography inside the file can't provide it: an old header was valid once and still verifies. A conditional write prevents a lost update but doesn't detect a restored old header. Detecting rollback needs the expected generation (or header digest) to come from state the storage adversary can't roll back, such as the application's own database.
+- **Position (open question 23):** L1 does not provide rollback protection, and the README says so. L2 offers it as an option: a small manifest trait through which the embedder stores and supplies the expected header digest per object. Without it, the documented consequence is that an adversary who controls storage can restore an old header, which matters most after a recipient has been removed. Tests when the manifest is used: restoring an old header after rotation fails; restoring a log together with its old checkpoint is detected when the expected checkpoint is supplied.
+
+## Crypto agility
+
+The PQ landscape will keep moving. Expected changes include:
+- final RFC codepoints for HPKE-PQ and X-Wing
+- HQC, a backup KEM based on different maths from ML-KEM
+- FN-DSA (Falcon)
+- composite and hybrid signatures from IETF LAMPS
+- possibly conservative options such as Classic McEliece or FrodoKEM
+- new KEM combiners
+- deprecation of classical components once quantum attacks become practical
+
+The design treats all of these as **additions**, not redesigns.
+
+### What is known now vs. what can change
+
+| Settled now (design commits to it) | Expected to change (design leaves room) |
+|---|---|
+| Envelope pattern: random DEK, chunked AEAD, per-recipient KEM wrap | Which KEMs, KDFs, AEADs and signatures exist and their codepoints |
+| HPKE as the wrapping framework | Draft revisions of X-Wing, HPKE-PQ and the COSE PQ drafts |
+| STREAM chunking and key commitment via `header_mac` | Hybrid vs. pure-PQ preference; combiner constructions |
+| Lifecycle states and header-only rewrap | Key and ciphertext sizes (from tens of bytes to megabytes) |
+| Seeds stored with algorithm IDs | Which suites are recommended or deprecated |
+
+### Extension points
+
+1. **The algorithm registry** in `afterq-core` is the single table of every KEM, KDF, AEAD and signature ID. For each one it records the codepoint, sizes, whether it is PQ/hybrid/classical, its status and its source standard (document and version). Everything else looks algorithms up there. Adding an algorithm means adding an entry, implementing it in a backend, and adding KATs plus golden vectors. **No wire-format change is needed.**
+2. **Payload profiles and suites are registry data, not code paths.** A new profile or suite is a new named bundle of existing IDs.
+3. **Typed, length-prefixed recipient stanzas.** Variable-length fields use varint lengths, so any KEM's ciphertext fits. Readers skip stanza types they don't know and use any stanza they can open, so files sealed with a newer stanza type still open in older readers as long as one stanza is familiar. Possible future stanza types:
+   - passphrase (Argon2id)
+   - KMS-direct wrapping
+   - threshold / secret-sharing
+   - authenticated-mode HPKE if PQ auth KEMs appear
+4. **Header extensions** use TLV with a critical bit. A reader must reject a file with an unknown critical extension and must skip an unknown non-critical one. Content metadata, padding and future features go here. Extensions are covered by `header_mac`, so anyone with the DEK can change them; anything that must bind a third party (a sender signature) goes in the signed trailer instead.
+5. **Three ways to evolve, in order of preference:**
+   - a new registry ID or suite: for algorithm changes
+   - a new stanza type or extension: for optional features
+   - a `ver` bump (`PQE2`): only for structural changes the first two can't express
+
+   Every format that has shipped stays **recognized**, with golden vectors kept forever. Whether a given build can open a given file is a separate matter of backend and policy (see [Draft tracking](#draft-tracking)).
+6. **Combiners are just KEMs.** X-Wing, any future generic hybrid (for example ML-KEM + P-256) or a triple hybrid (ML-KEM + HQC + X25519) gets a KEM ID and implements `Kem`. L1 never knows something is a hybrid, except through the registry's PQ flag.
+7. **Traits support runtime dispatch.** The reader picks algorithms from header bytes at run time. The L0 traits therefore come in two forms: typed, with compile-time sizes, for fast paths and `no_std`; and object-safe (`dyn`-friendly), with runtime sizes, built from the registry. Associated constants alone would make the traits unusable for this.
+   - The `Kdf` trait models both shapes HPKE now has: two-stage (HKDF extract and expand) and one-stage (the SHAKE-based KDFs that the HPKE revision and the HPKE-PQ draft add). An HKDF-only trait would need a redesign for the first SHA-3 suite.
+8. **Moving keys between algorithms is a normal rotation.** Rotate a KEK to a version that uses a new algorithm, then rewrap. Payload ciphertext is untouched (see the algorithm-migration demo in the roadmap).
+
+### Algorithm status
+
+Every registry entry and every suite has a status:
+
+| Status | Seal | Open | Meaning |
+|---|---|---|---|
+| `Experimental` | Only with an explicit opt-in | yes | Draft codepoint or draft algorithm; may be removed before 1.0 |
+| `Recommended` | yes | yes | Default choices |
+| `Deprecated` | No (warning, with opt-in) | yes | Migrate away; rewrap tools target these |
+| `Forbidden` | no | No (unless the caller asks for explicit legacy access) | Broken |
+
+Callers and `RotationPolicy` can set a minimum status. This mirrors the key lifecycle: algorithms age the same way keys do.
+
+### Draft tracking
+
+- `docs/STANDARDS.md` lists every external document the project depends on: the version or draft number used, the codepoints taken from it, its status, and the date it was last checked.
+- Draft algorithms use **private-use codepoints** and `Experimental` status. When the standard is final, the algorithm gets its official codepoint as a new registry ID and the draft ID becomes decrypt-only. Files are never silently reinterpreted.
+- **Compatibility policy.** A wire ID that has appeared in a release is never reused and stays in the registry, so a file that carries it is always *recognized* and `inspect` can always say what it is. What may change is whether a build can *open* it: at 1.0, support for draft IDs may move behind an opt-in legacy feature and their status to `Forbidden`. That happens only after a release in which the migration tools (rewrap for KEM IDs, re-seal for payload profiles) can move files off them. This is how "old files stay readable" and "draft IDs go away" are both true; the exact 1.0 rule is open question 25.
+- **A registry entry has two IDs: the wire ID and the HPKE ID.** HPKE feeds its KEM, KDF and AEAD codepoints into the key schedule, and the draft test vectors only pass with the IANA values. IANA has already registered codepoints for the ML-KEM and X-Wing HPKE KEMs from drafts. So the HPKE computation always uses the IANA codepoint the pinned draft specifies, while the *wire* ID for a draft algorithm comes from our private-use range. If a draft changes behaviour under an unchanged IANA codepoint, the two behaviours still have different wire IDs and old files keep their meaning.
+- The registry records the **exact draft revision** an implementation follows, and a backend whose upstream crate implements a different revision reports "unsupported" unless the KATs for the pinned revision pass.
+- **GREASE:** tests insert unknown stanza types, non-critical extensions and profile IDs from a reserved range, so parsers keep handling the unknown correctly and the format doesn't ossify.
+
+### Candidates on the watch list
+
+These are not commitments; each is added when its standard is stable enough, through the extension points above.
+
+| Candidate | Kind | How it enters |
+|---|---|---|
+| Final X-Wing / HPKE-PQ specifications | KEM IDs | New registry IDs; drafts become decrypt-only |
+| P-256 / P-384 + ML-KEM hybrids (HPKE-PQ draft) | KEM IDs | Registry + backend; a NIST-curve hybrid for FIPS-leaning users |
+| HQC | KEM (different maths from ML-KEM) | Registry entry + backend; possibly a `Conservative` suite or a triple hybrid |
+| Classic McEliece, FrodoKEM | Conservative KEMs | Registry + backend; large-key handling already allowed |
+| SLH-DSA (FIPS 205) | Hash-based signature | Signature ID; a good fit for the root/key-chain signatures |
+| FN-DSA (Falcon) | Signature | Signature ID, once its FIPS is final |
+| Composite ML-DSA + classical (LAMPS) | Signature | Signature ID |
+| LMS / XMSS | Stateful hash-based signature | Root-in-HSM key chain only, if the HSM supports it |
+| AEGIS-256, AES-GCM-SIV, Ascon | AEAD | New payload profiles (Ascon for `Embedded`) |
+| SHA-3 / KMAC-based KDF | KDF | Registry entry |
+
+## Open questions
+
+Each question has a proposed answer in the text above or in the list below. **When** each one must be decided is in the [decision register in ROADMAP.md](../ROADMAP.md#decisions-by-phase); answers that affect bytes are recorded in SPEC.md, the rest here.
+
+Questions 1–10 came out of the original design review.
+
+1. Header-as-AAD vs. header-only rewrap → chunks bind only the fixed header ([Sealing](#sealing)).
+2. Missing payload nonce → a 24-byte `payload_nonce` in the fixed header.
+3. `header_mac` key → HKDF from the DEK with its own label; the MAC algorithm and length are named by the payload profile.
+4. Mixed-KEM stanzas → each stanza carries HPKE (KEM, KDF, AEAD) IDs and length prefixes.
+5. `key_id` coupling L1 to L2 → opaque to L1; a public-key fingerprint when standalone.
+6. `Default` naming two AEADs → split into `Default` and `DefaultXChaCha`.
+7. "Max encryptions per DEK" → restated as "max objects per KEK version".
+8. Recipient count limit → varint, with a documented maximum chosen in SPEC.md.
+9. Varint encoding choice (LEB128 or QUIC-style) and the maximum header size a reader accepts, so a hostile header can't exhaust memory.
+10. Whether the stanza type for HPKE should also cover COSE recipients, or whether COSE stays a separate encoding of the same model.
+
+Questions 11–17 came out of the December 2026 review. They have proposed answers above, but none has been tested against an implementation.
+
+11. Fixed-width lengths instead of varints → proposed: `u16`/`u32` big-endian lengths everywhere, which are canonical by construction. If varints stay, non-minimal encodings are rejected. Also fix: stanza and extension ordering, whether duplicate extension types are allowed, and the allowed `chunk_log2` range.
+12. One version indicator → `magic "PQE1"` and `ver` both encode a version. Decide which one changes on a structural bump and make the other constant.
+13. Signature construction → what exactly is signed (proposed: fixed header, a commitment to the DEK, and a digest over the payload), whether the digest is over ciphertext or plaintext, and the trailer encoding. Must survive rewrap and must not let a DEK holder substitute the payload.
+14. HPKE `info` and `aad` for the DEK wrap → proposed: `info` is a fixed domain-separation label plus the fixed header; `aad` is the stanza's `key_id`.
+15. Stored-key encoding per backend → whether every backend can import seeds. If the FIPS backend can't, define the expanded-key encoding tag and how a keyring moves between backends.
+16. Deterministic operations → which backends can offer `derand` encapsulation for golden vectors, and how vectors are generated and checked on backends that can't.
+17. Detached-header conventions → the sidecar naming or metadata key the keyring uses, the size limit for headers kept in object metadata, and the padding extension for in-place attached rewrap.
+
+Questions 18–27 came out of the two outside reviews that followed.
+
+18. Caller context → proposed: bound into every subkey label with a length prefix, so a mismatch fails at `header_mac`, and rewrap must supply it. Alternative: bind it only into the payload key, so rewrap needs no context but a mismatch is found at the first chunk. Also: maximum length, and whether the keyring's context has a fixed structure.
+19. Final-chunk framing with a trailer → declared trailer length in the header versus explicit per-chunk framing ([wire format](#native-wire-format-v0-draft-specmd-becomes-authoritative)). Needs byte examples for a reader that cannot seek.
+20. The key-commitment claim and the frozen transcript → the claim in [Sealing](#sealing), the exact KDF labels, the MAC input including `header_len`, and the HPKE `info` and `aad`. Needs independent review before vectors are normative.
+21. Work and size limits → maximum header size, recipients, candidates per `key_id`, unwrap attempts per file, the `chunk_log2` range, and bytes and chunks per key for each profile.
+22. Rewriter handling of unknown stanzas and extensions → proposed: fail unless the caller says drop or keep. Decide whether "keep" should exist at all.
+23. Freshness → proposed: out of scope for L1; an optional manifest trait in L2 ([Object identity and freshness](#object-identity-and-freshness)).
+24. Signing authority → who holds it, the record it signs, the trust-anchor format and the recovery key ([L2](#l2-keyring-and-lifecycle)).
+25. Compatibility at 1.0 → what happens to draft wire IDs: legacy feature, `Forbidden`, or kept openable.
+26. The `Fips` suite name → proposed: drop it as a separate suite. `Cnsa2` on the `aws-lc-rs` backend plus `backend_info()` says the same thing without implying a compliance result.
+27. Open-policy shape → the caller-supplied policy struct (minimum status, required signer, work budgets, legacy access). Its shape is fixed before the `open` signature is promised stable, even though signatures arrive later.
+
+## Security scope
+
+A first threat model is written with SPEC.md in Phase 1, because it decides format questions; `docs/THREAT_MODEL.md` is completed in Phase 8. The scope it starts from:
+
+- **In scope:** confidentiality of payloads against an adversary who records ciphertext now and has a quantum computer later; integrity of payload and header against anyone without the DEK; hostile input to every parser; a malicious sender in a multi-recipient file (key commitment); misuse resistance of the public API.
+- **In scope when the caller uses it:** object identity, through the caller context; sender authentication, through the signature and an expected-signer policy.
+- **Out of scope, and stated in the README:** recipient anonymity (`key_id` is visible); hiding payload length (chunk count and size are visible); anything a recipient does with the DEK (a recipient can re-encrypt or forge for other recipients unless the file is signed); freshness and rollback of stored headers, unless the L2 manifest is used; forward secrecy, replay detection and ordering between envelopes (this is not a session protocol); side channels inside a backend beyond what its upstream claims; compromise of the machine doing the sealing or opening.
+
+## Performance
+
+Performance rules that the format already allows and that must not be lost in implementation:
+
+- AEAD is in place and chunks are processed in a reused buffer: one chunk-sized allocation per stream, none per chunk.
+- Chunks are independent given the key and counter, so sealing and opening can be parallelised later without a format change. The first implementation is sequential.
+- Rewrap touches only headers and is batchable. KEK expansion from the seed is done once per batch, not once per object.
+- One-shot `seal` and `open` of a payload smaller than a chunk make one output allocation of a size known in advance, and don't go through the streaming machinery.
+- Benchmarks (`cargo bench`) run in CI so regressions are visible. They cover three workloads, because none predicts the others:
+  - *Bulk:* seal and open throughput per suite, and header parse.
+  - *Small messages:* total envelope bytes and one-shot seal and open latency for a 256-byte payload at one and at several recipients.
+  - *Rotation:* objects per second, header bytes written, payload bytes read (expected zero), root-provider calls, retries and peak memory.
+- Measure before optimising. The rotation numbers show whether storage latency, root-provider calls, key expansion or cryptography is the bottleneck; parallel chunk processing is added only if the bulk numbers call for it.
+
+## Assurance requirements
+
+These are built in from the start, not added later:
+- KATs and ACVP vectors run in CI for every backend, and every vector file records where it came from.
+- Our own golden vectors for every wire-format version and every suite are kept forever.
+- Constant-time testing of secret-dependent code.
+- Fuzzing of the header parser and of `open`.
+- **Independent review of the envelope transcript** (key schedule, MAC input, HPKE `info` and `aad`, context binding, the commitment claim) happens in Phase 1, before vectors are normative. It is a few pages, and it is the part no upstream proof or vector covers. It does not wait for the optional release audit.
+- HPKE is tested against published vectors (the HPKE-PQ draft's, and RFC 9180's where a test-only classical KEM makes them usable), not only against itself.
+- Negative vectors are first-class: every "must reject" rule in SPEC.md has a committed vector that a reader has to refuse.
+- Supply chain: `Cargo.lock` is committed, `cargo-deny` checks advisories, licences and sources, and CI actions are pinned by commit hash.
+- A security policy and threat model. A funded external audit is required before 1.0.

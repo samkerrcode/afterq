@@ -1,0 +1,172 @@
+# AfterQ
+
+**Post-quantum encryption for files and messages.**
+
+A Rust library and CLI for post-quantum envelope encryption, with key rotation built in.
+
+> [!WARNING]
+> **Experimental, unaudited.** AfterQ is an R&D project in early development. There is no code yet, and nothing here has had a security review. Don't use it to protect real data. Releases will stay `0.x` until an external audit.
+
+AfterQ encrypts files, objects and messages so that data recorded today stays confidential after large quantum computers arrive. It manages the keys too: you can rotate keys, move to new algorithms and retire old ones without re-encrypting your data.
+
+The Rust crate and the command-line tool are both called **`afterq`**.
+
+## Why AfterQ
+
+- **Protection against "harvest now, decrypt later".** Every file is wrapped with a post-quantum or hybrid key exchange (ML-KEM, X-Wing), so ciphertext copied today can't be broken by a quantum computer later.
+- **Rotation that doesn't touch your data.** Each object has its own data key, and only the small header that wraps it is ever rewritten. Rotating the keys for 10,000 objects rewrites a few megabytes of headers and reads zero payload bytes.
+- **Ready for the next algorithm.** The PQ standards are still settling. Algorithms are registry entries, not code paths, so new KEMs, signatures or final codepoints arrive without a format redesign.
+- **Standards, not invented crypto.** Built from HPKE (RFC 9180), X-Wing, STREAM chunked AEAD, HKDF, COSE and the NIST SP 800-57 key lifecycle.
+- **Runs anywhere.** Pure-Rust, `no_std`, WASM, a FIPS-validated backend, and bindings for C and Python.
+
+## How it works
+
+AfterQ uses **envelope encryption**. Every object gets a fresh random data key (DEK) that encrypts the payload. The DEK is then wrapped for each recipient with a post-quantum key exchange and stored in a small header next to the payload.
+
+```mermaid
+flowchart LR
+    P[Your data] -->|"encrypt in 64 KiB chunks<br/>(AES-256-GCM / ChaCha20)"| C[Encrypted payload]
+    DEK((Random DEK<br/>one per object)) --> C
+    DEK -->|"wrap with HPKE +<br/>ML-KEM / X-Wing"| H[Header<br/>one stanza per recipient]
+    H --- C
+```
+
+Because the payload depends only on the DEK and not on who the recipients are, adding a recipient, rotating a key or moving to a new algorithm only replaces the header.
+
+## Reference architecture
+
+AfterQ is built in four layers. Each layer depends only on the one below it, and only the bottom layer talks to a cryptography library.
+
+```mermaid
+flowchart TB
+    subgraph APPS["Your applications"]
+        direction LR
+        A1[Backup / archive tools]
+        A2[SaaS services]
+        A3[Browser apps]
+        A4[Devices]
+    end
+
+    subgraph L3["L3 · Adapters"]
+        direction LR
+        CLI["afterq CLI"]
+        FFI[C FFI]
+        WASM[WASM]
+        PY[Python]
+    end
+
+    subgraph L2["L2 · Keyring & lifecycle"]
+        direction LR
+        KS[Key versions &<br/>lifecycle states]
+        ROT[Rotation &<br/>header-only rewrap]
+        AUD[Signed key chain &<br/>audit log]
+    end
+
+    subgraph L1["L1 · Envelope"]
+        direction LR
+        SEAL["seal / open<br/>(one-shot & streaming)"]
+        FMT[Native & COSE<br/>wire formats]
+    end
+
+    subgraph L0["L0 · Primitives"]
+        direction LR
+        REG[Algorithm registry]
+        BE["One backend per build:<br/>RustCrypto · libcrux · aws-lc-rs"]
+    end
+
+    subgraph ROOT["Root of trust"]
+        direction LR
+        VAULT[HashiCorp Vault]
+        KMS[AWS KMS]
+        HSM[PKCS#11 HSM]
+    end
+
+    STORE[("Object store / disk<br/>headers + payloads")]
+
+    APPS --> L3
+    APPS -. embed the library .-> L2
+    L3 --> L2
+    L2 --> L1
+    L1 --> L0
+    L2 -- wrap tenant keys --> ROOT
+    L1 -- read / write --> STORE
+```
+
+| Layer | What it does |
+|---|---|
+| **L0 Primitives** | The KEMs, ciphers, KDFs, MACs and signatures, behind common traits. You choose one backend at build time; an algorithm it lacks gives a clear "unsupported" error, never a silent fallback. |
+| **L1 Envelope** | Seals and opens data. Works on its own, without the keyring, for simple "encrypt to this public key" use. |
+| **L2 Keyring** | Owns the key hierarchy (root → per-tenant key → per-object DEK), rotation, lifecycle states and a tamper-evident audit log. |
+| **L3 Adapters** | The CLI, language bindings and connectors to Vault, KMS and HSMs. |
+
+The root key never leaves the KMS or HSM. Tenant keys are post-quantum key pairs wrapped under it, so the hierarchy has no classical weak link.
+
+More detail: [docs/DESIGN.md › Layered architecture](docs/DESIGN.md#layered-architecture).
+
+## Use cases
+
+| | Use case | What it looks like |
+|---|---|---|
+| **U1** | Quantum-safe backups and archives | `afterq seal` a multi-GB tarball to a PQ key, in constant memory |
+| **U2** | Team file sharing | One file sealed to several people at once |
+| **U3** | Tamper evidence | Flipped bytes, truncation and reordered chunks are all detected |
+| **U4** | Multi-tenant SaaS data at rest | A key per tenant, a DEK per object, rotation without touching payloads |
+| **U5** | Root key in a KMS or HSM | The same keyring backed by Vault, AWS KMS or a PKCS#11 token |
+| **U6** | Secrets in git | Per-environment config files you can rotate without re-sharing |
+| **U7** | Browser end-to-end encryption | Encrypt in the browser, decrypt with the CLI, and back |
+| **U8** | Constrained devices | A `no_std` device seals telemetry to a server key |
+| **U9** | Cross-language interop | COSE messages made in Rust and opened in Python |
+| **U10** | Algorithm migration | Move a tenant from X-Wing to ML-KEM-1024 (or HQC later) by rotating, without rewriting payloads |
+| **U11** | Store-and-forward messages | Seal a small event, pass it through a queue, open it only for the right tenant |
+
+Full list with requirements: [ROADMAP.md › Use cases](ROADMAP.md#use-cases).
+
+## Roadmap
+
+Every phase ends with a demo that runs from a clean clone, with no cloud accounts or secrets. External services run as local Docker emulators.
+
+| Phase | What gets built | Demo |
+|---|---|---|
+| **0** | Workspace, primitive traits, algorithm registry, RustCrypto backend, known-answer tests | KEM round-trip example and first benchmarks |
+| **1** | Wire-format spec, threat model, one-shot `seal` / `open` | `hello_seal` example and golden test vectors |
+| **2** | Streaming, multiple recipients, minimal CLI | Archive encryption (U1), team sharing (U2), tamper detection (U3), queue messages (U11) |
+| **MVP** | **`afterq` 0.1 on crates.io: library + CLI** | |
+| **3** | libcrux, aws-lc-rs and `no_std` backends | Backend conformance matrix; embedded device under QEMU (U8) |
+| **4** | Keyring: lifecycle, rotation, header-only rewrap, audit log | SaaS tenants (U4), secrets in git (U6), algorithm migration (U10) |
+| **5** | Vault, AWS KMS and PKCS#11 key stores | `just demo-vault`, `demo-kms`, `demo-hsm` via Docker (U5) |
+| **6** | COSE mode and post-quantum sender signatures (ML-DSA, SLH-DSA) | Rust ↔ Python interop (U9) |
+| **7** | WASM, Python and C bindings | Browser demo page (U7), Python notebook |
+| **8** | Hardening: constant-time tests, fuzzing, full threat model | Fuzzing coverage report; 1.0 only after an external audit |
+| **A** | Ongoing algorithm track: add algorithms as standards finalize | Migration demo with each new algorithm |
+
+Current status and task checklists: [ROADMAP.md](ROADMAP.md).
+
+## What AfterQ is not
+
+So that nobody relies on it for the wrong thing:
+
+- **Not a session or chat protocol.** There is no forward secrecy, ratchet or replay detection between messages. It complements TLS and SSH; it doesn't replace them.
+- **No recipient anonymity.** Files show a key ID in the clear, so files sealed to the same key can be linked.
+- **Payload length is visible.**
+- **No rollback protection on its own.** An old but once-valid header still opens, unless you use the keyring's optional manifest.
+- **Rewrap is not revocation.** Rotation stops new exposure. After a key compromise you need a **re-seal**, which generates a new data key.
+
+The full scope is in [docs/DESIGN.md › Security scope](docs/DESIGN.md#security-scope).
+
+## Documentation
+
+| Document | What's in it |
+|---|---|
+| [ROADMAP.md](ROADMAP.md) | Phases, tasks, use cases, demos and the decision register |
+| [docs/DESIGN.md](docs/DESIGN.md) | Architecture, suites, key lifecycle, crypto agility and open questions |
+| `docs/SPEC.md` *(Phase 1)* | The exact wire format |
+| `docs/STANDARDS.md` *(Phase 0)* | The standards and drafts used, with versions and codepoints |
+| `docs/THREAT_MODEL.md` *(Phase 1, completed in Phase 8)* | Assets, adversaries and non-goals |
+
+## Contributing and security
+
+AfterQ is open source and contributions are welcome. `CONTRIBUTING.md` and `SECURITY.md` arrive in Phase 0. Until then, please report suspected vulnerabilities privately through GitHub security advisories, not public issues.
+
+## License
+
+Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
