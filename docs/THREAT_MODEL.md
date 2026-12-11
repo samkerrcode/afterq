@@ -1,0 +1,108 @@
+# Threat model, v0
+
+> **Status: v0** (ROADMAP Phase 1). It covers layer 1, one-shot `seal` and `open` of a `PQE1`
+> object, and records decision D1.9. It starts from [DESIGN.md › Security scope](DESIGN.md#security-scope)
+> and is completed in Phase 8. AfterQ is experimental and unaudited.
+
+## Assets
+
+| Asset | Property wanted |
+|---|---|
+| The plaintext of a sealed object | Confidentiality now and after large quantum computers exist; integrity |
+| The DEK of an object | Never leaves memory; one DEK per object; wiped after use |
+| Recipient secret keys (seeds) | Held by the application or, from Phase 4, the keyring. AfterQ wipes its in-memory copies; storing them is the application's job |
+| Object identity | An object opens only as the object the caller asked for (through the caller context) |
+| The reading process | Bounded memory and work on any input, no crash |
+
+## Adversaries
+
+| | Adversary | Can |
+|---|---|---|
+| A1 | **Harvest now, decrypt later** | Record objects today and attack them later with a cryptographically relevant quantum computer |
+| A2 | **Storage or network** | Read, change, truncate, reorder, duplicate, swap or restore any stored or transmitted bytes: whole objects, headers, payloads, chunks. Holds no recipient key |
+| A3 | **Malicious sender** | Choose every byte of an object it seals, including the profile, the stanzas and a different DEK for each stanza |
+| A4 | **Hostile input** | Feed any bytes to the parser and to `open`, aiming at a crash, unbounded memory or work, or an error that leaks something |
+| A5 | **Malicious recipient** | Holds the DEK of every object sealed to it and can seal new objects to anyone's public key |
+| A6 | **Local timing observer** | Measure how long `seal` and `open` take |
+
+## What v0 claims
+
+| Against | Claim | Mechanism (SPEC.md) |
+|---|---|---|
+| A1 | Payloads and DEKs stay confidential | HPKE with ML-KEM or X-Wing (§ 6.4); 256-bit symmetric keys throughout |
+| A2 | Any change to an object is detected before plaintext is released: header bytes, chunk order, truncation, trailing bytes | `header_mac` over every header byte (§ 6.3); STREAM chunks with counter and last flag (§ 4); one-shot `open` returns only after every chunk verifies |
+| A2 | Two complete objects sealed to the same key cannot be swapped, **if** the caller gives them different contexts | The context is in every subkey; a mismatch fails `header_mac` (§ 6.2, D1.4) |
+| A2 | A stanza cannot be moved to another object | HPKE `info` contains the fixed header with the object's unique payload nonce (§ 6.4) |
+| A3 | Every reader who opens an object sees the same plaintext or the same failure | Key commitment through `header_mac` (§ 6.7). Matters fully once several recipients exist (Phase 2) |
+| A4 | No crash; memory bounded by limits checked before allocation; work bounded by the stanza count and the caller's unwrap budget | Rules R1–R21 (§ 8); limits (§ 9); fuzzing |
+| A4 | Errors reveal nothing secret | Errors before the first unwrap depend only on the header, the caller key's public half and the policy; everything after is one opaque `Crypto` error (§ 8) |
+| A6 | No secret-dependent timing in AfterQ's own code | Constant-time MAC comparison; secret bytes are not branched on. Primitives inherit the backend's claims |
+
+## Non-goals
+
+These are outside what layer 1 gives. The README states them (decision D2.4 in Phase 2).
+
+- **Freshness and rollback (decision D1.9).** Layer 1 gives identity through the context and
+  **does not give freshness**. An old object or header that was once valid for the same
+  context still opens. An adversary who controls storage can restore it, including after a
+  recipient was removed by a rewrap. Detecting that needs state the adversary cannot roll
+  back; Phase 4 offers it as an optional manifest (DESIGN.md › Object identity and freshness).
+- **Rewrap is not revocation.** Rewrap keeps the DEK. A removed recipient who kept the DEK, or
+  an old header, can still read the payload. The response to a compromised key is re-seal.
+- **Sender authentication.** HPKE base mode does not authenticate the sender: anyone with a
+  recipient's public key can seal to it. Signatures arrive in Phase 6.
+- **What a recipient does with the DEK (A5).** A recipient can decrypt, re-encrypt, or forge
+  a different object for the other recipients of a multi-recipient object. Only a signature
+  rules out the last.
+- **Recipient anonymity.** `key_id` is in clear, so objects sealed to the same key are
+  linkable, and the stanzas show how many recipients there are and which KEMs they use.
+- **Hiding the length.** The payload length and the chunk count are visible.
+- **Session properties.** No forward secrecy, no replay detection, no ordering between
+  objects. This is not a session protocol (DESIGN.md › Small messages).
+- **Compromise of the machine** that seals or opens, a broken random number generator, and
+  side channels inside a backend beyond what its upstream claims.
+
+## Assumptions
+
+- The backend's random number generator is a CSPRNG. A repeated DEK or payload nonce breaks
+  the object's confidentiality.
+- ML-KEM and X-Wing are IND-CCA secure; HKDF is a PRF and HMAC is a PRF and collision
+  resistant in its key at full output length; the AEADs are secure within their limits; HPKE
+  base mode is IND-CCA secure with these KEMs. X-Wing and the HPKE-PQ codepoints are drafts
+  (STANDARDS.md).
+- **The caller chooses contexts that identify objects.** If two objects share a context (for
+  example the empty context everywhere), A2 can swap them. Contexts hold stable identity only
+  (tenant, object ID, purpose), never a key version, so they survive rotation.
+- Wiping secrets is best effort: AfterQ zeroizes its own buffers but cannot clear copies made
+  by the operating system (swap, core dumps) or by the compiler.
+
+## Error and timing notes
+
+- **What a caller learns from errors.** `Malformed`, `UnknownAlgorithm`, `Unsupported`,
+  `Policy` and `NoRecipient` are decided on public data. `NoRecipient` says that no stanza
+  names the caller's key, which anyone can see by reading the header (SPEC.md reviewer
+  question 7).
+- **Where a `Crypto` failure happened** can show in timing: a failed unwrap or `header_mac`
+  returns before any chunk is processed, and a failed chunk after the earlier chunks. That
+  shows how far processing got on bytes the adversary itself changed; it does not depend on
+  secret data. ML-KEM and X-Wing decapsulation never fail on a malformed ciphertext (implicit
+  rejection); the HPKE open of `wrapped_dek` fails instead.
+- **Work per open** is at most one parse of a header of at most 1 MiB, at most `max_unwrap_attempts`
+  (default 16) decapsulations, and one pass over the payload.
+
+## Residual risks to review
+
+1. The transcript (SPEC.md § 6) is our own composition and has not been reviewed
+   independently (gate G1).
+2. X-Wing and the HPKE codepoints for ML-KEM are drafts; their wire IDs are private use.
+3. Fuzzing in Phase 1 is mutation-based and not coverage-guided (ROADMAP task 18).
+4. There is no automated constant-time testing yet (Phase 8).
+
+## What later phases add
+
+| Phase | Changes to this model |
+|---|---|
+| 2 | Several recipients and the post-quantum recipient rule (A3 key commitment fully in play); streaming with explicitly provisional output; the `Experimental` opt-in for sealing (D2.1) |
+| 4 | Keyring and rewrap: the rewriter authenticates the complete header and supplies the context; optional freshness manifest; candidate limits per `key_id` |
+| 6 | Sender signatures in the trailer; an expected-signer policy |
+| 8 | This document completed; constant-time tests; fuzz corpus in CI |

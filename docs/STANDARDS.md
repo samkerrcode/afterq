@@ -11,7 +11,8 @@ draft; a backend serves a draft algorithm only if the KATs for the pinned revisi
 Re-check this file at least quarterly and on any trigger in the
 [watch list](#watch-list-and-triggers).
 
-Last full check: **2026-12-10** (Phase 0).
+Last full check: **2026-12-10** (Phase 0). Phase 1 added the HPKE, STREAM, AEAD-limit and COSE
+documents below; their revisions were checked on the IETF Datatracker on 2026-12-10.
 
 ## Documents
 
@@ -21,7 +22,15 @@ Last full check: **2026-12-10** (Phase 0).
 | [draft-connolly-cfrg-xwing-kem-11](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/11/) X-Wing | 11 | Individual draft, Independent Submission stream; not an RFC | HPKE KEM ID `0x647A` (§7); sizes; 32-byte seed | X-Wing, `Experimental`, wire ID `0xFE7A`. Revision 11 does not require rejecting an all-zero X25519 output; AfterQ follows it (watch list) |
 | [draft-ietf-hpke-pq-05](https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/05/) PQ KEMs for HPKE | 05 (2026-07-06) | Standards Track draft; expires 2027-01-07 | HPKE KEM IDs `0x0041` ML-KEM-768, `0x0042` ML-KEM-1024 (Table 2), `0x647A` MLKEM768-X25519 (Table 3); one-stage SHAKE KDF IDs `0x0010`–`0x0013` (Table 1, not yet in the registry) | The HPKE IDs in the registry. The `Kdf` trait allows one-stage KDFs |
 | [draft-irtf-cfrg-concrete-hybrid-kems-04](https://datatracker.ietf.org/doc/draft-irtf-cfrg-concrete-hybrid-kems/04/) | 04 | CFRG draft | None directly | Defines MLKEM768-X25519, which HPKE-PQ-05 registers at `0x647A`, and states it "is identical to the X-Wing construction". So `0x647A` remains X-Wing |
-| [RFC 9180](https://www.rfc-editor.org/rfc/rfc9180) HPKE | Final | RFC | KDF IDs `0x0001` HKDF-SHA256, `0x0002` HKDF-SHA384; AEAD IDs `0x0002` AES-256-GCM, `0x0003` ChaCha20-Poly1305 | Official wire IDs equal these HPKE IDs. HPKE itself arrives in Phase 1 |
+| [RFC 9180](https://www.rfc-editor.org/rfc/rfc9180) HPKE | Final | RFC | KDF IDs `0x0001` HKDF-SHA256, `0x0002` HKDF-SHA384; AEAD IDs `0x0002` AES-256-GCM, `0x0003` ChaCha20-Poly1305 | Official wire IDs equal these HPKE IDs. Base mode (§5.1 key schedule, §6.1 single-shot API, §5.3 secret export) is implemented once over the L0 traits in `afterq::hpke` and wraps the DEK in every `PQE1` stanza ([SPEC.md § 6.4](SPEC.md#64-dek-wrap-one-per-stanza)). Tested with the RFC's Appendix A vectors (below) |
+| [draft-ietf-hpke-hpke-06](https://datatracker.ietf.org/doc/draft-ietf-hpke-hpke/06/) HPKE revision | 06 | HPKE working group draft (the RFC 9180 update that HPKE-PQ cites) | — | None yet. AfterQ follows RFC 9180; the RFC 9180 key schedule reproduces every HPKE-PQ-05 base-mode vector with a two-stage KDF. Watch list |
+| STREAM: Hoang, Reyhanitabar, Rogaway, Vizár, *Online Authenticated-Encryption and its Nonce-Reuse Misuse-Resistance*, CRYPTO 2015 ([ePrint 2015/189](https://eprint.iacr.org/2015/189)) | Published | Paper | — | The chunked payload: nonce = prefix ‖ counter ‖ last flag ([SPEC.md § 4](SPEC.md#4-payload)) |
+| [Tink streaming AEAD, AES-GCM-HKDF](https://developers.google.com/tink/streaming-aead/aes_gcm_hkdf_streaming) | Page as of 2026-12-10 | Specification of a deployed library | — | The nonce layout `noncePrefix ‖ i (4 bytes, big-endian) ‖ b (1 byte, last segment)`, and "only the first segment may be empty" (AfterQ: only an empty payload has an empty chunk). Analysis: Hoang and Shen, *Security of Streaming Encryption in Google's Tink Library*, CCS 2020 ([ePrint 2020/1019](https://eprint.iacr.org/2020/1019)) |
+| [draft-irtf-cfrg-aead-limits-13](https://datatracker.ietf.org/doc/draft-irtf-cfrg-aead-limits/13/) | 13 | CFRG draft | — | Per-object AEAD limits ([SPEC.md § 9](SPEC.md#9-limits)): §6.2.1 single-key AES-GCM gives 2^38 bytes per object at a 2^-60 advantage (the TLS 1.3 target, [RFC 8446 §5.5](https://www.rfc-editor.org/rfc/rfc8446#section-5.5)); §6.3.1 gives no confidentiality limit for ChaCha20-Poly1305. The multi-key view (§7) is a reviewer question |
+| [RFC 9052](https://www.rfc-editor.org/rfc/rfc9052) COSE structures, [RFC 9053](https://www.rfc-editor.org/rfc/rfc9053) COSE algorithms | Final | RFC | — | Recorded for the COSE_Encrypt mode (Phase 6); not implemented |
+| [draft-ietf-cose-hpke-27](https://datatracker.ietf.org/doc/draft-ietf-cose-hpke/27/) | 27 | COSE working group draft | — | Phase 6: HPKE in COSE_Encrypt. Not implemented |
+| [draft-ietf-cose-hpke-pq-pqt-01](https://datatracker.ietf.org/doc/draft-ietf-cose-hpke-pq-pqt-01/) | 01 | COSE working group draft | — | Phase 6: PQ and PQ/T hybrid KEMs for COSE-HPKE. Not implemented |
+| [draft-ietf-cose-pqc-kem-01](https://datatracker.ietf.org/doc/draft-ietf-cose-pqc-kem/01/) | 01 | COSE working group draft (replaced draft-ietf-jose-pqc-kem) | — | Phase 6: ML-KEM in COSE and JOSE. Not implemented |
 | [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869) HKDF | Final | RFC | — | HKDF-SHA256/384, two-stage |
 | [RFC 2104](https://www.rfc-editor.org/rfc/rfc2104) HMAC, [RFC 4231](https://www.rfc-editor.org/rfc/rfc4231) vectors | Final | RFC | — | HMAC-SHA256/384. MAC IDs are AfterQ-assigned (no external registry) |
 | [FIPS 180-4](https://doi.org/10.6028/NIST.FIPS.180-4) SHA-2 | Final | Final | — | SHA-256/384. Hash IDs are AfterQ-assigned |
@@ -32,11 +41,13 @@ Last full check: **2026-12-10** (Phase 0).
 | FIPS 204 ML-DSA, FIPS 205 SLH-DSA | Final | Final | — | Not used before Phase 4 (signatures). Can be `Recommended` when added |
 | FIPS 206 FN-DSA, HQC standard | — | No public draft | — | Watch list only |
 
-## Registry assignments (provisional until Phase 1)
+## Registry assignments (fixed for PQE1 at gate G1)
 
-The identifiers below are what `afterq_core::registry` contains in Phase 0. They become fixed
-when the first golden vector is committed in Phase 1 (gate G1). `0x0000` is never assigned;
-`0xFE00`–`0xFEFF` is private use (drafts, and algorithms with no IANA codepoint).
+The identifiers below are what `afterq_core::registry` contains. They become fixed for `PQE1`
+when gate G1 passes (Phase 1); until then they are provisional, like the golden vectors.
+Draft algorithms keep their private-use IDs until their specifications are final. `0x0000` is
+never assigned; `0xFE00`–`0xFEFF` is private use (drafts, and algorithms with no IANA
+codepoint); the 16 GREASE values `0x?A?A` of every kind are never assigned.
 
 | Kind | Wire ID | Algorithm | HPKE ID | Status | Source |
 |---|---|---|---|---|---|
@@ -52,12 +63,17 @@ when the first golden vector is committed in Phase 1 (gate G1). `0x0000` is neve
 | MAC | `0x0002` | HMAC-SHA384 | — | Recommended | RFC 2104 |
 | Hash | `0x0001` | SHA-256 | — | Recommended | FIPS 180-4 |
 | Hash | `0x0002` | SHA-384 | — | Recommended | FIPS 180-4 |
+| Stanza type | `0x0001` | HPKE (DEK wrapped with HPKE base mode) | — | — | SPEC.md § 3.3 |
+| Extension type | `0x0001` | `padding` (not critical) | — | — | SPEC.md § 3.4 |
+| Extension type | `0x8002` | `trailer` (critical; bit 15 is the critical bit) | — | — | SPEC.md § 3.4 |
 
 Payload profiles `0x0001` `aes256gcm-sha256`, `0x0002` `xchacha20-sha256`, `0x0003`
-`aes256gcm-sha384`, `0x0004` `chacha20-sha256`. Suites `Default`, `DefaultXChaCha`, `Cnsa2`
-and `Embedded` are all `Experimental` in Phase 0, because every KEM is (decision D2.1 settles
-what the default does about that). `Fips` is not in the registry: decision D3.4 proposes
-dropping it.
+`aes256gcm-sha384`, `0x0004` `chacha20-sha256`. Suites `0x0001` `Default`, `0x0002`
+`DefaultXChaCha`, `0x0003` `Cnsa2` and `0x0004` `Embedded` are all `Experimental`, because
+every KEM is (decision D2.1 settles what the default does about that); suite IDs are not on
+the wire and exist for key files (D2.2). `Fips` is not in the registry: decision D3.4 proposes
+dropping it. GREASE extension types with bit 15 set are critical, so readers must reject them;
+writers use only `0x0A0A`–`0x7A7A` as GREASE extensions.
 
 ## Crates: the `rustcrypto` backend
 
@@ -105,6 +121,9 @@ Details, digests and licenses: [tests/vectors/README.md](../tests/vectors/README
 | HKDF-SHA256/384 | Wycheproof; RFC 5869 Appendix A | `c0cfeee0`; RFC |
 | HMAC-SHA256/384 | Wycheproof; RFC 4231 §4 | `c0cfeee0`; RFC |
 | SHA-256/384 | NIST CAVP `shabytetestvectors` (short message, Monte Carlo) | CAVS 11.1 |
+| HPKE with ML-KEM-768, ML-KEM-1024, X-Wing | `hpkewg/hpke-pq` `test-vectors.json`: KEM (seed import, decapsulation, deterministic encapsulation) for all three; key schedule, encryptions and exports where the KDF and AEAD are registered | commit `6433c8fc` (tag `draft-ietf-hpke-pq-05`) |
+| HPKE key schedule, encryptions, exports | RFC 9180 Appendix A, base mode with HKDF-SHA256/384 and AES-256-GCM or ChaCha20-Poly1305 (8 vectors, 257 encryptions each), from `cfrg/draft-irtf-cfrg-hpke` `test-vectors.json`. Checked from each vector's `shared_secret`, so no classical KEM is needed (decision in task 9: no test-only DHKEM) | commit `5f503c56` |
+| `PQE1` envelope | AfterQ's own golden vectors, `tests/vectors/pqe1/vectors.json`, generated by `cargo xtask vectors`; **provisional** until 0.1 (D2.5) | this repository |
 
 ## Watch list and triggers
 
@@ -112,7 +131,10 @@ Details, digests and licenses: [tests/vectors/README.md](../tests/vectors/README
 |---|---|---|
 | X-Wing | RFC published, or the CFRG concrete-hybrid draft becomes the reference | New official wire ID; `0xFE7A` becomes decrypt-only. Check whether the final text requires rejecting an all-zero X25519 output; `x-wing` offers `DecapsulationKeyRejectNonContrib` if so |
 | HPKE-PQ | RFC published | Official wire IDs for ML-KEM; reconsider `Experimental` status of ML-KEM entries |
-| SHAKE one-stage KDFs | Wanted for a suite | Registry entries `0x0010`–`0x0013` (HPKE-PQ Table 1) |
+| SHAKE one-stage KDFs | Wanted for a suite | Registry entries `0x0010`–`0x0013` (HPKE-PQ Table 1). SPEC.md v0 defines the envelope key schedule for two-stage KDFs only, so a one-stage profile needs a spec change |
+| HPKE revision (draft-ietf-hpke-hpke) | New revision or RFC | Check for key-schedule or encoding changes against `afterq::hpke`; re-run both HPKE vector sets |
+| draft-irtf-cfrg-aead-limits | New revision or RFC | Re-check the per-object limits in SPEC.md § 9 |
+| COSE HPKE and PQ KEM drafts | New revision | Phase 6 only; record the revision here |
 | `getrandom` 0.4.4 | After 2026-12-14 | Re-read the changelog; bump if nothing argues against it |
 | `aes` 0.9.3+ | MSRV raised to 1.89, or a security fix | Bump |
 | `ml-kem` expanded-key API | Removal of the deprecated `ExpandedKeyEncoding` | Affects the ACVP decapsulation vectors and decision D3.1 |
