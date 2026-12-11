@@ -295,6 +295,19 @@
         "aead_id=2": "aead:0x0002",
         "aead_id=3": "aead:0x0003"
       }
+    },
+    {
+      "path": "pqe1/vectors.json",
+      "sha256": "7029657fc9b6460c4088affd79395b554dd3c39aac221bb4da005e10a8cbeca0",
+      "source": "afterq-golden",
+      "url": "crates/afterq/src/golden.rs",
+      "schema": "pqe1",
+      "map": {
+        "X-Wing": "kem:0xFE7A",
+        "ML-KEM-768": "kem:0xFE41",
+        "ML-KEM-1024": "kem:0xFE42"
+      },
+      "status": "provisional"
     }
   ]
 }
