@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/samkerrcode/afterq/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/samkerrcode/afterq/actions/workflows/ci.yml)
 [![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-red)](ROADMAP.md)
-[![Phase 0 of 8](https://img.shields.io/badge/roadmap-phase%200%20of%208-orange)](#roadmap)
+[![Phase 1 of 8](https://img.shields.io/badge/roadmap-phase%201%20of%208-orange)](#roadmap)
 [![Version 0.0.0](https://img.shields.io/badge/version-0.0.0-lightgrey)](CHANGELOG.md)
 [![Security: unaudited](https://img.shields.io/badge/security-unaudited-critical)](SECURITY.md)
 [![MSRV 1.88](https://img.shields.io/badge/MSRV-1.88-blue?logo=rust)](rust-toolchain.toml)
@@ -151,14 +151,14 @@ Full list with requirements: [ROADMAP.md › Use cases](ROADMAP.md#use-cases).
 
 ## Roadmap
 
-**Current status: Phase 0** (🚧 in progress). The task checklists are in [ROADMAP.md › Phase 0 tasks](ROADMAP.md#phase-0-tasks).
+**Current status: Phase 0 complete; Phase 1 is next.** The plan and task checklists are in [ROADMAP.md](ROADMAP.md).
 
 Every phase ends with a demo that runs from a clean clone, with no cloud accounts or secrets. External services run as local Docker emulators.
 
 | Phase | Status | What gets built | Demo |
 |---|---|---|---|
-| **0** | 🚧 **In progress** | Workspace, primitive traits, algorithm registry, RustCrypto backend, known-answer tests | KEM round-trip example and first benchmarks |
-| **1** | Planned | Wire-format spec, threat model, one-shot `seal` / `open` | `hello_seal` example and golden test vectors |
+| **0** | ✅ Done | Workspace, primitive traits, algorithm registry, RustCrypto backend, known-answer tests | KEM round-trip example and first benchmarks |
+| **1** | ⏭️ **Next** | Wire-format spec, threat model, one-shot `seal` / `open` | `hello_seal` example and golden test vectors |
 | **2** | Planned | Streaming, multiple recipients, minimal CLI | Archive encryption (U1), team sharing (U2), tamper detection (U3), queue messages (U11) |
 | **MVP** | | **`afterq` 0.1 on crates.io: library + CLI** | |
 | **3** | Planned | libcrux, aws-lc-rs and `no_std` backends | Backend conformance matrix; embedded device under QEMU (U8) |
