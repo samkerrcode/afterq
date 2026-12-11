@@ -323,16 +323,16 @@ Code may be written against the proposed answers once they are recorded in SPEC.
 
 Open items, as of 2026-12-11. Items marked **G1b** need a human expert and have `help wanted` issues; the rest are maintainer decisions or later-phase work.
 
-1. **G1b. Transcript review (task 5).** SPEC.md § 6 and § 4.2, with the questions in § 6.8: the commitment argument, binding the context only through the key schedule, the HPKE `aad` refinement, the trailer framing, the AEAD limits in the multi-key setting, cross-object effects of a DEK holder, and the public `NoRecipient` error.
+1. **G1b. Transcript review (task 5).** ([#3](https://github.com/samkerrcode/afterq/issues/3)) SPEC.md § 6 and § 4.2, with the questions in § 6.8: the commitment argument, binding the context only through the key schedule, the HPKE `aad` refinement, the trailer framing ([#4](https://github.com/samkerrcode/afterq/issues/4)), the AEAD limits in the multi-key setting, cross-object effects of a DEK holder, and the public `NoRecipient` error.
 2. **Golden vectors before G1:** kept, provisional (decided 2026-12-11).
 3. **`cargo-fuzz`** (task 18): not added for now (decided 2026-12-11); reconsidered in Phase 8.
-4. **G1b. Error classes** (D1.8): `Malformed` and `NoRecipient` were added beyond the three public classes. Check that the public errors are the right granularity, and that errors before the first unwrap depend only on public data.
+4. **G1b. Error classes** (D1.8): ([#6](https://github.com/samkerrcode/afterq/issues/6)) `Malformed` and `NoRecipient` were added beyond the three public classes. Check that the public errors are the right granularity, and that errors before the first unwrap depend only on public data.
 5. **Sealing with `Experimental` suites** is not gated yet; every suite is `Experimental` because every KEM is. D2.1 decides the opt-in in Phase 2.
 6. **Registry assignments** for stanza, extension and suite IDs become fixed when G1 passes.
-7. **G1b. AES-256-GCM limit**: 2^38 bytes per object from the single-key bound (SPEC.md § 9); confirm against the multi-key analysis.
+7. **G1b. AES-256-GCM limit**: ([#5](https://github.com/samkerrcode/afterq/issues/5)) 2^38 bytes per object from the single-key bound (SPEC.md § 9); confirm against the multi-key analysis.
 8. **Fuzzing depth**: mutation-based only; findings so far: none. Coverage-guided fuzzing and a committed corpus are Phase 8.
-9. **G1b. Threat model v0** (THREAT_MODEL.md): are the claims and non-goals right for an envelope format?
-10. **G1b. A second implementation** of SPEC.md, written from the spec alone in another language, that opens and refuses the golden vectors as declared. This tests the spec, not only the code.
+9. **G1b. Threat model v0** ([#7](https://github.com/samkerrcode/afterq/issues/7)) (THREAT_MODEL.md): are the claims and non-goals right for an envelope format?
+10. **G1b. A second implementation** ([#8](https://github.com/samkerrcode/afterq/issues/8)) of SPEC.md, written from the spec alone in another language, that opens and refuses the golden vectors as declared. This tests the spec, not only the code.
 
 ## Phase notes (beyond Phase 1)
 
