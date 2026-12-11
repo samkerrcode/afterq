@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 173.21" width="160" height="173.21" role="img" aria-label="AfterQ">
+  <title>AfterQ</title>
+  <path d="M40 0L20 34.64L60 34.64Z" fill="#40d9d0" stroke="#40d9d0" stroke-width="0.48" stroke-linejoin="round"/>
+  <path d="M40 0L80 0L60 34.64Z" fill="#44d0d6" stroke="#44d0d6" stroke-width="0.48" stroke-linejoin="round"/>
+  <path d="M80 0L60 34.64L100 34.64Z" fill="#45cfd6" stroke="#45cfd6" stroke-width="0.48" stroke-linejoin="round"/>
+  <path d="M80 0L120 0L100 34.64Z" fill="#4dbce1" stroke="#4dbce1" stroke-width="0.48" stroke-linejoin="round"/>
+  <path d="M120 0L100 34.64L140 34.64Z" fill="#4dbbe2" stroke="#4dbbe2" stroke-width="0.48" stroke-linejoin="round"/>
+  <path d="M20 34.64L0 69.28L40 69.28Z" fill="#40d9d0" stroke="#40d9d0" stroke-width="0.48" stroke-linejoin="round"/>
+  <path d="M20 34.64L60 34.64L40 69.28Z" fill="#44d0d6" stroke="#44d0d6" stroke-width="0.48" stroke-linejoin="round"/>
+  <path d="M100 34.64L140 34.64L120 69.28Z" fill="#5e95f9" stroke="#5e95f9" stroke-width="0.48" stroke-linejoin="round"/>
+  <path d="M140 34.64L120 69.28L160 69.28Z" fill="#56a8ee" stroke="#56a8ee" stroke-width="0.48" stroke-linejoin="round"/>
+  <path d="M0 69.28L40 69.28L20 103.92Z" fill="#4dbce1" stroke="#4dbce1" stroke-width="0.48" stroke-linejoin="round"/>
+  <path d="M40 69.28L20 103.92L60 103.92Z" fill="#45cfd6" stroke="#45cfd6" stroke-width="0.48" stroke-linejoin="round"/>
+  <path d="M120 69.28L100 103.92L140 103.92Z" fill="#5f94f9" stroke="#5f94f9" stroke-width="0.48" stroke-linejoin="round"/>
+  <path d="M120 69.28L160 69.28L140 103.92Z" fill="#638bff" stroke="#638bff" stroke-width="0.48" stroke-linejoin="round"/>
+  <path d="M20 103.92L60 103.92L40 138.56Z" fill="#56a9ed" stroke="#56a9ed" stroke-width="0.48" stroke-linejoin="round"/>
+  <path d="M60 103.92L40 138.56L80 138.56Z" fill="#56a8ee" stroke="#56a8ee" stroke-width="0.48" stroke-linejoin="round"/>
+  <path d="M60 103.92L100 103.92L80 138.56Z" fill="#5e95f9" stroke="#5e95f9" stroke-width="0.48" stroke-linejoin="round"/>
+  <path d="M100 103.92L80 138.56L120 138.56Z" fill="#5f94f9" stroke="#5f94f9" stroke-width="0.48" stroke-linejoin="round"/>
+  <path d="M100 103.92L140 103.92L120 138.56Z" fill="#638bff" stroke="#638bff" stroke-width="0.48" stroke-linejoin="round"/>
+  <path d="M140 103.92L120 138.56L160 138.56Z" fill="#5f94f9" stroke="#5f94f9" stroke-width="0.48" stroke-linejoin="round"/>
+  <path d="M120 138.56L100 173.21L140 173.21Z" fill="#5f94f9" stroke="#5f94f9" stroke-width="0.48" stroke-linejoin="round"/>
+  <path d="M120 138.56L160 138.56L140 173.21Z" fill="#638bff" stroke="#638bff" stroke-width="0.48" stroke-linejoin="round"/>
+</svg>

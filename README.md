@@ -1,4 +1,9 @@
-# AfterQ
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/afterq-logo-dark.svg">
+    <img alt="AfterQ" src="docs/brand/afterq-logo-light.svg" width="300">
+  </picture>
+</h1>
 
 **Post-quantum encryption for files and messages.**
 
