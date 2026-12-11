@@ -47,7 +47,10 @@ pub mod dynamic;
 pub mod hazmat;
 
 pub use error::{Error, Result, check_len};
-pub use registry::{AeadId, Class, HashId, KdfId, KemId, MacId, ProfileId, SigId, Status, Suite};
+pub use registry::{
+    AeadId, Class, ExtensionType, HashId, KdfId, KemId, MacId, ProfileId, SigId, StanzaType,
+    Status, Suite,
+};
 #[cfg(feature = "alloc")]
 pub use secret::SecretVec;
 pub use secret::SharedSecret;

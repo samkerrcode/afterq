@@ -3,26 +3,35 @@
 //! Post-quantum envelope encryption with key lifecycle management.
 //!
 //! > **Experimental, unaudited.** AfterQ is an R&D project in early development and
-//! > nothing here has had a security review. Don't use it to protect real data.
+//! > nothing here has had a security review. Don't use it to protect real data. The wire
+//! > format (`PQE1`, `docs/SPEC.md`) is provisional until its transcript has been reviewed
+//! > independently (decisions D1.3–D1.5).
 //!
-//! ## Status: Phase 0
+//! ## Status: Phase 1
 //!
-//! This release contains layer 0 only: the algorithm [`registry`], the primitive
-//! interfaces in [`primitives`], and the one backend compiled into this build, reached
-//! through [`backend()`]. The envelope API (`seal` and `open`) arrives in Phase 1. See
-//! `ROADMAP.md`.
+//! One-shot envelope encryption to one recipient: [`seal`] and [`open`], in attached and
+//! [detached](seal_detached) form, bound to a caller-supplied context. Streaming, several
+//! recipients and the CLI arrive in Phase 2; the keyring in Phase 4. See `ROADMAP.md`.
 //!
 //! ```
-//! use afterq::KemId;
+//! use afterq::{OpenPolicy, SecretKey, Suite};
 //!
-//! // Pick a KEM from its wire identifier, as a reader of a header would.
-//! let kem = afterq::backend().kem(KemId::X_WING)?;
-//! let recipient = kem.generate()?;
-//! let (ciphertext, sender_secret) = recipient.encapsulation_key()?.encapsulate()?;
-//! let recipient_secret = recipient.decapsulate(&ciphertext)?;
-//! assert_eq!(sender_secret, recipient_secret); // constant-time comparison
+//! // The recipient generates a key pair and publishes the public half.
+//! let recipient = SecretKey::generate_for(Suite::Default)?;
+//!
+//! // A sender seals to it. The context names the object; it is not stored in the file.
+//! let envelope = afterq::seal(Suite::Default, &[recipient.public_key()], b"backups/2026-12", b"data")?;
+//!
+//! // The recipient opens with the same context.
+//! let plaintext = afterq::open(&recipient, b"backups/2026-12", &OpenPolicy::default(), &envelope)?;
+//! assert_eq!(plaintext, b"data");
 //! # Ok::<(), afterq::Error>(())
 //! ```
+//!
+//! What a sealed object is, byte for byte, is in `docs/SPEC.md`; [`format::Header`] parses
+//! one for inspection. The lower layers stay reachable: the algorithm [`registry`], the
+//! primitive interfaces in [`primitives`] and the backend compiled into this build,
+//! through [`backend()`].
 //!
 //! ## Backends
 //!
@@ -34,6 +43,10 @@
 #![no_std]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+
+extern crate alloc;
+#[cfg(test)]
+extern crate std;
 
 #[cfg(not(any(feature = "rustcrypto", feature = "libcrux", feature = "aws-lc-rs")))]
 compile_error!(
@@ -58,10 +71,24 @@ compile_error!("afterq: the `libcrux` backend is planned for Phase 3 and does no
 #[cfg(feature = "aws-lc-rs")]
 compile_error!("afterq: the `aws-lc-rs` backend is planned for Phase 3 and does not exist yet.");
 
+mod envelope;
+pub mod format;
+pub mod hpke;
+mod keys;
+mod schedule;
+mod stream;
+
+// Golden vectors need deterministic encapsulation, which only this backend offers today.
+#[cfg(all(test, feature = "rustcrypto"))]
+mod golden;
+
 pub use afterq_core::{
-    AeadId, Backend, BackendInfo, Class, Error, HashId, KdfId, KemId, KeyEncoding, MacId,
-    ProfileId, Result, SecretVec, SharedSecret, SigId, Status, Suite, registry,
+    AeadId, Backend, BackendInfo, Class, Error, ExtensionType, HashId, KdfId, KemId, KeyEncoding,
+    MacId, ProfileId, Result, SecretVec, SharedSecret, SigId, StanzaType, Status, Suite, registry,
 };
+pub use envelope::{Detached, OpenPolicy, open, open_detached, seal, seal_detached};
+pub use format::MAX_CONTEXT_LEN;
+pub use keys::{PublicKey, SecretKey};
 
 /// Constant-time helpers for secret values.
 pub mod secret {

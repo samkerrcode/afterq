@@ -20,9 +20,21 @@ kat:
 demo-kem-roundtrip:
     cargo run --release --example kem_roundtrip
 
+# Phase 1 demo: seal a message with a context, open it, and see where the bytes go.
+demo-hello-seal:
+    cargo run --release --example hello_seal
+
 # Every demo.
 demos:
     cargo xtask examples
+
+# Regenerate the PQE1 golden vectors and the SPEC.md hexdump (review the diff).
+vectors:
+    cargo xtask vectors
+
+# Fuzz the header parser and open for a minute.
+fuzz:
+    cargo xtask fuzz --seconds 60
 
 # Benchmarks; rewrites docs/benchmarks.md.
 bench:

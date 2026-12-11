@@ -45,6 +45,7 @@ version = "0.0.0"
 dependencies = [
  "afterq-backend-rustcrypto",
  "afterq-core",
+ "zeroize",
 ]
 
 [[package]]
@@ -82,6 +83,7 @@ dependencies = [
 name = "afterq-kat"
 version = "0.0.0"
 dependencies = [
+ "afterq",
  "afterq-backend-rustcrypto",
  "afterq-core",
 ]

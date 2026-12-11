@@ -23,6 +23,8 @@ aws-lc-rs = []
 [dependencies]
 afterq-core = { workspace = true, features = ["alloc"] }
 afterq-backend-rustcrypto = { workspace = true, optional = true, features = ["alloc"] }
+# Already in the tree through afterq-core; used to clear partial plaintext on failure.
+zeroize = { workspace = true, features = ["alloc"] }
 
 [[bench]]
 name = "primitives"

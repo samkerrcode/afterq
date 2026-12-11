@@ -6,15 +6,20 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = false
+# `cargo run -p afterq-kat` runs the known-answer tests; `afterq-fuzz` is the fuzzer.
+default-run = "afterq-kat"
 
 [features]
 # The backend under test. Mirrors the backend features of `afterq`; Phase 3 adds more.
 default = ["rustcrypto"]
-rustcrypto = ["dep:afterq-backend-rustcrypto"]
+rustcrypto = ["dep:afterq-backend-rustcrypto", "afterq/rustcrypto"]
 
 [dependencies]
 afterq-core = { workspace = true, features = ["alloc"] }
 afterq-backend-rustcrypto = { workspace = true, optional = true, features = ["alloc"] }
+# L1, for the HPKE, golden-vector and fuzz runners. Selecting its backend independently is
+# Phase 3 work; today it uses its default, the same `rustcrypto` backend.
+afterq.workspace = true
 
 [lints]
 workspace = true

@@ -12,7 +12,7 @@ use crate::json::Json;
 use crate::manifest::{Entry, Manifest, Target};
 use crate::{FileReport, NOT_SERVED, Tally, hex, rsp};
 
-type Check = Result<(), String>;
+pub(crate) type Check = Result<(), String>;
 
 pub(crate) fn run_entry(
     backend: &dyn DerandBackend,
@@ -50,6 +50,8 @@ pub(crate) fn run_entry(
             "cavp-sha-monte" => cavp_sha_monte(b, entry, &rsp::parse(&text)?, &mut tally),
             "rfc5869" => rfc5869(b, entry, &rsp::parse(&text)?, &mut tally),
             "rfc4231" => rfc4231(b, entry, &rsp::parse(&text)?, &mut tally),
+            "hpke" => crate::hpke::run(b, entry, &Json::parse(&text)?, &mut tally),
+            "pqe1" => crate::pqe1::run(b, &Json::parse(&text)?, &mut tally),
             other => Err(format!("unknown schema `{other}`")),
         }
     });
@@ -89,7 +91,7 @@ fn load(backend: &dyn DerandBackend, entry: &Entry, dir: &Path) -> Result<String
 
 // ---- helpers ---------------------------------------------------------------------------
 
-fn eq(what: &str, got: &[u8], want: &[u8]) -> Check {
+pub(crate) fn eq(what: &str, got: &[u8], want: &[u8]) -> Check {
     if got == want {
         Ok(())
     } else {
@@ -109,7 +111,7 @@ fn brief_hex(bytes: &[u8]) -> String {
     }
 }
 
-fn op(what: &'static str) -> impl Fn(Error) -> String {
+pub(crate) fn op(what: &'static str) -> impl Fn(Error) -> String {
     move |e| format!("{what} failed: {e}")
 }
 
@@ -142,7 +144,7 @@ fn test_label(prefix: &str, test: &Json) -> String {
     }
 }
 
-fn kem_target(entry: &Entry, name: &str) -> Result<Option<KemId>, String> {
+pub(crate) fn kem_target(entry: &Entry, name: &str) -> Result<Option<KemId>, String> {
     match entry.target(name) {
         None => Ok(None),
         Some(Target::Kem(id)) => Ok(Some(id)),
@@ -150,7 +152,7 @@ fn kem_target(entry: &Entry, name: &str) -> Result<Option<KemId>, String> {
     }
 }
 
-fn kem(b: &dyn DerandBackend, id: KemId) -> Result<Option<&dyn DynKem>, String> {
+pub(crate) fn kem(b: &dyn DerandBackend, id: KemId) -> Result<Option<&dyn DynKem>, String> {
     if !b.info().kems.contains(&id) {
         return Ok(None);
     }
@@ -159,7 +161,10 @@ fn kem(b: &dyn DerandBackend, id: KemId) -> Result<Option<&dyn DynKem>, String> 
         .map_err(|e| format!("backend lists {id} but refused it: {e}"))
 }
 
-fn kem_derand(b: &dyn DerandBackend, id: KemId) -> Result<Option<&dyn DynKemDerand>, String> {
+pub(crate) fn kem_derand(
+    b: &dyn DerandBackend,
+    id: KemId,
+) -> Result<Option<&dyn DynKemDerand>, String> {
     if !b.info().deterministic_kems.contains(&id) {
         return Ok(None);
     }
