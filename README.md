@@ -10,22 +10,24 @@
 [![MSRV 1.88](https://img.shields.io/badge/MSRV-1.88-blue?logo=rust)](rust-toolchain.toml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
-A Rust library and CLI for post-quantum envelope encryption, with key rotation built in.
+AfterQ is an experimental Rust project working toward post-quantum encryption for files and messages. Today you can run the primitive tests and the KEM demo; file encryption, the CLI and key rotation are planned.
 
 > [!WARNING]
 > **Experimental, unaudited.** AfterQ is an R&D project in early development. Only the lowest layer exists so far (Phase 0: primitives, algorithm registry, one backend), and nothing here has had a security review. Don't use it to protect real data. Releases will stay `0.x` until an external audit.
 
-AfterQ encrypts files, objects and messages so that data recorded today stays confidential after large quantum computers arrive. It manages the keys too: you can rotate keys, move to new algorithms and retire old ones without re-encrypting your data.
+The goal: encrypt files, objects and messages so that data recorded today stays confidential after large quantum computers arrive, and manage the keys too, so you can rotate keys, move to new algorithms and retire old ones without re-encrypting your data.
 
-The Rust crate and the command-line tool are both called **`afterq`**.
+The Rust crate and the planned command-line tool are both called **`afterq`**.
 
 ## Why AfterQ
 
-- **Protection against "harvest now, decrypt later".** Every file is wrapped with a post-quantum or hybrid key exchange (ML-KEM, X-Wing), so ciphertext copied today can't be broken by a quantum computer later.
-- **Rotation that doesn't touch your data.** Each object has its own data key, and only the small header that wraps it is ever rewritten. Rotating the keys for 10,000 objects rewrites a few megabytes of headers and reads zero payload bytes.
+What the design aims for. See the [roadmap](#roadmap) for what exists today.
+
+- **Designed to resist "harvest now, decrypt later".** Every file's data key is wrapped with a post-quantum or hybrid key exchange (ML-KEM, X-Wing), so that ciphertext copied today stays out of reach of a future quantum computer.
+- **Routine rotation that doesn't touch your data.** Each object has its own data key, and rotating an uncompromised recipient key rewrites only the small header that wraps it. Rotating the keys for 10,000 objects rewrites a few megabytes of headers and reads zero payload bytes. This keeps the data key, so it is not a response to a compromised key: that needs a [re-seal](#what-afterq-is-not).
 - **Ready for the next algorithm.** The PQ standards are still settling. Algorithms are registry entries, not code paths, so new KEMs, signatures or final codepoints arrive without a format redesign.
-- **Standards, not invented crypto.** Built from HPKE (RFC 9180), X-Wing, STREAM chunked AEAD, HKDF, COSE and the NIST SP 800-57 key lifecycle.
-- **Runs anywhere.** Pure-Rust, `no_std`, WASM, a FIPS-validated backend, and bindings for C and Python.
+- **Standards, not invented crypto.** Designed around HPKE (RFC 9180), X-Wing, STREAM chunked AEAD, HKDF, COSE and the NIST SP 800-57 key lifecycle.
+- **Runs anywhere.** A pure-Rust default backend, with `no_std`, WASM and bindings for C and Python planned.
 
 ## Try it (Phase 0)
 
@@ -41,6 +43,9 @@ cargo test --workspace
 The KEM demo picks each algorithm by its wire identifier, as a header parser will, and shows sizes, timings, seed export and implicit rejection of a tampered ciphertext. Benchmarks: [docs/benchmarks.md](docs/benchmarks.md).
 
 ## How it works
+
+> [!NOTE]
+> This section, the reference architecture and the use cases describe the **target design**. Most of it is not built yet.
 
 AfterQ uses **envelope encryption**. Every object gets a fresh random data key (DEK) that encrypts the payload. The DEK is then wrapped for each recipient with a post-quantum key exchange and stored in a small header next to the payload.
 
@@ -125,6 +130,8 @@ The root key never leaves the KMS or HSM. Tenant keys are post-quantum key pairs
 More detail: [docs/DESIGN.md › Layered architecture](docs/DESIGN.md#layered-architecture).
 
 ## Use cases
+
+The use cases the design targets; each is tied to a roadmap phase and demo.
 
 | | Use case | What it looks like |
 |---|---|---|

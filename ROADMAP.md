@@ -249,7 +249,7 @@ Use this checklist for every new KEM, KDF, AEAD, signature or combiner, and for 
 
 ### E. CI
 
-- [ ] **16. GitHub Actions.** Written (`.github/workflows/ci.yml`) and every step passes locally through `cargo xtask ci`; tick after the first green run on GitHub.
+- [x] **16. GitHub Actions.** `.github/workflows/ci.yml`; every step also runs locally through `cargo xtask ci`. First green run on GitHub: 2026-12-10.
   - `fmt`, `clippy` and `test` on stable and on the MSRV.
   - `cargo-deny`. Actions are pinned by commit hash and the workflow token is read-only.
   - A `no_std` build (`thumbv7em-none-eabihf`) and a `wasm32` check.
