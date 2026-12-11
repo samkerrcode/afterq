@@ -138,6 +138,11 @@ SPEC.md v0 and the threat model v0 are written first and carry these answers. Co
 
 G1 also needs these tests to exist and fail correctly: two complete objects swapped under one key (context), and the final-chunk byte examples from D1.5. Both exist (2026-12-11). **G1 status: not passed** — the decisions are recorded, the code and tests follow them, and the independent review (task 5) has not started.
 
+**G1 in two stages (decided 2026-12-11 by the maintainer).** A human expert reviewer may not be available for some time, so:
+
+- **G1a, AI review:** an AI reviewer works through the review steps (SPEC.md § 6.8 and the PR checklist), and its findings and their resolution are written down. G1a is enough to close Phase 1 and to continue R&D in later phases.
+- **G1b, expert sign-off:** a human expert (credentialed or with a published record in applied cryptography) reviews the same packet and signs off. Each area is a GitHub issue labelled `help wanted` and `expert-review`. Until G1b, `PQE1` stays **provisional**: the golden vectors are marked provisional, the registry assignments are not fixed, the README says the format may change, and no release calls the format stable. A G1b finding that changes the transcript is handled as a spec change: SPEC.md first, then `cargo xtask vectors`.
+
 ### Phase 2: gate G2, before 0.1 is published
 
 | | ID | Decision | Proposed answer | Recorded in |
@@ -297,7 +302,7 @@ Code may be written against the proposed answers once they are recorded in SPEC.
 - [x] **15. GREASE tests.** An unknown stanza type is skipped, an unknown non-critical extension is skipped, an unknown critical extension is rejected, an unknown suite or profile fails cleanly with the "format unknown" error. Done 2026-12-11: unit tests in the format and envelope modules, and the `grease` golden vector.
 - [x] **16. Must-reject tests,** one per numbered SPEC rule, at least: oversized `header_len`, out-of-range `chunk_log2`, a reserved flag bit set, an unknown critical extension, a bad `header_mac`, a truncated payload, swapped chunks, an empty final chunk after a non-empty payload, trailing bytes, a wrong context, and two complete objects swapped under one key. Plus the D1.5 byte examples as positive and negative cases. Done 2026-12-11: a unit test per rule, and a golden vector per rule except R18 `Unsupported`, R20's one-stage-KDF case and R25, which can't be built in this release (SPEC.md § 8). Includes the D1.5 byte examples and two objects swapped under one key.
 - [x] **17. `cargo xtask vectors`.** Regenerates `tests/vectors/pqe1/` deterministically from fixed seeds and a fixed RNG through `hazmat`: positive vectors for each suite the backend serves, attached and detached, and a must-reject vector for every rule in task 16. `cargo xtask vectors --check` regenerates and diffs, and runs in `cargo xtask ci` and CI. The manifest records the vectors as **provisional** until 0.1 (D2.5). Std-only, like the rest of xtask. Done 2026-12-11: the generator is a test in `crates/afterq/src/golden.rs`, because deterministic sealing needs crate-internal code; every vector is opened and checked as it is generated, and the KAT harness re-derives each positive vector's transcript independently. The vectors themselves are committed separately, as provisional (see the note under Order).
-- [ ] **18. Fuzz targets** for the header parser and for `open` on arbitrary bytes, seeded from the golden vectors, with a short time-boxed CI job. Proposed: a `fuzz/` crate with `cargo-fuzz` (needs nightly and `libfuzzer-sys`), kept outside the workspace so it adds nothing to the main lockfile. That is a new dependency, so confirm it before adding. **In progress 2026-12-11:** a std-only mutation fuzzer (`cargo xtask fuzz`, `crates/afterq-kat/src/fuzz.rs`), seeded from the golden vectors and from objects sealed at start-up, runs for 20 s in `cargo xtask ci` and as a 120 s CI job; it checks for panics and that `open` accepts only unchanged objects. It is not coverage-guided. **Awaiting a decision** on adding `cargo-fuzz` (`libfuzzer-sys`).
+- [x] **18. Fuzz targets** for the header parser and for `open` on arbitrary bytes, seeded from the golden vectors, with a short time-boxed CI job. Proposed: a `fuzz/` crate with `cargo-fuzz` (needs nightly and `libfuzzer-sys`), kept outside the workspace so it adds nothing to the main lockfile. That is a new dependency, so confirm it before adding. **Done 2026-12-11:** a std-only mutation fuzzer (`cargo xtask fuzz`, `crates/afterq-kat/src/fuzz.rs`), seeded from the golden vectors and from objects sealed at start-up, runs for 20 s in `cargo xtask ci` and as a 120 s CI job; it checks for panics and that `open` accepts only unchanged objects. It is not coverage-guided. Decided: keep the std-only fuzzer for now (no new dependency); coverage-guided fuzzing (`cargo-fuzz`) is reconsidered in Phase 8.
 
 ### E. Demo and docs
 
@@ -311,21 +316,23 @@ Code may be written against the proposed answers once they are recorded in SPEC.
 2. Tasks 8–9 (HPKE) can run alongside A: they depend on RFC 9180, not on the transcript decisions.
 3. Tasks 10–14 once the decisions they depend on are recorded in SPEC.md, with tests 15–16 written next to the code.
 4. Tasks 17 and 20 commit vectors and the hexdump only after G1 has passed (task 5 done). Task 18 can start as soon as task 10 exists.
-   **Deviation, 2026-12-11, for the maintainer to confirm or undo:** the golden vectors and the generated hexdump were committed before G1, marked **provisional** in the vector file, the manifest and SPEC.md, in a commit of their own that can be dropped. Without it, `cargo test` accepts the absence (the SPEC.md block then holds a placeholder). The reason: the vectors are the most direct way for the reviewer to check the transcript, and the KAT harness already re-derives the transcript from them. If review changes the transcript, `cargo xtask vectors` regenerates them.
+   **Deviation, 2026-12-11, accepted by the maintainer:** the golden vectors and the generated hexdump were committed before G1, marked **provisional** in the vector file, the manifest and SPEC.md, in a commit of their own that can be dropped. Without it, `cargo test` accepts the absence (the SPEC.md block then holds a placeholder). The reason: the vectors are the most direct way for the reviewer to check the transcript, and the KAT harness already re-derives the transcript from them. If review changes the transcript, `cargo xtask vectors` regenerates them.
 5. Tasks 19 and 21 close the phase.
 
 ### Review and validation list (Phase 1)
 
-Open items that need a maintainer or an outside reviewer, as of 2026-12-11:
+Open items, as of 2026-12-11. Items marked **G1b** need a human expert and have `help wanted` issues; the rest are maintainer decisions or later-phase work.
 
-1. **Transcript review (task 5, gate G1).** SPEC.md § 6 and § 4.2, with the questions in § 6.8: the commitment argument, binding the context only through the key schedule, the HPKE `aad` refinement, the trailer framing, the AEAD limits in the multi-key setting, cross-object effects of a DEK holder, and the public `NoRecipient` error.
-2. **Golden vectors before G1** (the deviation under Order): keep the provisional vectors, or drop their commit until G1 passes.
-3. **`cargo-fuzz`** (task 18): approve the new dependency (a `fuzz/` crate outside the workspace, nightly), or keep the std-only fuzzer only.
-4. **Error classes** (D1.8): `Malformed` and `NoRecipient` were added beyond the three public classes. Check that the public errors are the right granularity, and that errors before the first unwrap depend only on public data.
+1. **G1b. Transcript review (task 5).** SPEC.md § 6 and § 4.2, with the questions in § 6.8: the commitment argument, binding the context only through the key schedule, the HPKE `aad` refinement, the trailer framing, the AEAD limits in the multi-key setting, cross-object effects of a DEK holder, and the public `NoRecipient` error.
+2. **Golden vectors before G1:** kept, provisional (decided 2026-12-11).
+3. **`cargo-fuzz`** (task 18): not added for now (decided 2026-12-11); reconsidered in Phase 8.
+4. **G1b. Error classes** (D1.8): `Malformed` and `NoRecipient` were added beyond the three public classes. Check that the public errors are the right granularity, and that errors before the first unwrap depend only on public data.
 5. **Sealing with `Experimental` suites** is not gated yet; every suite is `Experimental` because every KEM is. D2.1 decides the opt-in in Phase 2.
 6. **Registry assignments** for stanza, extension and suite IDs become fixed when G1 passes.
-7. **AES-256-GCM limit**: 2^38 bytes per object from the single-key bound (SPEC.md § 9); confirm against the multi-key analysis.
-8. **Fuzzing depth**: mutation-based only; findings so far: none. Coverage-guided fuzzing and a committed corpus are Phase 8 unless item 3 brings them forward.
+7. **G1b. AES-256-GCM limit**: 2^38 bytes per object from the single-key bound (SPEC.md § 9); confirm against the multi-key analysis.
+8. **Fuzzing depth**: mutation-based only; findings so far: none. Coverage-guided fuzzing and a committed corpus are Phase 8.
+9. **G1b. Threat model v0** (THREAT_MODEL.md): are the claims and non-goals right for an envelope format?
+10. **G1b. A second implementation** of SPEC.md, written from the spec alone in another language, that opens and refuses the golden vectors as declared. This tests the spec, not only the code.
 
 ## Phase notes (beyond Phase 1)
 
