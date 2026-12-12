@@ -18,8 +18,9 @@ rustcrypto = ["dep:afterq-backend-rustcrypto", "afterq/rustcrypto"]
 afterq-core = { workspace = true, features = ["alloc"] }
 afterq-backend-rustcrypto = { workspace = true, optional = true, features = ["alloc"] }
 # L1, for the HPKE, golden-vector and fuzz runners. Selecting its backend independently is
-# Phase 3 work; today it uses its default, the same `rustcrypto` backend.
-afterq = { workspace = true, features = ["test-support"] }
+# Phase 3 work; today it uses its default, the same `rustcrypto` backend. `std` adds the
+# `afterq::io` adapters, which the fuzzer checks against one-shot `open`.
+afterq = { workspace = true, features = ["test-support", "std"] }
 
 [lints]
 workspace = true

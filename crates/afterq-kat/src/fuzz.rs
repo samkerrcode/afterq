@@ -1,5 +1,5 @@
-//! A std-only mutation fuzzer for the `PQE1` header parser and for `open` (ROADMAP Phase 1,
-//! task 18).
+//! A std-only mutation fuzzer for the `PQE1` header parser, `open`, the streaming
+//! `Opener`, key records and armor (ROADMAP Phase 1 task 18, extended in Phase 2).
 //!
 //! It is **not coverage-guided**: it mutates valid and must-reject objects (the golden
 //! vectors when they are committed, plus objects sealed at start-up for every suite) with
@@ -9,7 +9,7 @@
 //! [`afterq::open_detached`]. A coverage-guided fuzzer (`cargo-fuzz`) needs a new
 //! dependency and is awaiting a decision (ROADMAP task 18).
 //!
-//! Two properties are checked on every input:
+//! Properties checked on every input:
 //!
 //! * **No panic** in any target.
 //! * **No forgery:** `open` succeeds only on the exact bytes of a known valid object (a seed
@@ -17,24 +17,57 @@
 //!   header byte is covered by `header_mac` and every payload byte by a chunk tag, so any
 //!   other input must fail. (A mutation can turn a must-reject seed back into the valid
 //!   object it was made from; that is not a forgery.)
+//! * **Streaming agrees with one-shot:** the streaming `Opener`, fed the input in pieces of
+//!   random sizes, returns exactly what `open` returns (the same plaintext or the same
+//!   error), and any provisional plaintext it releases before failing is a prefix of the
+//!   plaintext of a known object with the same header.
+//! * **One encoding:** a key record or armored text that parses re-encodes to exactly the
+//!   input bytes.
+//! * **The `std` adapters agree too** (added after the Phase 2 PR review, which found
+//!   their failure paths untested): `io::OpenReader` over a reader that returns short
+//!   pieces and fails now and then with `Interrupted` or a transient error, read into
+//!   buffers of random sizes and retried after each transient error, returns what `open`
+//!   returns, also through `io::ArmorReader` over the armored input; once it reports an
+//!   AfterQ error it repeats it. `io::ArmorReader` agrees with `armor::decode` on every
+//!   armor seed. `io::SealWriter` over a sink that takes short writes and may fail once
+//!   either produces an object that opens to the input, or, after the failure, refuses
+//!   every later call.
 
 use std::collections::BTreeMap;
+use std::io::{self, BufReader, Read, Write};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use afterq::armor::{self, Label};
 use afterq::format::{Header, PREAMBLE_LEN};
-use afterq::{KemId, OpenPolicy, SecretKey, Status, Suite};
+use afterq::io::{ArmorReader, OpenReader, SealWriter, afterq_error};
+use afterq::{KemId, OpenPolicy, Opener, PublicKey, SealPolicy, SecretKey, Status, Suite};
 
 use crate::hex;
 use crate::json::Json;
 
+/// What a seed is, and so which targets it is fed to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeedKind {
+    /// A `PQE1` object, attached.
+    Envelope,
+    /// A public key record (`PQP1`).
+    PublicRecord,
+    /// A secret key record (`PQS1`).
+    SecretRecord,
+    /// Armored text with this label.
+    Armor(Label),
+}
+
 /// A starting point for mutation: an object with the key, context and policy that open it
-/// (or that it must be refused under).
+/// (or that it must be refused under), or a key record or armored text.
 #[derive(Clone)]
 pub struct Seed {
     /// Where the seed came from.
     pub name: String,
+    /// What it is.
+    pub kind: SeedKind,
     /// Index into [`Corpus::keys`].
     pub key: usize,
     /// The context it was sealed with.
@@ -43,7 +76,10 @@ pub struct Seed {
     pub policy: OpenPolicy,
     /// The attached form.
     pub envelope: Vec<u8>,
-    /// The plaintext, if the unchanged seed opens.
+    /// The plaintext, if the unchanged seed is a genuinely sealed object for this key and
+    /// context. It may still be refused by [`Seed::policy`]: a must-reject vector that only
+    /// a policy refuses (R18, R20, R21) is a real object, and a mutation that combines it
+    /// with another seed's policy can open it legitimately.
     pub plaintext: Option<Vec<u8>>,
     /// Offsets of the length, count and identifier fields, for targeted mutation.
     fields: Vec<(usize, usize)>,
@@ -200,6 +236,7 @@ impl Corpus {
             corpus.add_golden(&Json::parse(&text)?)?;
         }
         let mut rng = Rng(0xAF7E_5EED);
+        let allow = SealPolicy::allow_experimental();
         for suite in Suite::ALL {
             let kem = suite.spec().kem;
             let len = kem
@@ -216,11 +253,13 @@ impl Corpus {
                     suite,
                     &[corpus.keys[index].1.public_key()],
                     context,
+                    &allow,
                     &plaintext,
                 )
                 .map_err(|e| e.to_string())?;
                 corpus.push(Seed {
                     name: format!("sealed {suite} {size}"),
+                    kind: SeedKind::Envelope,
                     key: index,
                     context: context.to_vec(),
                     policy: OpenPolicy::default(),
@@ -230,11 +269,80 @@ impl Corpus {
                 });
             }
         }
+        // Four recipients of three KEMs, opened with the last key; 1 KiB chunks would need
+        // the generator, so the payload spans two 64 KiB chunks instead.
+        let first = corpus.keys.len() - Suite::ALL.len();
+        let recipients: Vec<&PublicKey> = corpus.keys[first..]
+            .iter()
+            .map(|(_, k)| k.public_key())
+            .collect();
+        let plaintext: Vec<u8> = (0..70_000).map(|_| rng.byte()).collect();
+        let envelope = afterq::seal(Suite::Default, &recipients, b"four", &allow, &plaintext)
+            .map_err(|e| e.to_string())?;
+        corpus.push(Seed {
+            name: "sealed four recipients".into(),
+            kind: SeedKind::Envelope,
+            key: corpus.keys.len() - 1,
+            context: b"four".to_vec(),
+            policy: OpenPolicy::default(),
+            envelope,
+            plaintext: Some(plaintext),
+            fields: Vec::new(),
+        });
+        // Key records and armor for every key, and an armored envelope.
+        let mut extra = Vec::new();
+        for (index, (_, key)) in corpus.keys.iter().enumerate() {
+            let public = key.public_key().to_record();
+            let secret = key.to_record().map_err(|e| e.to_string())?;
+            let secret_armor = key.to_armor().map_err(|e| e.to_string())?;
+            for (kind, bytes) in [
+                (SeedKind::PublicRecord, public),
+                (SeedKind::SecretRecord, secret.expose_secret().to_vec()),
+                (
+                    SeedKind::Armor(Label::PublicKey),
+                    key.public_key().to_armor().into_bytes(),
+                ),
+                (
+                    SeedKind::Armor(Label::SecretKey),
+                    secret_armor.expose_secret().to_vec(),
+                ),
+            ] {
+                extra.push(Seed {
+                    name: format!("{kind:?} {} #{index}", key.kem()),
+                    kind,
+                    key: index,
+                    context: Vec::new(),
+                    policy: OpenPolicy::default(),
+                    envelope: bytes,
+                    plaintext: None,
+                    fields: Vec::new(),
+                });
+            }
+        }
+        let small = corpus
+            .seeds
+            .iter()
+            .find(|s| s.name.starts_with("sealed") && s.envelope.len() < 4000)
+            .ok_or("no small sealed seed")?;
+        extra.push(Seed {
+            name: "armored envelope".into(),
+            kind: SeedKind::Armor(Label::EncryptedFile),
+            envelope: armor::encode(Label::EncryptedFile, &small.envelope)
+                .map_err(|e| e.to_string())?
+                .into_bytes(),
+            plaintext: None,
+            ..small.clone()
+        });
+        for seed in extra {
+            corpus.push(seed);
+        }
         Ok(corpus)
     }
 
     fn push(&mut self, mut seed: Seed) {
-        seed.fields = structural_fields(&seed.envelope);
+        if seed.kind == SeedKind::Envelope {
+            seed.fields = structural_fields(&seed.envelope);
+        }
         self.seeds.push(seed);
     }
 
@@ -274,20 +382,42 @@ impl Corpus {
             let budget =
                 usize::try_from(p.u64_field("max_unwrap_attempts")?).map_err(|e| e.to_string())?;
             // A detached vector's header and payload, concatenated, are its attached form.
-            let opens = v.str_field("expected")? == "ok";
+            let expected = v.str_field("expected")?;
+            let plaintext = if expected == "ok" {
+                Some(v.hex_field("plaintext")?)
+            } else if expected == "Policy" {
+                // Refused only by its policy: if it opens under a policy that allows the lowest
+                // status, any budget and any suite, it is a real object (the KAT harness
+                // checks every golden vector independently of this).
+                let anything = OpenPolicy::default()
+                    .with_minimum_status(Status::Forbidden)
+                    .with_max_unwrap_attempts(afterq::MAX_RECIPIENTS);
+                afterq::open(
+                    &self.keys[key].1,
+                    &v.hex_field("context")?,
+                    &anything,
+                    &envelope,
+                )
+                .ok()
+            } else {
+                None
+            };
             self.push(Seed {
                 name: format!("golden {}", v.str_field("name")?),
+                kind: SeedKind::Envelope,
                 key,
                 context: v.hex_field("context")?,
-                policy: OpenPolicy::default()
-                    .with_minimum_status(status)
-                    .with_max_unwrap_attempts(budget),
-                envelope,
-                plaintext: if opens {
-                    Some(v.hex_field("plaintext")?)
-                } else {
-                    None
+                policy: {
+                    let policy = OpenPolicy::default()
+                        .with_minimum_status(status)
+                        .with_max_unwrap_attempts(budget);
+                    match p.get("required_suite").and_then(Json::as_str) {
+                        Some(name) => policy.with_required_suite(crate::pqe1::parse_suite(name)?),
+                        None => policy,
+                    }
                 },
+                envelope,
+                plaintext,
                 fields: Vec::new(),
             });
         }
@@ -365,7 +495,295 @@ fn mutate(rng: &mut Rng, input: &mut Vec<u8>, seed: &Seed, other: &Seed, max_len
 /// What one target saw: `Ok(Some(plaintext))` if `open` succeeded.
 type Outcome = Result<Option<Vec<u8>>, afterq::Error>;
 
-/// Runs the parser and `open` targets on one input.
+fn caught<T>(what: &str, f: &mut dyn FnMut() -> T) -> Result<T, String> {
+    panic::catch_unwind(AssertUnwindSafe(f)).map_err(|payload| {
+        let message = payload
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_owned())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "non-string panic".into());
+        format!("{what} panicked: {message}")
+    })
+}
+
+/// Opens `input` with the streaming `Opener` in pieces whose sizes come from `split`, and
+/// returns the outcome and the plaintext released before it.
+fn open_streaming(key: &SecretKey, seed: &Seed, input: &[u8], split: usize) -> (Outcome, Vec<u8>) {
+    let mut out = Vec::new();
+    let mut opener = match Opener::new(key, &seed.context, &seed.policy) {
+        Ok(o) => o,
+        Err(e) => return (Err(e), out),
+    };
+    let mut rest = input;
+    let mut piece = split.max(1);
+    while !rest.is_empty() {
+        let n = piece.min(rest.len());
+        if let Err(e) = opener.update(&rest[..n], &mut out) {
+            return (Err(e), out);
+        }
+        rest = &rest[n..];
+        piece = 1 + (piece * 7 + 13) % 70_001;
+    }
+    let result = opener.finish(&mut out);
+    (result.map(|()| Some(out.clone())), out)
+}
+
+/// Key-record and armor targets: no panic, and anything accepted re-encodes to the input.
+fn key_targets(seed: &Seed, input: &[u8], split: usize) -> Result<Vec<(String, Outcome)>, String> {
+    let canonical = |what: &str, ok: bool| {
+        if ok {
+            Ok(())
+        } else {
+            Err(format!("{what} accepted a non-canonical encoding"))
+        }
+    };
+    let outcome = match seed.kind {
+        SeedKind::Envelope => unreachable!("envelopes go to the envelope targets"),
+        SeedKind::PublicRecord => caught("PublicKey::from_record", &mut || {
+            PublicKey::from_record(input).map(|k| k.to_record())
+        })?,
+        SeedKind::SecretRecord => caught("SecretKey::from_record", &mut || {
+            SecretKey::from_record(input)
+                .and_then(|k| k.to_record())
+                .map(|r| r.expose_secret().to_vec())
+        })?,
+        SeedKind::Armor(Label::PublicKey) => caught("PublicKey::from_armor", &mut || {
+            PublicKey::from_armor(input).map(|k| k.to_armor().into_bytes())
+        })?,
+        SeedKind::Armor(Label::SecretKey) => caught("SecretKey::from_armor", &mut || {
+            SecretKey::from_armor(input)
+                .and_then(|k| k.to_armor())
+                .map(|t| t.expose_secret().to_vec())
+        })?,
+        SeedKind::Armor(label) => caught("armor::decode", &mut || {
+            armor::decode(label, input)
+                .and_then(|d| armor::encode(label, &d).map(String::into_bytes))
+        })?,
+    };
+    if let Ok(encoded) = &outcome {
+        canonical(&format!("{:?}", seed.kind), encoded == input)?;
+    }
+    let mut outcomes = vec![(format!("{:?}", seed.kind), outcome.map(|_| None))];
+    if let SeedKind::Armor(label) = seed.kind {
+        let streamed = caught("ArmorReader", &mut || armor_reader(label, input, split))??;
+        let whole = armor::decode(label, input).map(Some);
+        if streamed != whole {
+            return Err(format!(
+                "ArmorReader returned {:?} where armor::decode returned {:?}",
+                streamed.as_ref().map(|_| "data"),
+                whole.as_ref().map(|_| "data")
+            ));
+        }
+        outcomes.push(("ArmorReader".into(), streamed.map(|_| None)));
+    }
+    Ok(outcomes)
+}
+
+/// The error a [`Flaky`] reader or [`FlakySink`] injects, after which the caller retries.
+const TRANSIENT: &str = "afterq-fuzz: transient error";
+
+fn is_transient(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::Other && e.to_string() == TRANSIENT
+}
+
+/// A reader that returns its data in short pieces and fails now and then with
+/// `Interrupted` or a transient error, as a pipe or socket can.
+struct Flaky<'a> {
+    data: &'a [u8],
+    rng: Rng,
+}
+
+impl Read for Flaky<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self.rng.below(6) {
+            0 => Err(io::ErrorKind::Interrupted.into()),
+            1 => Err(io::Error::other(TRANSIENT)),
+            _ => {
+                let n = (1 + self.rng.below(9000))
+                    .min(buf.len())
+                    .min(self.data.len());
+                buf[..n].copy_from_slice(&self.data[..n]);
+                self.data = &self.data[n..];
+                Ok(n)
+            }
+        }
+    }
+}
+
+/// Reads `reader` to the end in buffers of random sizes (empty ones included), retrying
+/// after each transient error. Returns what was read, and the AfterQ error that stopped
+/// it, if any. Any other error is a finding, and so is a reader that does not repeat its
+/// AfterQ error.
+fn read_retrying(
+    reader: &mut dyn Read,
+    rng: &mut Rng,
+) -> Result<(Vec<u8>, Option<afterq::Error>), String> {
+    let mut out = Vec::new();
+    let mut buf = vec![0u8; 9000];
+    loop {
+        let size = rng.below(buf.len() + 1);
+        match reader.read(&mut buf[..size]) {
+            Ok(0) if size > 0 => return Ok((out, None)),
+            Ok(n) => out.extend_from_slice(&buf[..n]),
+            Err(e) if is_transient(&e) => {}
+            Err(e) => {
+                let Some(error) = afterq_error(&e) else {
+                    return Err(format!(
+                        "a reader returned an error that is not AfterQ's: {e}"
+                    ));
+                };
+                let again = reader.read(&mut buf[..1]);
+                if again.as_ref().err().and_then(afterq_error) != Some(error) {
+                    return Err(format!(
+                        "a reader did not repeat its error {error:?}: then {again:?}"
+                    ));
+                }
+                return Ok((out, Some(error)));
+            }
+        }
+    }
+}
+
+/// Decodes armored `input` through `ArmorReader` over a flaky reader.
+fn armor_reader(label: Label, input: &[u8], split: usize) -> Result<Outcome, String> {
+    let mut rng = Rng(split as u64 ^ 0xA2_0A2);
+    let flaky = Flaky {
+        data: input,
+        rng: Rng(rng.next()),
+    };
+    let lines = BufReader::with_capacity(1 + rng.below(200), flaky);
+    let mut reader = ArmorReader::new(lines, label);
+    let (data, error) = read_retrying(&mut reader, &mut rng)?;
+    Ok(match error {
+        None => Ok(Some(data)),
+        Some(e) => Err(e),
+    })
+}
+
+/// Opens `input` with `OpenReader` over a flaky reader, through armor if `armored`.
+/// Returns the outcome and the plaintext released before it.
+fn open_reader(
+    key: &SecretKey,
+    seed: &Seed,
+    input: &[u8],
+    split: usize,
+    armored: bool,
+) -> Result<(Outcome, Vec<u8>), String> {
+    let mut rng = Rng(split as u64 ^ u64::from(armored) << 40);
+    let text;
+    let source: Box<dyn Read> = if armored {
+        text = armor::encode(Label::EncryptedFile, input).map_err(|e| e.to_string())?;
+        let flaky = Flaky {
+            data: text.as_bytes(),
+            rng: Rng(rng.next()),
+        };
+        let lines = BufReader::with_capacity(1 + rng.below(200), flaky);
+        Box::new(ArmorReader::new(lines, Label::EncryptedFile))
+    } else {
+        Box::new(Flaky {
+            data: input,
+            rng: Rng(rng.next()),
+        })
+    };
+    let mut reader = match OpenReader::new(source, key, &seed.context, &seed.policy) {
+        Ok(r) => r,
+        Err(e) => {
+            let error = afterq_error(&e).ok_or("OpenReader::new failed outside AfterQ")?;
+            return Ok((Err(error), Vec::new()));
+        }
+    };
+    let (plaintext, error) = read_retrying(&mut reader, &mut rng)?;
+    Ok(match error {
+        None => (Ok(Some(plaintext.clone())), plaintext),
+        Some(e) => (Err(e), plaintext),
+    })
+}
+
+/// A sink that takes short writes and, if `fail_after` is set, fails once after that many
+/// writes, then works again.
+struct FlakySink {
+    got: Vec<u8>,
+    rng: Rng,
+    fail_after: Option<usize>,
+    failed: bool,
+}
+
+impl Write for FlakySink {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if let Some(n) = self.fail_after.as_mut() {
+            if *n == 0 {
+                self.fail_after = None;
+                self.failed = true;
+                return Err(io::Error::other(TRANSIENT));
+            }
+            *n -= 1;
+        }
+        let n = (1 + self.rng.below(20_000)).min(buf.len());
+        self.got.extend_from_slice(&buf[..n]);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Seals `input` as plaintext through `SealWriter` over a flaky sink. A complete object
+/// must open to `input`; after an injected failure every later call must fail. Returns
+/// the target's name for the statistics.
+fn seal_writer(key: &SecretKey, seed: &Seed, input: &[u8], split: usize) -> Result<String, String> {
+    let mut rng = Rng(split as u64 ^ 0x5EA1);
+    let sink = FlakySink {
+        got: Vec::new(),
+        rng: Rng(rng.next()),
+        fail_after: (rng.below(3) == 0).then(|| rng.below(3)),
+        failed: false,
+    };
+    let recipients = [key.public_key()];
+    let allow = SealPolicy::allow_experimental();
+    let mut writer = match SealWriter::new(sink, Suite::Default, &recipients, &seed.context, &allow)
+    {
+        Ok(w) => w,
+        Err(e) => {
+            let one_shot = afterq::seal(Suite::Default, &recipients, &seed.context, &allow, input);
+            if one_shot.err() != afterq_error(&e) {
+                return Err(format!("SealWriter::new failed ({e}) where seal did not"));
+            }
+            return Ok("SealWriter (refused)".into());
+        }
+    };
+    let mut rest = input;
+    while !rest.is_empty() {
+        let n = (1 + rng.below(100_000)).min(rest.len());
+        match writer.write(&rest[..n]) {
+            Ok(0) => return Err("SealWriter accepted nothing".into()),
+            Ok(m) => rest = &rest[m..],
+            Err(e) if is_transient(&e) => {
+                if writer.write(b"x").is_ok() || writer.finish().is_ok() {
+                    return Err("SealWriter went on after its sink failed".into());
+                }
+                return Ok("SealWriter (sink failed)".into());
+            }
+            Err(e) => return Err(format!("SealWriter failed: {e}")),
+        }
+    }
+    let sink = match writer.finish() {
+        Ok(sink) => sink,
+        Err(e) if is_transient(&e) => return Ok("SealWriter (sink failed)".into()),
+        Err(e) => return Err(format!("SealWriter::finish failed: {e}")),
+    };
+    debug_assert!(!sink.failed);
+    match afterq::open(key, &seed.context, &OpenPolicy::default(), &sink.got) {
+        Ok(plaintext) if plaintext == input => Ok("SealWriter".into()),
+        other => Err(format!(
+            "an object from SealWriter did not open to its input: {:?}",
+            other.map(|_| "other plaintext")
+        )),
+    }
+}
+
+/// Runs the parser, `open` and streaming targets on one envelope, or the key-record and
+/// armor targets on one of those.
 fn default_targets(
     corpus: &Corpus,
     seed: &Seed,
@@ -373,29 +791,22 @@ fn default_targets(
     split: usize,
     stats: &mut Stats,
 ) -> Result<Vec<(String, Outcome)>, String> {
+    if seed.kind != SeedKind::Envelope {
+        return key_targets(seed, input, split);
+    }
     let key = &corpus.keys[seed.key].1;
-    let caught = |what: &str, f: &mut dyn FnMut() -> Outcome| -> Result<Outcome, String> {
-        panic::catch_unwind(AssertUnwindSafe(f)).map_err(|payload| {
-            let message = payload
-                .downcast_ref::<&str>()
-                .map(|s| (*s).to_owned())
-                .or_else(|| payload.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "non-string panic".into());
-            format!("{what} panicked: {message}")
-        })
-    };
-    let parsed = caught("Header::parse", &mut || Header::parse(input).map(|_| None))?;
+    let parsed: Outcome = caught("Header::parse", &mut || Header::parse(input).map(|_| None))?;
     if parsed.is_ok() {
         stats.parsed += 1;
     }
     // Only a panic matters here; the result is not used.
-    let _ = caught("Header::parse_detached", &mut || {
+    let _: Outcome = caught("Header::parse_detached", &mut || {
         Header::parse_detached(&input[..split]).map(|_| None)
     })?;
-    let attached = caught("open", &mut || {
+    let attached: Outcome = caught("open", &mut || {
         afterq::open(key, &seed.context, &seed.policy, input).map(Some)
     })?;
-    let detached = caught("open_detached", &mut || {
+    let detached: Outcome = caught("open_detached", &mut || {
         afterq::open_detached(
             key,
             &seed.context,
@@ -405,10 +816,63 @@ fn default_targets(
         )
         .map(Some)
     })?;
-    Ok(vec![
-        ("open".into(), attached),
+    let (streamed, provisional) =
+        caught("Opener", &mut || open_streaming(key, seed, input, split))?;
+    if streamed != attached {
+        return Err(format!(
+            "the streaming Opener returned {:?} where open returned {:?}",
+            streamed.as_ref().map(|_| "plaintext"),
+            attached.as_ref().map(|_| "plaintext")
+        ));
+    }
+    // Plaintext that came out before a failure means the header verified: it must be a
+    // known object's header, and the plaintext a prefix of that object's.
+    let check_provisional = |what: &str, provisional: &[u8]| {
+        if provisional.is_empty() {
+            return Ok(());
+        }
+        let header = Header::parse(input).map(|(h, _)| h.as_bytes().to_vec());
+        let known = corpus.seeds.iter().any(|s| {
+            s.key == seed.key
+                && s.context == seed.context
+                && header.as_ref().is_ok_and(|h| s.envelope.starts_with(h))
+                && s.plaintext
+                    .as_ref()
+                    .is_some_and(|p| p.starts_with(provisional))
+        });
+        if known {
+            Ok(())
+        } else {
+            Err(format!("{what} released plaintext of no known object"))
+        }
+    };
+    check_provisional("the streaming Opener", &provisional)?;
+    let mut outcomes = vec![
+        ("open".into(), attached.clone()),
         ("open_detached".into(), detached),
-    ])
+        ("Opener".into(), streamed),
+    ];
+    // The `std` adapters, over a flaky reader, directly and through armor.
+    let armorable = !input.is_empty();
+    for (name, armored) in [("OpenReader", false), ("ArmorReader+OpenReader", true)] {
+        if armored && !armorable {
+            continue;
+        }
+        let (outcome, provisional) =
+            caught(name, &mut || open_reader(key, seed, input, split, armored))??;
+        if outcome != attached {
+            return Err(format!(
+                "{name} returned {:?} where open returned {:?}",
+                outcome.as_ref().map(|_| "plaintext"),
+                attached.as_ref().map(|_| "plaintext")
+            ));
+        }
+        check_provisional(name, &provisional)?;
+        outcomes.push((name.into(), outcome));
+    }
+    let sealed = caught("SealWriter", &mut || seal_writer(key, seed, input, split))??;
+    outcomes.push((sealed, Ok(None)));
+    Ok(outcomes)
 }
 
 /// Fuzzes with the parser and `open` targets.
@@ -522,6 +986,32 @@ mod tests {
         assert!(stats.outcomes.keys().any(|k| k.ends_with(": Ok")));
         assert!(stats.outcomes.keys().any(|k| k.ends_with(": Crypto")));
         assert!(stats.outcomes.keys().any(|k| k.ends_with(": Malformed")));
+    }
+
+    /// A CI finding (run 48935962988): a mutation of the `r21-unwrap-budget` seed became the
+    /// `r20-required-suite` object, cut short. That object is real; only a policy that
+    /// requires `Cnsa2` refuses it, so under r21's policy the streaming `Opener` rightly
+    /// released a prefix of its plaintext. The oracle must count it as a known object.
+    #[test]
+    fn a_policy_reject_is_still_a_known_object() {
+        let corpus = corpus();
+        let seed = |name: &str| {
+            corpus
+                .seeds
+                .iter()
+                .find(|s| s.name == format!("golden {name}"))
+                .unwrap()
+        };
+        let (r21, r20) = (seed("r21-unwrap-budget"), seed("r20-required-suite"));
+        assert!(
+            r20.plaintext.is_some(),
+            "a real object, refused only by policy"
+        );
+        let split = Header::parse(&r20.envelope).unwrap().0.len();
+        for input in [&r20.envelope[..], &r20.envelope[..r20.envelope.len() - 1]] {
+            let mut stats = Stats::default();
+            default_targets(&corpus, r21, input, split, &mut stats).unwrap();
+        }
     }
 
     #[test]

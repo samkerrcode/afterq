@@ -33,9 +33,9 @@ pub enum Error {
     Policy,
     /// The randomness source failed.
     Rng,
-    /// The input is not a well-formed envelope: it breaks one of the numbered structural
-    /// rules in docs/SPEC.md (a length, count, range or ordering rule). Checked on public
-    /// header bytes before any secret operation.
+    /// The input is not well formed: an envelope, key record or armored text that breaks one
+    /// of the numbered structural rules in docs/SPEC.md (a length, count, range, ordering or
+    /// encoding rule). Checked on public bytes before any secret operation.
     Malformed,
     /// No recipient stanza in the header names the caller's key (its key ID and KEM). The
     /// key ID is public, so this says nothing secret; once an unwrap has been attempted,
@@ -58,7 +58,7 @@ impl fmt::Display for Error {
             Error::InvalidPublicKey => "invalid public key",
             Error::Policy => "refused by policy",
             Error::Rng => "randomness source failed",
-            Error::Malformed => "malformed envelope",
+            Error::Malformed => "malformed input",
             Error::NoRecipient => "no recipient stanza for this key",
             Error::Crypto => "cryptographic operation failed",
         })

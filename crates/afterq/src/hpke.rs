@@ -4,7 +4,7 @@
 //! > [`open`](crate::open). This module is public so that the known-answer harness can run
 //! > the published HPKE vectors against the exact code the envelope uses.
 //! >
-//! > The raw key schedule ([`key_schedule`], from a shared secret) and the getters for its
+//! > The raw key schedule (`key_schedule`, from a shared secret) and the getters for its
 //! > key, base nonce and exporter secret exist only with the `test-support` feature, which
 //! > the known-answer harness enables. Never enable it in an application.
 //!

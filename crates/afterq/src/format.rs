@@ -56,9 +56,23 @@ pub const RESERVED_FLAGS: u8 = !FLAG_TRAILER;
 pub const NONCE_SUFFIX_LEN: usize = 5;
 /// The structural ceiling on chunks in one payload: the 32-bit counter (SPEC.md › Limits).
 pub const MAX_CHUNKS: u64 = 1 << 32;
-/// The hash whose output, truncated, is a standalone `key_id`:
-/// `SHA-256(kem wire ID ‖ public key)[..16]` (SPEC.md › Recipient keys).
+/// The hash of a key fingerprint, `SHA-256(u16(key family) ‖ public key)`, whose first 16
+/// bytes are a standalone `key_id` (SPEC.md › Recipient keys).
 pub const KEY_ID_HASH: HashId = HashId::SHA_256;
+/// The magic of a public key record (SPEC.md › Key records).
+pub const PUBLIC_KEY_MAGIC: [u8; 4] = *b"PQP1";
+/// The magic of a secret key record (SPEC.md › Key records).
+pub const SECRET_KEY_MAGIC: [u8; 4] = *b"PQS1";
+/// Key-encoding tag in a secret key record: the seed (what AfterQ writes).
+pub const KEY_ENCODING_SEED: u8 = 0x01;
+/// Key-encoding tag in a secret key record: the algorithm's expanded private key, for
+/// backends that cannot import seeds (decision D3.1, Phase 3).
+pub const KEY_ENCODING_EXPANDED: u8 = 0x02;
+/// The longest armored key a reader accepts, in bytes (4 MiB): room for KEMs whose public
+/// keys are about a megabyte.
+pub const MAX_KEY_ARMOR_LEN: usize = 4 << 20;
+/// Largest number of recipients a writer seals to: one stanza each, up to [`MAX_STANZAS`].
+pub const MAX_RECIPIENTS: usize = MAX_STANZAS;
 
 /// The fixed header: the 32 bytes every chunk authenticates and every subkey depends on.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -292,7 +306,24 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn parse(input: &[u8], detached: bool) -> Result<(Header<'_>, &[u8])> {
+/// Applies R1–R6 to the first bytes of an object and returns `header_len`: everything a
+/// reader that cannot seek needs to check before it buffers the header. `input` may be
+/// longer than the preamble; only its first [`PREAMBLE_LEN`] bytes are read.
+pub fn header_len_from_preamble(input: &[u8]) -> Result<usize> {
+    preamble(input).map(|p| p.header_len)
+}
+
+struct Preamble {
+    profile_id: ProfileId,
+    profile: &'static PayloadProfile,
+    chunk_log2: u8,
+    flags: u8,
+    mac_len: usize,
+    header_len: usize,
+}
+
+/// R1–R6, in numbered order.
+fn preamble(input: &[u8]) -> Result<Preamble> {
     // R1: the fixed header and `header_len` must be present.
     if input.len() < PREAMBLE_LEN {
         return Err(Error::Malformed);
@@ -325,6 +356,25 @@ fn parse(input: &[u8], detached: bool) -> Result<(Header<'_>, &[u8])> {
     if header_len < PREAMBLE_LEN + 4 + mac_len || header_len > MAX_HEADER_LEN {
         return Err(Error::Malformed);
     }
+    Ok(Preamble {
+        profile_id,
+        profile,
+        chunk_log2,
+        flags,
+        mac_len,
+        header_len,
+    })
+}
+
+fn parse(input: &[u8], detached: bool) -> Result<(Header<'_>, &[u8])> {
+    let Preamble {
+        profile_id,
+        profile,
+        chunk_log2,
+        flags,
+        mac_len,
+        header_len,
+    } = preamble(input)?;
     // R7: the header must be present in full (attached) or be exactly the input (detached).
     if (detached && header_len != input.len()) || header_len > input.len() {
         return Err(Error::Malformed);

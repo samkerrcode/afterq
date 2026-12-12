@@ -1,11 +1,13 @@
 # `PQE1` wire format, v0
 
-> **Status: provisional.** This is the first version of the specification (ROADMAP Phase 1).
-> The transcript (§ 6) is our own composition of standard parts. It has passed an AI review
+> **Status: provisional.** This is the first version of the specification (ROADMAP Phase 1;
+> Phase 2 added key records and armor in § 5, several recipients and the seal policy in § 7,
+> and key sets and a required suite in § 8, none of which changes an object's bytes). The
+> transcript (§ 6) is our own composition of standard parts. It has passed an AI review
 > (gate G1a, 2026-12-11, [record](reviews/g1a.md)) and is **awaiting expert review** (G1b;
 > decisions D1.3–D1.5). Until that review is recorded, the format, its registry assignments
-> and its golden vectors may change. AfterQ is experimental and unaudited: don't use
-> it to protect real data.
+> and its golden vectors may change (decision D2.5). AfterQ is experimental and unaudited:
+> don't use it to protect real data.
 
 This document is authoritative for bytes. [DESIGN.md](DESIGN.md) explains why the format
 looks the way it does; where the two disagree, this document wins and DESIGN.md is a bug.
@@ -204,10 +206,12 @@ The positive rows are golden vectors `chunks-1024/plaintext-{0,100,1024,1025,204
 row is `r23-empty-chunk-after-full`. Unit tests run the same examples through the
 non-seeking reader with trailers of 0, 1, 48 and 3309 bytes.
 
-The Phase 1 implementation of this reader is a test prototype: it reaches the split above but
-does **not** yet keep the `F + T + 1` bound (it copies its input and returns all chunks at
-once). The bounded reader is the first streaming task of Phase 2. The one-shot `open`, which
-has the whole payload, does not use it.
+The implementation (`stream::Framer`, Phase 2) keeps the bound: one buffer of `F + T + 1`
+bytes, reserved when the header has verified, from which each chunk known not to be the last
+is opened in place and dropped. Unit tests feed the same input byte by byte, in irregular
+pieces and as one slice, and check the chunks, the trailer and the bytes held. The streaming
+opener holds at most the header (≤ 1 MiB, released once verified) and this buffer. The
+one-shot `open`, which has the whole payload, uses the length-based split.
 
 ### 4.3 What the payload rules give
 
@@ -243,20 +247,95 @@ that adding one is not a structural change:
 | X-Wing | 1216 bytes (draft-connolly-cfrg-xwing-kem-11) | 32-byte seed |
 
 Public keys are validated when they are parsed (for ML-KEM, the FIPS 203 §7.2 modulus
-check), not when they are first used. Key-file and armor formats are decision D2.2
-(Phase 2).
+check), not when they are first used.
 
-### 5.2 `key_id`
-
-A standalone key's `key_id` is
+### 5.2 Fingerprint and `key_id` (decision D2.2)
 
 ```text
-key_id = SHA-256( u16(kem wire ID) ‖ public_key )[0..16]
+fingerprint = SHA-256( u16(key_family) ‖ public_key )        32 bytes
+key_id      = fingerprint[0..16]                              a standalone key's stanza key_id
 ```
 
-The keyring (Phase 4) fills it with a key version ID instead; the format treats it as opaque.
-It is visible in clear, so objects sealed to the same key are linkable: recipient anonymity
-is a non-goal ([THREAT_MODEL.md](THREAT_MODEL.md)).
+`key_family` is a registry field of the KEM. For every KEM registered today it equals the
+KEM's wire ID, so `key_id = SHA-256(u16(kem wire ID) ‖ public_key)[0..16]`, the Phase 1 rule,
+byte for byte. When a draft algorithm gets its final codepoint (DESIGN.md › Draft tracking),
+the final registry entry carries the **draft's** `key_family` if and only if its public keys
+are byte-identical to the draft's; a key then keeps its fingerprint and `key_id` across the
+change, and a user re-checking a fingerprint out of band sees the same value. If the
+encodings differ, the final entry is its own family, and its keys are new keys.
+
+Hashing the family as well as the key keeps a key from being confused across algorithms
+whose public keys could have the same length. Whether one key may be used under both a
+draft and a final codepoint is an open question for expert review (issue #11); until it is
+answered, a key is used under the one KEM ID it was created for, and stanzas name that ID.
+
+The keyring (Phase 4) fills `key_id` with a key version ID instead; the format treats it as
+opaque. It is visible in clear, so objects sealed to the same key are linkable: recipient
+anonymity is a non-goal ([THREAT_MODEL.md](THREAT_MODEL.md)). The fingerprint is not
+secret, and a user compares it in full (64 hex digits) when checking a key out of band.
+
+### 5.3 Key records
+
+A key is stored and exchanged as a record, usually armored (§ 5.5). Big-endian, as § 1.
+
+```text
+public key record  = "PQP1" ‖ u16 kem_id ‖ public_key
+secret key record  = "PQS1" ‖ u16 kem_id ‖ u8 encoding ‖ key
+```
+
+`kem_id` is the KEM's wire ID. `encoding` is `0x01` for the seed (§ 5.1), which is what
+AfterQ writes, or `0x02` for the algorithm's expanded private key (for ML-KEM, the FIPS 203
+`dk`), reserved for backends that cannot import seeds (decision D3.1); X-Wing defines no
+expanded encoding. The key's length is the registry's for that KEM and encoding: a record has
+no length field of its own and no room for anything else.
+
+A record names no suite. A suite is the sender's choice at seal time; which suites seal to a
+key follows from its KEM (§ 7). The suite IDs of § 11 are therefore not used by key records.
+
+**Secret key records are not encrypted at rest** in this version: a secret key file is
+protected by the file system (written owner-only, never replaced without an explicit flag).
+Passphrase or hardware protection belongs to the keyring (Phase 4).
+
+### 5.4 Key-record rules
+
+A reader checks, in this order, and rejects with:
+
+| Rule | Reject when | Error |
+|---|---|---|
+| K1 | The record is shorter than its fixed fields (6 bytes public, 7 secret), or its magic is not this record's. If the first three bytes match (`PQP`, `PQS`), it is another version of the record | `UnknownAlgorithm` if the first three bytes match, else `Malformed` |
+| K2 | `kem_id` is not registered, or (secret) `encoding` is not one the registry defines for the KEM | `UnknownAlgorithm` |
+| K3 | The key is not exactly the registry's length for the KEM and encoding | `Malformed` |
+| K4 | The build lacks the KEM or cannot import the encoding → `Unsupported`; the public key fails validation (§ 5.1) → `InvalidPublicKey` | as listed |
+
+A public key record is never read as a secret key record or the other way round (K1).
+`vectors.json` › `key_rejects` has a must-reject case for each rule that can be built.
+
+### 5.5 Armor
+
+Key records, and envelopes when a text form is wanted, are armored with the **strict**
+textual encoding of RFC 7468 (§ 3), narrowed to exactly one form per value:
+
+```text
+-----BEGIN <label>-----⏎
+<base64 of the record, standard alphabet with padding (RFC 4648 § 4), 64 characters per line>⏎
+<last line: 4 to 64 characters>⏎
+-----END <label>-----⏎
+```
+
+Labels: `AFTERQ PUBLIC KEY`, `AFTERQ SECRET KEY`, `AFTERQ ENCRYPTED FILE` (an attached
+object). Every line ends in a single LF (`⏎`), including the last. A reader rejects
+(`Malformed`):
+
+| Rule | Reject when |
+|---|---|
+| A1 | The text is longer than the reader's limit, checked before decoding: 4 MiB for an armored key |
+| A2 | Anything but exactly the `BEGIN` line for the expected label, the data lines and the matching `END` line: other text before or after (comments, headers, blank lines), CR, spaces, a missing final LF |
+| A3 | No data line, a data line other than the last that is not 64 characters, a last line that is not 4 to 64 characters, or a line whose length is not a multiple of 4 |
+| A4 | A character outside the standard alphabet, padding anywhere but the end of the last line, more than two `=`, or non-zero unused bits in the last group |
+
+So a decoded value re-encodes to exactly the text it came from; the fuzzer checks this
+property. A streaming reader works one line at a time and never holds more than one line
+(65 bytes) of text.
 
 ## 6. Transcript (the review packet)
 
@@ -431,25 +510,38 @@ the payload length, and anything a recipient does with the DEK. See
 
 A v0 writer:
 
-1. Rejects a context longer than 4096 bytes and a recipient list it does not support (Phase 1:
-   exactly one recipient), before anything else.
+1. Rejects, before anything else: a context longer than 4096 bytes, and a recipient list that
+   is empty or longer than 256 keys (`InvalidLength`); a recipient whose KEM the suite does
+   not seal to (`Policy`; decision D2.6: `Cnsa2` seals only to ML-KEM-1024, the other suites
+   to any registered post-quantum or hybrid KEM); a recipient set that breaks the
+   post-quantum recipient rule (`Policy`; DESIGN.md › Sealing, step 4: if any recipient is
+   post-quantum or hybrid, none may be classical-only); and an algorithm, among the profile,
+   the HPKE KDF and AEAD and every recipient's KEM, whose status is worse than the caller's
+   **seal policy** allows (`Policy`; decision D2.1: the default allows only `Recommended`,
+   `Experimental` and `Deprecated` need an explicit opt-in, `Forbidden` never seals).
+   Identical recipient keys are sealed to once.
 2. Draws a fresh 32-byte DEK and a fresh 24-byte `payload_nonce` from the backend's RNG.
 3. Writes the fixed header with the suite's profile, `chunk_log2` = 16 and no flags.
 4. Derives the subkeys (§ 6.2).
-5. For each recipient, wraps the DEK (§ 6.4) and writes an HPKE stanza with the recipient's
-   KEM, the suite's HPKE KDF and AEAD, and the recipient's `key_id`.
+5. For each recipient, in the order given, wraps the DEK (§ 6.4) with a fresh encapsulation
+   and writes an HPKE stanza with the recipient's KEM, the suite's HPKE KDF and AEAD, and the
+   recipient's `key_id`.
 6. Writes the header with `header_len`, the stanzas and any extensions, then `header_mac`
    (§ 6.3). The header must not exceed 1 MiB.
 7. Seals the payload (§ 4.1), failing before it writes anything if the plaintext passes a
    limit of § 9.
 
-The DEK and every subkey are wiped when sealing ends.
+The DEK and every subkey are wiped when sealing ends. A streaming writer (`Sealer`) does
+steps 1–6 when it starts and step 7 as plaintext arrives, holding back at most one chunk of
+plaintext so that it knows which chunk is the last; its output is byte for byte what the
+one-shot writer produces from the same randomness.
 
 ## 8. Opening and must-reject rules
 
-A reader is given the object, the caller's secret key, the caller's context and the
-caller's **open policy** (decision D1.8; DESIGN.md › Opening). None of these come from the
-object. It stops at the first rule that fails, checking them in this order:
+A reader is given the object, the caller's secret keys (one key, or a key set indexed by
+KEM and `key_id`), the caller's context and the caller's **open policy** (decision D1.8;
+DESIGN.md › Opening). None of these come from the object. It stops at the first rule that
+fails, checking them in this order:
 
 1. R1–R7, in numbered order, on the fixed header and `header_len`.
 2. R8–R15 in **one pass** over the stanza and extension area, in byte order. Each count is
@@ -498,10 +590,10 @@ know), `Unsupported` (known, but not in this build), `Policy` (the caller's poli
 | Rule | Reject when | Error |
 |---|---|---|
 | R17 | A trailer is declared: v0 registers no trailer type | `UnknownAlgorithm` |
-| R18 | The build does not implement the profile's KDF, AEAD or MAC, or v0 defines no key schedule for them (a one-stage KDF, or an AEAD nonce of 5 bytes or fewer); or the profile's status is worse than the policy's minimum | `Unsupported`; `Policy` |
-| R19 | No HPKE stanza has the caller key's `key_id` and KEM | `NoRecipient` |
-| R20 | For a stanza that names the caller's key (a candidate): `enc_len` ≠ the KEM's ciphertext length, or `wrapped_len` ≠ `32 + Nt` → `Malformed`; the KDF or AEAD is unregistered or has no HPKE codepoint → `UnknownAlgorithm`; the KDF is not two-stage, or the build lacks the KEM, KDF or AEAD → `Unsupported`; an algorithm's status is worse than the policy's minimum → `Policy`. A candidate that fails is skipped; the first such error is returned only if no candidate gets to R22 | as listed |
-| R21 | More stanzas name the caller's key than the policy's unwrap budget (default 16). Checked before R20 (order above) | `Policy` |
+| R18 | The build does not implement the profile's KDF, AEAD or MAC, or v0 defines no key schedule for them (a one-stage KDF, or an AEAD nonce of 5 bytes or fewer); or the profile's status is worse than the policy's minimum; or the policy requires a suite (decision D2.6) and the profile is not that suite's | `Unsupported`; `Policy` |
+| R19 | No HPKE stanza has the `key_id` and KEM of one of the caller's keys (an indexed lookup, never a trial of every key) | `NoRecipient` |
+| R20 | For a stanza that names one of the caller's keys (a candidate): `enc_len` ≠ the KEM's ciphertext length, or `wrapped_len` ≠ `32 + Nt` → `Malformed`; the KDF or AEAD is unregistered or has no HPKE codepoint → `UnknownAlgorithm`; the KDF is not two-stage, or the build lacks the KEM, KDF or AEAD → `Unsupported`; an algorithm's status is worse than the policy's minimum, or the policy requires a suite and the stanza's KEM is not one the suite seals to or its KDF or AEAD is not the suite's → `Policy`. A candidate that fails is skipped; the first such error is returned only if no candidate gets to R22 | as listed |
+| R21 | More stanzas name the caller's keys (all of them together) than the policy's unwrap budget (default 16). Checked before R20 (order above) | `Policy` |
 
 ### After the first unwrap (all `Crypto`)
 
@@ -512,11 +604,19 @@ know), `Unsupported` (known, but not in this build), `Policy` (the caller's poli
 | R24 | A chunk does not authenticate (wrong position, truncation, reordering, changed bytes, trailing bytes) | `Crypto` |
 | R25 | The payload has more than 2^32 chunks, or more plaintext than the AEAD's per-object limit (§ 9) | `Crypto` |
 
-Plaintext is returned only after every chunk has authenticated (one-shot `open`), so no
-partial plaintext is ever released. The one-shot opener checks R23 and R25 against the
-payload length before it reserves memory for the plaintext, which is never longer than the
-payload it was given. The streaming API (Phase 2) keeps the same rule order and
-adds explicitly provisional output.
+The one-shot `open` returns plaintext only after every chunk has authenticated, so no
+partial plaintext is ever released. It checks R23 and R25 against the payload length before
+it reserves memory for the plaintext, which is never longer than the payload it was given.
+
+A **streaming reader** (`Opener`, Phase 2) applies R1–R6 to the first 36 bytes before it
+buffers the header, R7–R22 once the whole header has arrived, and R23–R25 chunk by chunk
+through the reader of § 4.2. It returns the same error as the one-shot reader for every
+input (the fuzzer checks this). It releases each chunk's plaintext once that chunk has
+authenticated, under a header whose `header_mac` has verified: that output is
+**provisional** until the reader's `finish` succeeds, because a truncated object yields a
+prefix of its plaintext before R23 or R24 rejects it (decision D2.3; DESIGN.md › Opening).
+A reader that promises verified output holds the plaintext back (in memory, or in a
+temporary file renamed into place) until `finish` succeeds.
 
 Every rule has a golden vector except: R18 `Unsupported` and R20's one-stage-KDF case (no
 v0 build lacks a profile algorithm, and no one-stage KDF is registered), and R25 (it needs a
@@ -532,14 +632,15 @@ Recorded as decision D1.2 (open question 21).
 | Stanzas per header | 1 ..= 256 | R8 |
 | Extensions per header | 0 ..= 64 | R11 |
 | Unwrap attempts per open | Caller's policy; default 16 | R21 |
-| Candidate keys per `key_id` | One in L1 (the caller passes one key). The keyring sets its own limit in Phase 4 | — |
+| Candidate keys per `key_id` | One in L1: a key set holds at most one key per (KEM, `key_id`). The keyring sets its own limit in Phase 4 | — |
 | Context | 0 ..= 4096 bytes | `InvalidLength` |
 | `chunk_log2` | 10 ..= 20 (1 KiB ..= 1 MiB plaintext per chunk) | R4 |
 | Chunks per object | 2^32 (the counter) | R25 |
 | Plaintext per object, AES-256-GCM | 2^38 bytes (256 GiB) | R25 |
 | Plaintext per object, ChaCha20-Poly1305 and XChaCha20-Poly1305 | Only the chunk counter: 2^32 chunks (256 TiB at 64 KiB chunks) | R25 |
 | Trailer | 1 ..= 65536 bytes (no trailer type in v0) | R14, R17 |
-| Recipients per seal | 1 in Phase 1 (more in Phase 2) | — |
+| Recipients per seal | 1 ..= 256, one stanza each | `InvalidLength` (writer) |
+| Armored key | 4 MiB of text | A1 |
 
 **Where the AES-256-GCM limit comes from.** For a single key, draft-irtf-cfrg-aead-limits-13
 §6.2.1 keeps the confidentiality advantage below `p` when `q + s ≤ p^(1/2)·2^(129/2) − 1`,
@@ -591,8 +692,16 @@ HPKE computations:
 | `chacha20-sha256` | `0x0004` | HKDF-SHA256 | ChaCha20-Poly1305 | HMAC-SHA256 (32, 32) |
 
 Stanza types: `0x0001` HPKE. Extension types: `0x0001` padding, `0x8002` trailer. Suites are
-writer defaults and do not appear on the wire; their IDs (`0x0001` `Default`, `0x0002`
-`DefaultXChaCha`, `0x0003` `Cnsa2`, `0x0004` `Embedded`) are for key files (D2.2).
+writer defaults and do not appear on the wire; their registry IDs (`0x0001` `Default`,
+`0x0002` `DefaultXChaCha`, `0x0003` `Cnsa2`, `0x0004` `Embedded`) stay reserved but are not
+used by key records either (§ 5.3, decision D2.2). The recipient KEMs a suite seals to:
+`Cnsa2`, ML-KEM-1024 only; the others, any registered post-quantum or hybrid KEM (§ 7).
+
+| KEM | `key_family` (§ 5.2) |
+|---|---|
+| ML-KEM-768 | `0xFE41` |
+| ML-KEM-1024 | `0xFE42` |
+| X-Wing | `0xFE7A` |
 
 These assignments become fixed for `PQE1` when gate G1b (expert review) passes. Draft algorithms keep their
 private-use wire IDs until their specifications are final; a final ID is a new registry
@@ -610,12 +719,19 @@ entry, and the draft ID stays openable (DESIGN.md › Draft tracking).
 | D1.6 Rewriter rules (Q22) | Fail on unknown stanzas and non-critical extensions unless the caller chooses drop or keep; § 10 |
 | D1.7 Placement and padding (Q17, format part) | Attached = header ‖ payload, the concatenation of detached; one non-critical `padding` extension; § 2, § 3.4 |
 | D1.10 Q1, Q2, Q4, Q5, Q6 | Confirmed: chunks bind only the fixed header (Q1); a 24-byte `payload_nonce` in the fixed header (Q2); each stanza carries its own HPKE KEM, KDF and AEAD IDs with length-prefixed fields (Q4); `key_id` is opaque to L1 and a public-key fingerprint when standalone (Q5); `Default` and `DefaultXChaCha` are separate suites (Q6) |
+| D2.1 `Experimental` opt-in | The seal policy of § 7 step 1; the default allows only `Recommended` |
+| D2.2 Key files and armor | Fingerprint and key family § 5.2; records § 5.3–5.4; armor § 5.5. Key identity across a codepoint change: **awaiting expert review** (#11) |
+| D2.3 Streaming output | Provisional until `finish`; verified paths hold output back (§ 8). **Awaiting expert review** (#10) |
+| D2.6 Suites and recipient KEMs | A suite names the recipient KEMs it seals to (§ 7); an open policy may require a suite (R18, R20) |
 
 ## 13. Golden vectors and an annotated object
 
 `tests/vectors/pqe1/vectors.json` holds the golden vectors: a positive vector for every
 suite, attached and detached; the chunk examples of § 4.2; GREASE stanzas and extensions;
-several stanzas; and a must-reject vector for every rule that can be built (§ 8). Each
+several stanzas, including four recipients of three KEMs; a must-reject vector for every
+rule that can be built (§ 8), including a required suite at R18 and R20; and the recipient
+keys' fingerprints and armored records with must-reject key records and armor (§ 5.4, § 5.5,
+`key_rejects`). Each
 positive vector records its random inputs (DEK, payload nonce, encapsulation randomness) and
 the derived values, so an independent implementation can reproduce its bytes. Recipient keys
 are given as seeds. `cargo xtask vectors` regenerates the file and the block below; `cargo

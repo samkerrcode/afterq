@@ -2,8 +2,11 @@
 //!
 //! Two kinds of check:
 //!
-//! * **Open.** Each recipient key is imported from its seed and must give the recorded
-//!   public key and `key_id`. Each vector is opened with `afterq::open` or
+//! * **Keys.** Each recipient key is imported from its seed and must give the recorded
+//!   public key, fingerprint and `key_id`; its armored public and secret key records must
+//!   be exactly the recorded text and parse back to the same key. Each `key_rejects` entry
+//!   must be refused with the named error.
+//! * **Open.** Each vector is opened with `afterq::open` or
 //!   `afterq::open_detached`, the named key, context and policy; a positive vector must give
 //!   the plaintext, a must-reject vector the named error.
 //! * **Transcript.** For positive vectors that record their seal inputs, the harness
@@ -14,7 +17,7 @@
 //!   only agree if both follow it.
 
 use afterq::format::Header;
-use afterq::{OpenPolicy, SecretKey, Status, Suite, hpke};
+use afterq::{OpenPolicy, PublicKey, SecretKey, Status, Suite, hpke};
 use afterq_core::Backend;
 use afterq_core::hazmat::DerandBackend;
 use afterq_core::registry::KdfShape;
@@ -45,6 +48,12 @@ pub(crate) fn run(b: &dyn DerandBackend, json: &Json, tally: &mut Tally) -> Chec
             Err(e) => tally.check(format!("key {name}"), Err(e)),
         }
     }
+    for r in json.array_field("key_rejects")? {
+        tally.check(
+            format!("key reject {}", r.str_field("name")?),
+            key_reject(r),
+        );
+    }
     for v in json.array_field("vectors")? {
         let name = v.str_field("name")?;
         tally.check(name, open_vector(&keys, v));
@@ -70,8 +79,74 @@ fn import_key(k: &Json) -> Result<SecretKey, String> {
         key.public_key().as_bytes(),
         &k.hex_field("public_key")?,
     )?;
+    eq(
+        "fingerprint",
+        key.fingerprint().as_bytes(),
+        &k.hex_field("fingerprint")?,
+    )?;
     eq("key_id", key.key_id(), &k.hex_field("key_id")?)?;
+    let public_armor = armor_text(k, "public_key_armor")?;
+    eq(
+        "public_key_armor",
+        key.public_key().to_armor().as_bytes(),
+        public_armor.as_bytes(),
+    )?;
+    let public = PublicKey::from_armor(&public_armor).map_err(op("public armor"))?;
+    eq(
+        "armored public key",
+        public.as_bytes(),
+        key.public_key().as_bytes(),
+    )?;
+    let secret_armor = armor_text(k, "secret_key_armor")?;
+    let exported = key.to_armor().map_err(op("secret armor export"))?;
+    eq(
+        "secret_key_armor",
+        exported.expose_secret(),
+        secret_armor.as_bytes(),
+    )?;
+    let secret = SecretKey::from_armor(&secret_armor).map_err(op("secret armor"))?;
+    eq(
+        "armored secret key",
+        secret.public_key().as_bytes(),
+        key.public_key().as_bytes(),
+    )?;
     Ok(key)
+}
+
+/// The armored text whose lines a key entry lists, each line ending in LF.
+fn armor_text(k: &Json, field: &str) -> Result<String, String> {
+    let mut text = String::new();
+    for line in k.array_field(field)? {
+        text.push_str(
+            line.as_str()
+                .ok_or_else(|| format!("{field} holds a non-string"))?,
+        );
+        text.push('\n');
+    }
+    Ok(text)
+}
+
+fn key_reject(r: &Json) -> Check {
+    let input = r.hex_field("input")?;
+    let outcome = match (r.str_field("kind")?, r.str_field("form")?) {
+        ("public", "record") => PublicKey::from_record(&input).map(drop),
+        ("secret", "record") => SecretKey::from_record(&input).map(drop),
+        ("public", "armor") => PublicKey::from_armor(&input).map(drop),
+        ("secret", "armor") => SecretKey::from_armor(&input).map(drop),
+        (kind, form) => return Err(format!("unknown key reject {kind}/{form}")),
+    };
+    match (r.str_field("expected")?, outcome) {
+        (want, Ok(())) => Err(format!("expected {want}, but it was accepted")),
+        (want, Err(e)) if format!("{e:?}") == want => Ok(()),
+        (want, Err(e)) => Err(format!("expected {want}, got {e:?}")),
+    }
+}
+
+pub(crate) fn parse_suite(name: &str) -> Result<Suite, String> {
+    Suite::ALL
+        .into_iter()
+        .find(|s| s.name() == name)
+        .ok_or_else(|| format!("unknown suite {name:?}"))
 }
 
 fn parse_status(name: &str) -> Result<Status, String> {
@@ -95,9 +170,13 @@ fn open_vector(keys: &[(String, SecretKey)], v: &Json) -> Check {
         .1;
     let p = v.field("policy")?;
     let budget = usize::try_from(p.u64_field("max_unwrap_attempts")?).map_err(|e| e.to_string())?;
-    let policy = OpenPolicy::default()
+    let mut policy = OpenPolicy::default()
         .with_minimum_status(parse_status(p.str_field("minimum_status")?)?)
         .with_max_unwrap_attempts(budget);
+    if let Some(suite) = p.get("required_suite") {
+        let name = suite.as_str().ok_or("required_suite is a string")?;
+        policy = policy.with_required_suite(parse_suite(name)?);
+    }
     let context = v.hex_field("context")?;
     let outcome = match v.str_field("placement")? {
         "attached" => afterq::open(key, &context, &policy, &v.hex_field("envelope")?),

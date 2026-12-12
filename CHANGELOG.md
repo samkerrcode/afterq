@@ -9,6 +9,70 @@ Everything here is **experimental and unaudited**.
 
 ### Added
 
+- Phase 2. The `PQE1` format is unchanged and still provisional (decision D2.5): every
+  earlier golden vector is byte-identical.
+- The `afterq` command-line tool (crate `afterq-cli`): `keygen`, `seal`, `open`, `inspect`.
+  Owner-only secret key files that are never overwritten without `--force`; verified output
+  (`open -o` writes a temporary file and renames it only after the whole file is
+  authenticated); `--provisional` streaming; armor; `--require-suite`; `--allow-experimental`.
+  No new dependencies.
+- Several recipients: 1–256 per object (`MAX_RECIPIENTS`), identical keys deduplicated, the
+  post-quantum recipient rule. Suites name the recipient KEMs they seal to (`Cnsa2`:
+  ML-KEM-1024 only; decision D2.6); `OpenPolicy::with_required_suite`.
+- `SealPolicy`: sealing with an `Experimental` algorithm, which today is every suite, needs
+  `SealPolicy::allow_experimental()` (decision D2.1).
+- Streaming `Sealer` and `Opener`, attached and detached, in constant memory. The `Opener`'s
+  output is provisional until `finish` returns `Ok` (decision D2.3).
+- Feature `std` (not a backend) with `afterq::io`: `SealWriter`, `seal_stream`, `OpenReader`,
+  `open_stream`, the verified `open_to_vec` and `open_to_path`, `ArmorWriter`, `ArmorReader`.
+- Key fingerprints (`Fingerprint`, SHA-256 over the key family and the public key), key records
+  `PQP1`/`PQS1`, RFC 7468 armor (`afterq::armor`) and `KeySet` (decision D2.2; SPEC.md § 5,
+  rules K1–K4 and A1–A4). Registry fields `KemInfo::key_family` and
+  `SuiteSpec::recipient_kems`.
+- Golden vectors `four-recipients-mixed`, `r18-required-suite`, `r20-required-suite`; each
+  key's fingerprint and armor; 20 key-record and armor rejects.
+- Fuzz targets for the streaming `Opener` (checked against one-shot `open`), key records and
+  armor.
+- Demos: `examples/archive_stream.rs` and `demos/archive.sh` (U1), `demos/multi-recipient.sh`
+  (U2), `demos/tamper.sh` (U3), `examples/queue_message.rs` (U11); a page per phase in
+  `docs/demos/` with VHS tapes and the GIFs rendered from them. The envelope benchmark (`crates/afterq/benches/envelope.rs`)
+  adds small-message and bulk tables to `docs/benchmarks.md`.
+- Phase 2 PR review follow-ups (2026-12-12), each with a regression test:
+  - `afterq seal -o` writes to a hidden staged file and publishes it only when complete, and
+    refuses an output that is the input file (any name, hard links included), so `--force`
+    can no longer seal a file onto itself and lose it, and a failed seal leaves an existing
+    output as it was.
+  - `afterq keygen` writes and syncs both files before publishing either. With `--force` the
+    old secret key is moved aside and put back if the new pair cannot be published; without
+    it neither file can replace an existing one.
+  - `afterq::io::StagedFile` (and `Access`, `sibling_temp_path`), which `open_to_path` and
+    the CLI share. `Overwrite::Never` on a file system without hard links reserves the name
+    by exclusive creation instead of checking and then renaming; cleanup after a successful
+    publish no longer reports an error; the directory is synced after the rename (Unix).
+  - `SealWriter` and `ArmorWriter`: any error is final (a retry used to seal the same
+    plaintext twice and could finish "successfully"), and one large `write` is taken 64 KiB at
+    a time. `Sealer` stays failed after an error, as `Opener` does.
+  - `ArmorReader`: a format error is repeated by every later read (it used to become a clean
+    end of input), nothing from a rejected line is returned, and a line cut by an inner read
+    error is resumed.
+  - `OpenReader`: a read into an empty buffer reads nothing and is not end of stream.
+  - `armor::Encoder` no longer derives `Debug` (it printed held-back secret key bytes) and
+    wipes its scratch; `armor::decode` wipes its output when it fails. The `io` adapters wipe
+    their plaintext and key-text buffers and grow them without leaving copies;
+    `io::is_limit_exceeded` tells `open_to_vec`'s size limit from other `InvalidInput` errors.
+  - CLI: `inspect` and `open` read the first 64 bytes in full before telling armor from
+    binary (a pipe can deliver fewer); a repeated `-k` key is reported; the `--require-suite`
+    help says what is checked; key files are read without reallocation and wiped.
+  - Streaming throughput: full chunks are sealed straight from the input, chunks are opened in
+    the caller's output instead of being copied out and wiped, and held-back plaintext is
+    wiped with one vectorized fill instead of byte by byte. The bulk benchmark drains its
+    output buffer per piece and reports the median of five runs.
+  - The fuzzer checks `io::OpenReader` (directly and through `io::ArmorReader`) over a reader
+    with short reads and transient errors against one-shot `open`, `io::ArmorReader` against
+    `armor::decode`, and `io::SealWriter` over a failing sink.
+  - The examples and tests create their temporary directories exclusively under random names
+    and remove only those.
+
 - Phase 1 (provisional: the transcript passed an AI review, gate G1a, and awaits expert
   review, G1b; record in `docs/reviews/g1a.md`):
   `docs/SPEC.md` v0 for the `PQE1` wire format, with numbered must-reject rules R1–R25 and the
@@ -47,6 +111,15 @@ Everything here is **experimental and unaudited**.
 - Demo `examples/kem_roundtrip.rs` and the first benchmark table, `docs/benchmarks.md`.
 
 ### Changed
+
+- **Breaking:** `seal` and `seal_detached` take a `&SealPolicy` after the context; `open` and
+  `open_detached` take `&dyn Keys` (a `SecretKey` or a `KeySet`).
+- `PublicKey::key_id` is now the first 16 bytes of the fingerprint, which hashes the key family
+  before the key (the bytes are unchanged for every registered KEM, because each key family is
+  its wire ID); `PublicKey` and `SecretKey` gain key records and armor.
+- The streaming reader (`stream::Framer`) keeps a fixed memory bound of one chunk on the wire
+  plus the trailer and one byte (G1a finding 2).
+- `Error::Malformed` displays as "malformed input": it also covers key records and armor.
 
 - G1a review fixes (no change to the wire bytes). One-shot `open` checks R23 and R25 from the
   payload length before it reserves the plaintext, and reserves fallibly. HPKE `export`

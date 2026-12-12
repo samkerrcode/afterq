@@ -1,4 +1,6 @@
-//! One-shot `seal` and `open` (DESIGN.md › Sealing and › Opening; SPEC.md).
+//! One-shot `seal` and `open` (DESIGN.md › Sealing and › Opening; SPEC.md), and the
+//! header work the streaming [`Sealer`](crate::Sealer) and [`Opener`](crate::Opener) share
+//! with them.
 //!
 //! Every function takes the backend explicitly; the public functions pass the one compiled
 //! into the build. Randomness enters through [`Entropy`], so the golden-vector generator
@@ -7,20 +9,67 @@
 
 use alloc::vec::Vec;
 use core::fmt;
+use core::ops::Range;
 
 use afterq_core::backend::Backend;
 use afterq_core::registry::{KdfShape, PayloadProfile};
 use afterq_core::secret::SecretVec;
-use afterq_core::{Error, KdfId, Result, SharedSecret, StanzaType, Status, Suite};
+use afterq_core::{Class, Error, KdfId, Result, SharedSecret, StanzaType, Status, Suite};
 
 use crate::format::{
     self, CHUNK_LOG2_DEFAULT, DEK_LEN, FIXED_HEADER_LEN, FixedHeader, Header, HpkeStanza,
-    MAX_CONTEXT_LEN, MAX_HEADER_LEN, NONCE_SUFFIX_LEN, PAYLOAD_NONCE_LEN, RawExtension, RawStanza,
+    MAX_CONTEXT_LEN, MAX_HEADER_LEN, MAX_RECIPIENTS, NONCE_SUFFIX_LEN, PAYLOAD_NONCE_LEN,
+    RawExtension, RawStanza,
 };
 use crate::hpke;
-use crate::keys::{PublicKey, SecretKey};
+use crate::keys::{Keys, PublicKey, SecretKey};
 use crate::schedule::{self, Subkeys};
-use crate::stream::{self, ChunkCounter, ChunkParams};
+use crate::stream::{self, ChunkCounter, ChunkOpener, ChunkParams, ChunkSealer};
+
+/// What the caller allows when sealing (decision D2.1). Supplied by the caller.
+///
+/// Sealing checks the status of everything the object will use (the payload profile, the
+/// HPKE KDF and AEAD that wrap the DEK, and every recipient's KEM) against
+/// `minimum_status`. The default is [`Status::Recommended`], so sealing with an
+/// `Experimental` algorithm (today: every suite, because every post-quantum KEM is still
+/// `Experimental`) needs [`SealPolicy::allow_experimental`]. `Forbidden` algorithms never
+/// seal, whatever the policy says.
+///
+/// Non-exhaustive, so fields can be added without breaking callers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SealPolicy {
+    /// The least acceptable algorithm status. Default: [`Status::Recommended`].
+    pub minimum_status: Status,
+}
+
+impl SealPolicy {
+    /// The default policy: only `Recommended` algorithms.
+    pub const fn new() -> Self {
+        Self {
+            minimum_status: Status::Recommended,
+        }
+    }
+
+    /// Also allows `Experimental` algorithms: the explicit opt-in every suite needs today.
+    pub const fn allow_experimental() -> Self {
+        Self::new().with_minimum_status(Status::Experimental)
+    }
+
+    /// With a different least acceptable status. [`Status::Forbidden`] still refuses
+    /// `Forbidden` algorithms.
+    #[must_use]
+    pub const fn with_minimum_status(mut self, status: Status) -> Self {
+        self.minimum_status = status;
+        self
+    }
+}
+
+impl Default for SealPolicy {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// What the caller allows when opening. Supplied by the caller, never read from the file.
 ///
@@ -35,9 +84,14 @@ pub struct OpenPolicy {
     /// [`Error::Policy`]. Default: [`Status::Deprecated`], so only `Forbidden` algorithms
     /// are refused (DESIGN.md › Algorithm status).
     pub minimum_status: Status,
-    /// The most stanzas addressed to the caller's key that will be tried. A header naming
-    /// the key more often is refused with [`Error::Policy`] before any unwrap. Default 16.
+    /// The most stanzas addressed to the caller's keys that will be tried. A header naming
+    /// them more often is refused with [`Error::Policy`] before any unwrap. Default 16.
     pub max_unwrap_attempts: usize,
+    /// A suite the object must have been sealed under (decision D2.6): its payload profile
+    /// must be the suite's, and the stanza that is opened must use a recipient KEM the
+    /// suite allows and the suite's HPKE KDF and AEAD. Anything else is refused with
+    /// [`Error::Policy`] before any unwrap. Default: none, so any suite is accepted.
+    pub required_suite: Option<Suite>,
 }
 
 impl OpenPolicy {
@@ -46,7 +100,15 @@ impl OpenPolicy {
         Self {
             minimum_status: Status::Deprecated,
             max_unwrap_attempts: 16,
+            required_suite: None,
         }
+    }
+
+    /// Requiring a suite.
+    #[must_use]
+    pub const fn with_required_suite(mut self, suite: Suite) -> Self {
+        self.required_suite = Some(suite);
+        self
     }
 
     /// With a different least acceptable status.
@@ -98,7 +160,7 @@ pub(crate) trait Entropy {
 }
 
 /// The backend's generator and randomized encapsulation: the only `Entropy` outside tests.
-struct SystemEntropy<'b>(&'b dyn Backend);
+pub(crate) struct SystemEntropy<'b>(pub(crate) &'b dyn Backend);
 
 impl Entropy for SystemEntropy<'_> {
     fn fill(&self, out: &mut [u8]) -> Result<()> {
@@ -110,7 +172,7 @@ impl Entropy for SystemEntropy<'_> {
     }
 }
 
-fn check_context(context: &[u8]) -> Result<()> {
+pub(crate) fn check_context(context: &[u8]) -> Result<()> {
     if context.len() > MAX_CONTEXT_LEN {
         return Err(Error::InvalidLength);
     }
@@ -154,6 +216,59 @@ fn mac_len(profile: &PayloadProfile) -> Result<usize> {
 
 // ---- Sealing ---------------------------------------------------------------------------
 
+/// The post-quantum recipient rule (DESIGN.md › Sealing, step 4): if any recipient's KEM is
+/// post-quantum or hybrid, no recipient may be classical-only, because a classical stanza
+/// would let a future quantum attacker unwrap the DEK that the others protect. Checked over
+/// the complete recipient set, on seal and (from Phase 4) on rewrap.
+pub(crate) fn pq_recipient_rule(classes: impl Iterator<Item = Class> + Clone) -> Result<()> {
+    let any_pq = classes.clone().any(Class::counts_as_post_quantum);
+    let any_classical = classes.into_iter().any(|c| !c.counts_as_post_quantum());
+    if any_pq && any_classical {
+        return Err(Error::Policy);
+    }
+    Ok(())
+}
+
+/// The recipients, without repeats (the first of identical keys is kept), after the public
+/// checks of sealing: their number, the suite's recipient KEMs (D2.6), the post-quantum
+/// recipient rule, and the status of every algorithm the object will use (D2.1).
+fn checked_recipients<'r>(
+    suite: Suite,
+    recipients: &[&'r PublicKey],
+    policy: &SealPolicy,
+) -> Result<Vec<&'r PublicKey>> {
+    if recipients.is_empty() || recipients.len() > MAX_RECIPIENTS {
+        return Err(Error::InvalidLength);
+    }
+    let mut unique: Vec<&PublicKey> = Vec::with_capacity(recipients.len());
+    for &r in recipients {
+        if !unique.iter().any(|u| u.key_id() == r.key_id() && *u == r) {
+            unique.push(r);
+        }
+    }
+    if unique.iter().any(|r| !suite.allows_recipient(r.kem())) {
+        return Err(Error::Policy);
+    }
+    let infos = unique
+        .iter()
+        .map(|r| r.kem().info().ok_or(Error::UnknownAlgorithm))
+        .collect::<Result<Vec<_>>>()?;
+    pq_recipient_rule(infos.iter().map(|k| k.class))?;
+    // `Forbidden` never seals, whatever the policy.
+    let least = policy.minimum_status.min(Status::Deprecated);
+    let spec = suite.spec();
+    let profile = spec.profile.info().ok_or(Error::UnknownAlgorithm)?;
+    let kdf = spec.hpke_kdf.info().ok_or(Error::UnknownAlgorithm)?;
+    let aead = spec.hpke_aead.info().ok_or(Error::UnknownAlgorithm)?;
+    let statuses = [profile.status(), kdf.status, aead.status]
+        .into_iter()
+        .chain(infos.iter().map(|k| k.status));
+    if statuses.into_iter().any(|s| s > least) {
+        return Err(Error::Policy);
+    }
+    Ok(unique)
+}
+
 /// Wraps the DEK for one recipient with HPKE base mode and returns the stanza.
 pub(crate) fn wrap_dek(
     backend: &dyn Backend,
@@ -180,6 +295,30 @@ pub(crate) fn wrap_dek(
     })
 }
 
+/// Appends the header, with its MAC, to `out` and returns where it is.
+fn write_header_with_mac(
+    backend: &dyn Backend,
+    profile: &PayloadProfile,
+    fixed: &[u8; FIXED_HEADER_LEN],
+    stanzas: &[RawStanza],
+    extensions: &[RawExtension],
+    subkeys: &Subkeys,
+    out: &mut Vec<u8>,
+) -> Result<Range<usize>> {
+    let mac_len = mac_len(profile)?;
+    let range = format::write_header(out, fixed, stanzas, extensions, mac_len)?;
+    let mac_at = range.end - mac_len;
+    let (input, tag) = out[range.start..range.end].split_at_mut(mac_at - range.start);
+    schedule::compute_header_mac(
+        backend,
+        profile,
+        subkeys.mac_key.expose_secret(),
+        input,
+        tag,
+    )?;
+    Ok(range)
+}
+
 /// Writes the header (with its MAC) and the payload. The payload goes to `payload_out`, or
 /// after the header in `out` if there is none, in which case `out` is allocated once at
 /// its final size. Returns `header_len`.
@@ -195,25 +334,15 @@ pub(crate) fn write_object(
     out: &mut Vec<u8>,
     payload_out: Option<&mut Vec<u8>>,
 ) -> Result<usize> {
-    let mac_len = mac_len(profile)?;
     let params = chunk_params(profile, fixed[6])?;
     let payload_len = stream::sealed_len(plaintext.len(), &params)?;
-    let header_len = format::header_len(stanzas, extensions, mac_len);
+    let header_len = format::header_len(stanzas, extensions, mac_len(profile)?);
     if payload_out.is_some() {
         out.reserve(header_len);
     } else {
         out.reserve(header_len + payload_len);
     }
-    let range = format::write_header(out, fixed, stanzas, extensions, mac_len)?;
-    let mac_at = range.end - mac_len;
-    let (input, tag) = out[range.start..range.end].split_at_mut(mac_at - range.start);
-    schedule::compute_header_mac(
-        backend,
-        profile,
-        subkeys.mac_key.expose_secret(),
-        input,
-        tag,
-    )?;
+    write_header_with_mac(backend, profile, fixed, stanzas, extensions, subkeys, out)?;
     let aead_key = backend
         .aead(profile.aead)?
         .new_key(subkeys.payload_key.expose_secret())?;
@@ -236,28 +365,30 @@ pub(crate) fn write_object(
     Ok(header_len)
 }
 
-/// Seals to the recipients (exactly one in Phase 1).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn seal_into(
+/// Everything sealing decides before the first payload byte: the fixed header, one stanza
+/// per recipient and the subkeys.
+pub(crate) struct Prepared {
+    pub(crate) profile: &'static PayloadProfile,
+    pub(crate) fixed: [u8; FIXED_HEADER_LEN],
+    pub(crate) stanzas: Vec<RawStanza>,
+    pub(crate) subkeys: Subkeys,
+}
+
+/// DESIGN.md › Sealing, steps 1–4: checks the arguments and the policy, draws the DEK and
+/// the payload nonce, derives the subkeys and wraps the DEK for every recipient.
+pub(crate) fn prepare(
     backend: &dyn Backend,
     entropy: &dyn Entropy,
     suite: Suite,
     recipients: &[&PublicKey],
     context: &[u8],
-    plaintext: &[u8],
-    out: &mut Vec<u8>,
-    payload_out: Option<&mut Vec<u8>>,
-) -> Result<usize> {
+    policy: &SealPolicy,
+) -> Result<Prepared> {
     check_context(context)?;
-    let recipient = match recipients {
-        [] => return Err(Error::InvalidLength),
-        [one] => *one,
-        // Several recipients, and the PQ-recipient rule that comes with them, are Phase 2.
-        _ => return Err(Error::Unsupported),
-    };
     let spec = suite.spec();
     let profile = spec.profile.info().ok_or(Error::UnknownAlgorithm)?;
     check_profile_served(backend, profile)?;
+    let recipients = checked_recipients(suite, recipients, policy)?;
 
     // A fresh DEK and payload nonce for exactly this object (DESIGN.md › Sealing, step 1).
     let mut dek = SecretVec::zeroed(DEK_LEN);
@@ -267,57 +398,113 @@ pub(crate) fn seal_into(
     let fixed = FixedHeader::new(spec.profile, CHUNK_LOG2_DEFAULT, payload_nonce).to_bytes();
 
     let subkeys = schedule::derive(backend, profile, dek.expose_secret(), &fixed, context)?;
-    let stanza = wrap_dek(
-        backend,
-        entropy,
-        &fixed,
-        recipient,
-        spec.hpke_kdf,
-        spec.hpke_aead,
-        dek.expose_secret(),
-    )?;
-    let stanzas = [stanza];
+    let stanzas = recipients
+        .iter()
+        .map(|r| {
+            wrap_dek(
+                backend,
+                entropy,
+                &fixed,
+                r,
+                spec.hpke_kdf,
+                spec.hpke_aead,
+                dek.expose_secret(),
+            )
+        })
+        .collect::<Result<Vec<_>>>()?;
     if format::header_len(&stanzas, &[], mac_len(profile)?) > MAX_HEADER_LEN {
         return Err(Error::InvalidLength);
     }
+    Ok(Prepared {
+        profile,
+        fixed,
+        stanzas,
+        subkeys,
+    })
+}
+
+/// Seals in one call.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn seal_into(
+    backend: &dyn Backend,
+    entropy: &dyn Entropy,
+    suite: Suite,
+    recipients: &[&PublicKey],
+    context: &[u8],
+    policy: &SealPolicy,
+    plaintext: &[u8],
+    out: &mut Vec<u8>,
+    payload_out: Option<&mut Vec<u8>>,
+) -> Result<usize> {
+    let p = prepare(backend, entropy, suite, recipients, context, policy)?;
     write_object(
         backend,
-        profile,
-        &fixed,
-        &stanzas,
+        p.profile,
+        &p.fixed,
+        &p.stanzas,
         &[],
-        &subkeys,
+        &p.subkeys,
         plaintext,
         out,
         payload_out,
     )
 }
 
-/// Seals `plaintext` to one recipient under `suite`, bound to `context`, and returns the
-/// attached envelope (`header ‖ payload`).
+/// The header and a payload sealer for the streaming [`Sealer`](crate::Sealer).
+pub(crate) fn start_stream(
+    backend: &dyn Backend,
+    entropy: &dyn Entropy,
+    suite: Suite,
+    recipients: &[&PublicKey],
+    context: &[u8],
+    policy: &SealPolicy,
+) -> Result<(Vec<u8>, ChunkSealer)> {
+    let p = prepare(backend, entropy, suite, recipients, context, policy)?;
+    let mut header = Vec::new();
+    write_header_with_mac(
+        backend,
+        p.profile,
+        &p.fixed,
+        &p.stanzas,
+        &[],
+        &p.subkeys,
+        &mut header,
+    )?;
+    let params = chunk_params(p.profile, p.fixed[6])?;
+    let aead_key = backend
+        .aead(p.profile.aead)?
+        .new_key(p.subkeys.payload_key.expose_secret())?;
+    let sealer = ChunkSealer::new(aead_key, p.subkeys.nonce_prefix, p.fixed, params)?;
+    Ok((header, sealer))
+}
+
+/// Seals `plaintext` to `recipients` under `suite`, bound to `context`, and returns the
+/// attached envelope (`header ‖ payload`). Returns only when the whole envelope is built;
+/// for data that does not fit in memory, use the streaming [`Sealer`](crate::Sealer).
 ///
-/// * `recipients` must hold exactly one key in this release (several arrive in Phase 2):
-///   none is [`Error::InvalidLength`], more than one [`Error::Unsupported`]. The stanza
-///   uses the recipient key's own KEM and the suite's HPKE KDF and AEAD; the payload uses
-///   the suite's profile. **A suite does not constrain the recipient's KEM in this
-///   release:** sealing under [`Suite::Cnsa2`] to an X-Wing key succeeds, so the object has
-///   the CNSA 2.0 profile but not an ML-KEM-1024 wrap. Whether a suite restricts its
-///   recipients is decision D2.6 (Phase 2).
+/// * `recipients`: 1 to 256 public keys, each of which can open the envelope. Identical
+///   keys are sealed to once. Each stanza uses its recipient's own KEM and the suite's HPKE
+///   KDF and AEAD; the payload uses the suite's profile. A suite names the recipient KEMs
+///   it seals to ([`Suite::allows_recipient`]): [`Suite::Cnsa2`] seals only to ML-KEM-1024
+///   keys, the other suites to any post-quantum or hybrid key. A recipient the suite does
+///   not allow is [`Error::Policy`]; none, or more than 256, is [`Error::InvalidLength`].
 /// * `context` is application data the opener must supply byte for byte, such as a tenant,
 ///   an object ID and a purpose, at most [`MAX_CONTEXT_LEN`](crate::format::MAX_CONTEXT_LEN)
 ///   bytes. It is not stored in the envelope. The empty context is a value of its own.
-///
-/// Every suite is `Experimental` today; the opt-in that sealing with one will need is
-/// decision D2.1 (Phase 2).
+///   Encode several fields unambiguously, for example each with a length prefix.
+/// * `policy` sets the least algorithm status the caller accepts. Every suite is
+///   `Experimental` today, so sealing needs [`SealPolicy::allow_experimental`]; with the
+///   default policy it fails with [`Error::Policy`].
 ///
 /// ```
-/// use afterq::{OpenPolicy, SecretKey, Suite};
+/// use afterq::{OpenPolicy, SealPolicy, SecretKey, Suite};
 ///
 /// let recipient = SecretKey::generate_for(Suite::Default)?;
 /// let envelope = afterq::seal(
 ///     Suite::Default,
 ///     &[recipient.public_key()],
 ///     b"tenant-7/invoice-42",
+///     &SealPolicy::allow_experimental(),
 ///     b"hello",
 /// )?;
 /// let opened = afterq::open(&recipient, b"tenant-7/invoice-42", &OpenPolicy::default(), &envelope)?;
@@ -330,6 +517,7 @@ pub fn seal(
     suite: Suite,
     recipients: &[&PublicKey],
     context: &[u8],
+    policy: &SealPolicy,
     plaintext: &[u8],
 ) -> Result<Vec<u8>> {
     let backend = crate::backend();
@@ -340,6 +528,7 @@ pub fn seal(
         suite,
         recipients,
         context,
+        policy,
         plaintext,
         &mut out,
         None,
@@ -353,6 +542,7 @@ pub fn seal_detached(
     suite: Suite,
     recipients: &[&PublicKey],
     context: &[u8],
+    policy: &SealPolicy,
     plaintext: &[u8],
 ) -> Result<Detached> {
     let backend = crate::backend();
@@ -364,6 +554,7 @@ pub fn seal_detached(
         suite,
         recipients,
         context,
+        policy,
         plaintext,
         &mut header,
         Some(&mut payload),
@@ -373,8 +564,8 @@ pub fn seal_detached(
 
 // ---- Opening ---------------------------------------------------------------------------
 
-/// Opens an attached envelope with `key`, the `context` it was sealed with and the
-/// caller's `policy`.
+/// Opens an attached envelope with `keys` (one [`SecretKey`] or a
+/// [`KeySet`](crate::KeySet)), the `context` it was sealed with and the caller's `policy`.
 ///
 /// Returns the plaintext only after `header_mac` and every chunk have verified (the
 /// "object authenticated" level of DESIGN.md › Opening). The checks run in the order of
@@ -382,45 +573,47 @@ pub fn seal_detached(
 ///
 /// * [`Error::Malformed`], [`Error::UnknownAlgorithm`], [`Error::Unsupported`],
 ///   [`Error::Policy`] and [`Error::NoRecipient`] are decided on public header bytes, the
-///   key's public half and the policy, before any secret operation;
+///   keys' public halves and the policy, before any secret operation;
 /// * [`Error::Crypto`] is every failure after an unwrap was attempted: wrong key, wrong
 ///   context, a tampered header or payload, truncation. It carries no detail.
+///
+/// For input that does not fit in memory, use the streaming [`Opener`](crate::Opener).
 pub fn open(
-    key: &SecretKey,
+    keys: &dyn Keys,
     context: &[u8],
     policy: &OpenPolicy,
     envelope: &[u8],
 ) -> Result<Vec<u8>> {
-    open_attached_with(crate::backend(), key, context, policy, envelope)
+    open_attached_with(crate::backend(), keys, context, policy, envelope)
 }
 
 /// As [`open`], for a header and payload stored apart. The header must be exactly
 /// `header_len` bytes.
 pub fn open_detached(
-    key: &SecretKey,
+    keys: &dyn Keys,
     context: &[u8],
     policy: &OpenPolicy,
     header: &[u8],
     payload: &[u8],
 ) -> Result<Vec<u8>> {
-    open_detached_with(crate::backend(), key, context, policy, header, payload)
+    open_detached_with(crate::backend(), keys, context, policy, header, payload)
 }
 
 pub(crate) fn open_attached_with(
     backend: &dyn Backend,
-    key: &SecretKey,
+    keys: &dyn Keys,
     context: &[u8],
     policy: &OpenPolicy,
     envelope: &[u8],
 ) -> Result<Vec<u8>> {
     check_context(context)?;
     let (header, payload) = Header::parse(envelope)?;
-    open_parsed(backend, key, context, policy, &header, payload)
+    open_parsed(backend, keys, context, policy, &header, payload)
 }
 
 pub(crate) fn open_detached_with(
     backend: &dyn Backend,
-    key: &SecretKey,
+    keys: &dyn Keys,
     context: &[u8],
     policy: &OpenPolicy,
     header: &[u8],
@@ -428,11 +621,11 @@ pub(crate) fn open_detached_with(
 ) -> Result<Vec<u8>> {
     check_context(context)?;
     let header = Header::parse_detached(header)?;
-    open_parsed(backend, key, context, policy, &header, payload)
+    open_parsed(backend, keys, context, policy, &header, payload)
 }
 
-/// R20: the public checks on a stanza addressed to the caller's key. Returns the HPKE
-/// suite to unwrap with.
+/// R20: the public checks on a stanza addressed to one of the caller's keys. Returns the
+/// HPKE suite to unwrap with.
 fn candidate_suite(
     backend: &dyn Backend,
     stanza: &HpkeStanza<'_>,
@@ -462,6 +655,15 @@ fn candidate_suite(
     {
         return Err(Error::Policy);
     }
+    if let Some(suite) = policy.required_suite {
+        let spec = suite.spec();
+        if !suite.allows_recipient(stanza.kem)
+            || stanza.kdf != spec.hpke_kdf
+            || stanza.aead != spec.hpke_aead
+        {
+            return Err(Error::Policy);
+        }
+    }
     Ok(hpke::Suite {
         kem: stanza.kem,
         kdf: stanza.kdf,
@@ -469,18 +671,43 @@ fn candidate_suite(
     })
 }
 
-/// DESIGN.md › Opening, steps 2–5, on a header that passed R1–R16.
+/// A header that has been verified: `header_mac` checked under the DEK one of the caller's
+/// keys unwrapped. What the payload step needs.
+pub(crate) struct Verified {
+    profile: &'static PayloadProfile,
+    params: ChunkParams,
+    subkeys: Subkeys,
+}
+
+impl Verified {
+    /// The payload opener for this object, for the streaming reader. A failure is
+    /// [`Error::Crypto`]: it comes after the unwrap.
+    pub(crate) fn chunk_opener(
+        self,
+        backend: &dyn Backend,
+        fixed: &[u8; FIXED_HEADER_LEN],
+    ) -> Result<ChunkOpener> {
+        let aead_key = backend
+            .aead(self.profile.aead)
+            .and_then(|aead| aead.new_key(self.subkeys.payload_key.expose_secret()))
+            .map_err(|_| Error::Crypto)?;
+        ChunkOpener::new(aead_key, self.subkeys.nonce_prefix, *fixed, self.params, 0)
+            .map_err(|_| Error::Crypto)
+    }
+}
+
+/// DESIGN.md › Opening, steps 2–4, on a header that passed R1–R16: everything up to and
+/// including `header_mac`. No payload byte has been read when it returns.
 ///
 /// The order is that of SPEC.md › Opening: R17, R18, then R19 and R21 over all the
-/// stanzas that name the key, then R20 and R22 for each candidate in stanza order.
-fn open_parsed(
+/// stanzas that name one of the keys, then R20 and R22 for each candidate in stanza order.
+pub(crate) fn verify_header(
     backend: &dyn Backend,
-    key: &SecretKey,
+    keys: &dyn Keys,
     context: &[u8],
     policy: &OpenPolicy,
     header: &Header<'_>,
-    payload: &[u8],
-) -> Result<Vec<u8>> {
+) -> Result<Verified> {
     // R17: v0 registers no trailer type, so it cannot account for a trailer.
     if header.trailer().is_some() {
         return Err(Error::UnknownAlgorithm);
@@ -492,13 +719,20 @@ fn open_parsed(
     if profile.status() > policy.minimum_status {
         return Err(Error::Policy);
     }
+    if policy
+        .required_suite
+        .is_some_and(|suite| suite.spec().profile != header.fixed().profile)
+    {
+        return Err(Error::Policy);
+    }
     let params = chunk_params(profile, header.fixed().chunk_log2)?;
-    // R19: stanzas addressed to this key, by the public key ID and KEM.
+    // R19: stanzas addressed to one of the keys, found by an indexed lookup on the public
+    // KEM and key ID.
     let mut candidates = header
         .stanzas()
         .iter()
         .filter_map(|s| s.hpke)
-        .filter(|s| s.kem == key.kem() && &s.key_id == key.key_id())
+        .filter_map(|s| keys.find(s.kem, &s.key_id).map(|key| (s, key)))
         .peekable();
     if candidates.peek().is_none() {
         return Err(Error::NoRecipient);
@@ -509,11 +743,10 @@ fn open_parsed(
         return Err(Error::Policy);
     }
 
-    let fixed = header.fixed_bytes();
-    let info = schedule::dek_wrap_info(fixed);
+    let info = schedule::dek_wrap_info(header.fixed_bytes());
     let mut public_error = None;
     let mut attempted = false;
-    for stanza in candidates {
+    for (stanza, key) in candidates {
         // R20: public checks on the stanza; a failure skips it.
         let suite = match candidate_suite(backend, &stanza, policy) {
             Ok(suite) => suite,
@@ -525,30 +758,47 @@ fn open_parsed(
         attempted = true;
         // R22: a failure here moves on to the next candidate and is never reported on
         // its own.
-        let Some(subkeys) = unwrap_and_verify(backend, key, context, header, suite, &stanza, &info)
-        else {
-            continue;
-        };
-        // Only now is any payload byte decrypted (R23–R25). Every failure is `Crypto`.
-        let aead_key = backend
-            .aead(profile.aead)
-            .and_then(|aead| aead.new_key(subkeys.payload_key.expose_secret()))
-            .map_err(|_| Error::Crypto)?;
-        return stream::open_payload(
-            &*aead_key,
-            subkeys.nonce_prefix.expose_secret(),
-            fixed,
-            &params,
-            ChunkCounter::new(&params),
-            payload,
-        )
-        .map_err(|_| Error::Crypto);
+        if let Some(subkeys) =
+            unwrap_and_verify(backend, key, context, header, suite, &stanza, &info)
+        {
+            return Ok(Verified {
+                profile,
+                params,
+                subkeys,
+            });
+        }
     }
     if attempted {
         Err(Error::Crypto)
     } else {
         Err(public_error.unwrap_or(Error::Crypto))
     }
+}
+
+/// DESIGN.md › Opening, steps 2–5, for the whole payload in memory.
+fn open_parsed(
+    backend: &dyn Backend,
+    keys: &dyn Keys,
+    context: &[u8],
+    policy: &OpenPolicy,
+    header: &Header<'_>,
+    payload: &[u8],
+) -> Result<Vec<u8>> {
+    let verified = verify_header(backend, keys, context, policy, header)?;
+    // Only now is any payload byte decrypted (R23–R25). Every failure is `Crypto`.
+    let aead_key = backend
+        .aead(verified.profile.aead)
+        .and_then(|aead| aead.new_key(verified.subkeys.payload_key.expose_secret()))
+        .map_err(|_| Error::Crypto)?;
+    stream::open_payload(
+        &*aead_key,
+        verified.subkeys.nonce_prefix.expose_secret(),
+        header.fixed_bytes(),
+        &verified.params,
+        ChunkCounter::new(&verified.params),
+        payload,
+    )
+    .map_err(|_| Error::Crypto)
 }
 
 /// R22 for one candidate: unwrap the DEK, derive the subkeys, verify `header_mac`. Returns
@@ -600,8 +850,11 @@ fn unwrap_and_verify(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keys::KeySet;
     use afterq_core::KemId;
     use alloc::vec;
+
+    const ALLOW: SealPolicy = SealPolicy::allow_experimental();
 
     fn key(kem: KemId) -> SecretKey {
         SecretKey::generate(kem).unwrap()
@@ -614,13 +867,13 @@ mod tests {
             let sk = SecretKey::generate_for(suite).unwrap();
             for len in [0, 1, 255, 65536, 65537, 200_000] {
                 let pt: Vec<u8> = (0..len).map(|i: usize| (i * 7).to_le_bytes()[0]).collect();
-                let env = seal(suite, &[sk.public_key()], b"ctx", &pt).unwrap();
+                let env = seal(suite, &[sk.public_key()], b"ctx", &ALLOW, &pt).unwrap();
                 assert_eq!(
                     open(&sk, b"ctx", &policy, &env).unwrap(),
                     pt,
                     "{suite} {len}"
                 );
-                let d = seal_detached(suite, &[sk.public_key()], b"ctx", &pt).unwrap();
+                let d = seal_detached(suite, &[sk.public_key()], b"ctx", &ALLOW, &pt).unwrap();
                 let (h, _) = Header::parse(&env).unwrap();
                 assert_eq!(d.header.len(), h.len());
                 assert_eq!(env.len(), d.header.len() + d.payload.len());
@@ -636,24 +889,194 @@ mod tests {
         }
     }
 
+    /// D2.1: sealing checks the status of everything the object uses.
     #[test]
-    fn mixed_kem_and_suite() {
-        // The stanza uses the recipient's KEM; the suite supplies the profile and the wrap.
-        let sk = key(KemId::ML_KEM_1024);
-        let env = seal(Suite::Default, &[sk.public_key()], b"", b"x").unwrap();
+    fn sealing_needs_an_opt_in_for_experimental_algorithms() {
+        let sk = key(KemId::X_WING);
+        for suite in Suite::ALL {
+            let pk = SecretKey::generate_for(suite).unwrap();
+            assert_eq!(
+                seal(suite, &[pk.public_key()], b"", &SealPolicy::default(), b"x").unwrap_err(),
+                Error::Policy,
+                "{suite}"
+            );
+        }
+        let deprecated = SealPolicy::new().with_minimum_status(Status::Deprecated);
+        assert!(seal(Suite::Default, &[sk.public_key()], b"", &deprecated, b"x").is_ok());
+        let forbidden = SealPolicy::new().with_minimum_status(Status::Forbidden);
+        assert!(seal(Suite::Default, &[sk.public_key()], b"", &forbidden, b"x").is_ok());
+    }
+
+    #[test]
+    fn several_recipients_each_open() {
+        let policy = OpenPolicy::default();
+        let keys = [
+            key(KemId::X_WING),
+            key(KemId::ML_KEM_768),
+            key(KemId::ML_KEM_1024),
+            key(KemId::X_WING),
+        ];
+        let publics: Vec<&PublicKey> = keys.iter().map(SecretKey::public_key).collect();
+        let env = seal(Suite::Default, &publics, b"team", &ALLOW, b"shared").unwrap();
         let (h, _) = Header::parse(&env).unwrap();
-        let s = h.stanzas()[0].hpke.unwrap();
-        assert_eq!(s.kem, KemId::ML_KEM_1024);
+        assert_eq!(h.stanzas().len(), 4);
+        for (i, sk) in keys.iter().enumerate() {
+            assert_eq!(open(sk, b"team", &policy, &env).unwrap(), b"shared", "{i}");
+            assert_eq!(h.stanzas()[i].hpke.unwrap().key_id, *sk.key_id());
+        }
+        // A key set finds its key by index, whichever key it is.
+        let outsider = key(KemId::X_WING);
+        let seed = keys[2].to_seed().unwrap();
+        let copy = SecretKey::from_seed(KemId::ML_KEM_1024, seed.expose_secret()).unwrap();
+        let set: KeySet = [outsider, copy].into_iter().collect();
+        assert_eq!(open(&set, b"team", &policy, &env).unwrap(), b"shared");
+        assert_eq!(
+            open(&key(KemId::X_WING), b"team", &policy, &env).unwrap_err(),
+            Error::NoRecipient
+        );
+        // Identical keys are sealed to once.
+        let env = seal(
+            Suite::Default,
+            &[publics[0], publics[1], publics[0]],
+            b"",
+            &ALLOW,
+            b"",
+        )
+        .unwrap();
+        assert_eq!(Header::parse(&env).unwrap().0.stanzas().len(), 2);
+    }
+
+    #[test]
+    fn recipient_counts_are_bounded() {
+        let sk = key(KemId::ML_KEM_768);
+        let pk = sk.public_key();
+        assert_eq!(
+            seal(Suite::Default, &[], b"", &ALLOW, b"").unwrap_err(),
+            Error::InvalidLength
+        );
+        let too_many = vec![pk; MAX_RECIPIENTS + 1];
+        assert_eq!(
+            seal(Suite::Default, &too_many, b"", &ALLOW, b"").unwrap_err(),
+            Error::InvalidLength
+        );
+        // 256 distinct recipients fit in one header.
+        let keys: Vec<SecretKey> = (0..MAX_RECIPIENTS)
+            .map(|_| key(KemId::ML_KEM_768))
+            .collect();
+        let publics: Vec<&PublicKey> = keys.iter().map(SecretKey::public_key).collect();
+        let env = seal(Suite::Embedded, &publics, b"", &ALLOW, b"all").unwrap();
+        assert_eq!(
+            Header::parse(&env).unwrap().0.stanzas().len(),
+            MAX_RECIPIENTS
+        );
+        assert_eq!(
+            open(&keys[255], b"", &OpenPolicy::default(), &env).unwrap(),
+            b"all"
+        );
+    }
+
+    /// D2.6: a suite names the recipient KEMs it seals to.
+    #[test]
+    fn suites_constrain_recipients() {
+        let xwing = key(KemId::X_WING);
+        let mlkem1024 = key(KemId::ML_KEM_1024);
+        assert_eq!(
+            seal(Suite::Cnsa2, &[xwing.public_key()], b"", &ALLOW, b"x").unwrap_err(),
+            Error::Policy
+        );
+        assert_eq!(
+            seal(
+                Suite::Cnsa2,
+                &[mlkem1024.public_key(), xwing.public_key()],
+                b"",
+                &ALLOW,
+                b"x"
+            )
+            .unwrap_err(),
+            Error::Policy
+        );
+        assert!(seal(Suite::Cnsa2, &[mlkem1024.public_key()], b"", &ALLOW, b"x").is_ok());
+        // The other suites take any post-quantum or hybrid KEM.
+        let env = seal(Suite::Default, &[mlkem1024.public_key()], b"", &ALLOW, b"x").unwrap();
+        let (h, _) = Header::parse(&env).unwrap();
+        assert_eq!(h.stanzas()[0].hpke.unwrap().kem, KemId::ML_KEM_1024);
         assert_eq!(h.fixed().profile, Suite::Default.spec().profile);
-        assert_eq!(open(&sk, b"", &OpenPolicy::default(), &env).unwrap(), b"x");
+        assert_eq!(
+            open(&mlkem1024, b"", &OpenPolicy::default(), &env).unwrap(),
+            b"x"
+        );
+    }
+
+    #[test]
+    fn the_pq_recipient_rule() {
+        use Class::{Classical, Hybrid, PostQuantum};
+        let ok: [&[Class]; 5] = [
+            &[PostQuantum],
+            &[Hybrid, PostQuantum],
+            &[Classical],
+            &[Classical, Classical],
+            &[],
+        ];
+        for classes in ok {
+            assert!(
+                pq_recipient_rule(classes.iter().copied()).is_ok(),
+                "{classes:?}"
+            );
+        }
+        let refused: [&[Class]; 3] = [
+            &[PostQuantum, Classical],
+            &[Classical, Hybrid],
+            &[Hybrid, PostQuantum, Classical],
+        ];
+        for classes in refused {
+            assert_eq!(
+                pq_recipient_rule(classes.iter().copied()).unwrap_err(),
+                Error::Policy,
+                "{classes:?}"
+            );
+        }
+    }
+
+    /// D2.6: an opener can require a suite, profile and stanza both.
+    #[test]
+    fn opening_can_require_a_suite() {
+        let mlkem1024 = key(KemId::ML_KEM_1024);
+        let cnsa = seal(Suite::Cnsa2, &[mlkem1024.public_key()], b"", &ALLOW, b"x").unwrap();
+        let default = seal(Suite::Default, &[mlkem1024.public_key()], b"", &ALLOW, b"x").unwrap();
+        let require = OpenPolicy::default().with_required_suite(Suite::Cnsa2);
+        assert_eq!(open(&mlkem1024, b"", &require, &cnsa).unwrap(), b"x");
+        assert_eq!(
+            open(&mlkem1024, b"", &require, &default).unwrap_err(),
+            Error::Policy
+        );
+        let require = OpenPolicy::default().with_required_suite(Suite::Default);
+        assert_eq!(open(&mlkem1024, b"", &require, &default).unwrap(), b"x");
+        assert_eq!(
+            open(&mlkem1024, b"", &require, &cnsa).unwrap_err(),
+            Error::Policy
+        );
     }
 
     #[test]
     fn wrong_context_key_and_swapped_objects_fail() {
         let policy = OpenPolicy::default();
         let sk = key(KemId::X_WING);
-        let a = seal(Suite::Default, &[sk.public_key()], b"obj-A", b"aaaa").unwrap();
-        let b = seal(Suite::Default, &[sk.public_key()], b"obj-B", b"bbbb").unwrap();
+        let a = seal(
+            Suite::Default,
+            &[sk.public_key()],
+            b"obj-A",
+            &ALLOW,
+            b"aaaa",
+        )
+        .unwrap();
+        let b = seal(
+            Suite::Default,
+            &[sk.public_key()],
+            b"obj-B",
+            &ALLOW,
+            b"bbbb",
+        )
+        .unwrap();
         // Two complete objects swapped under one key: each fails under the other's identity.
         assert_eq!(open(&sk, b"obj-A", &policy, &b).unwrap_err(), Error::Crypto);
         assert_eq!(open(&sk, b"obj-B", &policy, &a).unwrap_err(), Error::Crypto);
@@ -670,7 +1093,7 @@ mod tests {
     fn every_single_byte_change_is_rejected() {
         let policy = OpenPolicy::default();
         let sk = key(KemId::ML_KEM_768);
-        let env = seal(Suite::Embedded, &[sk.public_key()], b"c", &[3; 100]).unwrap();
+        let env = seal(Suite::Embedded, &[sk.public_key()], b"c", &ALLOW, &[3; 100]).unwrap();
         for i in 0..env.len() {
             let mut bad = env.clone();
             bad[i] ^= 0x01;
@@ -693,18 +1116,10 @@ mod tests {
         let pk = sk.public_key();
         let long = vec![0; MAX_CONTEXT_LEN + 1];
         assert_eq!(
-            seal(Suite::Default, &[pk], &long, b"").unwrap_err(),
+            seal(Suite::Default, &[pk], &long, &ALLOW, b"").unwrap_err(),
             Error::InvalidLength
         );
-        assert_eq!(
-            seal(Suite::Default, &[], b"", b"").unwrap_err(),
-            Error::InvalidLength
-        );
-        assert_eq!(
-            seal(Suite::Default, &[pk, pk], b"", b"").unwrap_err(),
-            Error::Unsupported
-        );
-        let env = seal(Suite::Default, &[pk], b"", b"").unwrap();
+        let env = seal(Suite::Default, &[pk], b"", &ALLOW, b"").unwrap();
         assert_eq!(
             open(&sk, &long, &OpenPolicy::default(), &env).unwrap_err(),
             Error::InvalidLength
@@ -714,11 +1129,31 @@ mod tests {
     #[test]
     fn policy_is_applied_before_any_unwrap() {
         let sk = key(KemId::X_WING);
-        let env = seal(Suite::Default, &[sk.public_key()], b"", b"x").unwrap();
+        let env = seal(Suite::Default, &[sk.public_key()], b"", &ALLOW, b"x").unwrap();
         // Every KEM is Experimental today, so a policy that wants Recommended refuses it.
         let strict = OpenPolicy::default().with_minimum_status(Status::Recommended);
         assert_eq!(open(&sk, b"", &strict, &env).unwrap_err(), Error::Policy);
         let no_budget = OpenPolicy::default().with_max_unwrap_attempts(0);
         assert_eq!(open(&sk, b"", &no_budget, &env).unwrap_err(), Error::Policy);
+    }
+
+    /// The unwrap budget counts the stanzas addressed to any of the caller's keys.
+    #[test]
+    fn the_budget_counts_every_key_in_a_set() {
+        let a = key(KemId::X_WING);
+        let b = key(KemId::ML_KEM_768);
+        let env = seal(
+            Suite::Default,
+            &[a.public_key(), b.public_key()],
+            b"",
+            &ALLOW,
+            b"x",
+        )
+        .unwrap();
+        let set: KeySet = [a, b].into_iter().collect();
+        let one = OpenPolicy::default().with_max_unwrap_attempts(1);
+        assert_eq!(open(&set, b"", &one, &env).unwrap_err(), Error::Policy);
+        let two = OpenPolicy::default().with_max_unwrap_attempts(2);
+        assert_eq!(open(&set, b"", &two, &env).unwrap(), b"x");
     }
 }

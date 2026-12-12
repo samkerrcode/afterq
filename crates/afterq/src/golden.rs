@@ -577,11 +577,24 @@ fn vectors(keys: &[NamedKey]) -> Vec<Vector> {
         "mixed",
         &Opts::new(Suite::Default, pk(MK1024), CONTEXT, PLAINTEXT),
     );
+    let b_mixed_attached = b.attached();
     v.push(positive(
         "mixed-kem",
         "Suite Default with an ML-KEM-1024 recipient: the stanza uses the key's KEM",
         MK1024,
         &b,
+        false,
+    ));
+    let mut o = Opts::new(Suite::Default, pk(XW1), CONTEXT, PLAINTEXT);
+    o.recipients
+        .extend([(pk(MK768), None), (pk(MK1024), None), (pk(XW2), None)]);
+    let four = build("four recipients", &o);
+    v.push(positive(
+        "four-recipients-mixed",
+        "Suite Default to four recipients of three KEMs (X-Wing, ML-KEM-768, ML-KEM-1024, \
+         X-Wing); opened with the key of the third",
+        MK1024,
+        &four,
         false,
     ));
     let mut o = Opts::new(Suite::Default, pk(XW1), CONTEXT, PLAINTEXT);
@@ -914,6 +927,17 @@ fn vectors(keys: &[NamedKey]) -> Vec<Vector> {
     );
     r.policy = OpenPolicy::default().with_minimum_status(Status::Recommended);
     v.push(r);
+    let mut r = reject(
+        "r18-required-suite",
+        "R18",
+        Policy,
+        "A Default object (profile aes256gcm-sha256); the policy requires suite Cnsa2",
+        MK1024,
+        CONTEXT,
+        att(b_mixed_attached),
+    );
+    r.policy = OpenPolicy::default().with_required_suite(Suite::Cnsa2);
+    v.push(r);
     v.push(reject(
         "r19-no-recipient",
         "R19",
@@ -982,6 +1006,22 @@ fn vectors(keys: &[NamedKey]) -> Vec<Vector> {
         att(env.clone()),
     );
     r.policy = OpenPolicy::default().with_minimum_status(Status::Recommended);
+    v.push(r);
+    let mut r = reject(
+        "r20-required-suite",
+        "R20",
+        Policy,
+        "The Cnsa2 profile with an X-Wing stanza (which seal refuses to write); the policy \
+         requires suite Cnsa2, whose only recipient KEM is ML-KEM-1024",
+        XW1,
+        CONTEXT,
+        att(build(
+            "r20 suite",
+            &Opts::new(Suite::Cnsa2, pk(XW1), CONTEXT, PLAINTEXT),
+        )
+        .attached()),
+    );
+    r.policy = OpenPolicy::default().with_required_suite(Suite::Cnsa2);
     v.push(r);
     let mut r = reject(
         "r21-unwrap-budget",
@@ -1151,6 +1191,231 @@ fn vectors(keys: &[NamedKey]) -> Vec<Vector> {
     v
 }
 
+// ---- Key records and armor ------------------------------------------------------------
+
+/// The lines of an armored text, without their LFs.
+fn lines(text: &str) -> J {
+    J::A(text.lines().map(s).collect())
+}
+
+struct KeyReject {
+    name: &'static str,
+    rule: &'static str,
+    expected: Error,
+    description: &'static str,
+    secret: bool,
+    armored: bool,
+    input: Vec<u8>,
+}
+
+/// Must-reject key records and armored texts (SPEC.md › Key records, rules K1–K4 and
+/// A2–A4; A1, the length limit, would need a 4 MiB vector and is a unit test). Every one is
+/// checked as it is generated.
+#[allow(clippy::too_many_lines)]
+fn key_record_rejects(keys: &[NamedKey]) -> Vec<KeyReject> {
+    use Error::{InvalidPublicKey, Malformed, UnknownAlgorithm};
+    let mk = key(keys, MK768);
+    let xw = key(keys, XW1);
+    let public = mk.public_key().to_record();
+    let secret = mk.to_record().unwrap().expose_secret().to_vec();
+    let xw_secret = xw.to_record().unwrap().expose_secret().to_vec();
+    let armor = mk.public_key().to_armor();
+    let r = |name, rule, expected, description, secret, input: Vec<u8>| KeyReject {
+        name,
+        rule,
+        expected,
+        description,
+        secret,
+        armored: false,
+        input,
+    };
+    let a = |name, rule, description, input: String| KeyReject {
+        name,
+        rule,
+        expected: Malformed,
+        description,
+        secret: false,
+        armored: true,
+        input: input.into_bytes(),
+    };
+    let reencoded =
+        |record: &[u8]| crate::armor::encode(crate::armor::Label::PublicKey, record).unwrap();
+    let first_line_end = armor.find('\n').unwrap() + 1;
+    let out = vec![
+        r(
+            "k1-short",
+            "K1",
+            Malformed,
+            "Five bytes: shorter than magic and KEM ID",
+            false,
+            public[..5].to_vec(),
+        ),
+        r(
+            "k1-other-kind",
+            "K1",
+            Malformed,
+            "A secret key record read as a public key",
+            false,
+            secret.clone(),
+        ),
+        r(
+            "k1-other-version",
+            "K1",
+            UnknownAlgorithm,
+            "Magic PQP2: another version of the record",
+            false,
+            changed(&public, |b| b[3] = b'2'),
+        ),
+        r(
+            "k2-unknown-kem",
+            "K2",
+            UnknownAlgorithm,
+            "KEM 0x0A0A: not registered",
+            false,
+            changed(&public, |b| b[4..6].copy_from_slice(&[0x0A, 0x0A])),
+        ),
+        r(
+            "k2-unknown-encoding",
+            "K2",
+            UnknownAlgorithm,
+            "Secret key encoding 0x09: not defined",
+            true,
+            changed(&secret, |b| b[6] = 0x09),
+        ),
+        r(
+            "k2-no-expanded-x-wing",
+            "K2",
+            UnknownAlgorithm,
+            "X-Wing defines no expanded encoding",
+            true,
+            changed(&xw_secret, |b| b[6] = 0x02),
+        ),
+        r(
+            "k3-long-public",
+            "K3",
+            Malformed,
+            "One byte more than an ML-KEM-768 public key",
+            false,
+            changed(&public, |b| b.push(0)),
+        ),
+        r(
+            "k3-short-secret",
+            "K3",
+            Malformed,
+            "One byte less than an ML-KEM-768 seed",
+            true,
+            secret[..secret.len() - 1].to_vec(),
+        ),
+        r(
+            "k4-invalid-public-key",
+            "K4",
+            InvalidPublicKey,
+            "A coefficient of 0xFFF fails the FIPS 203 modulus check",
+            false,
+            changed(&public, |b| {
+                b[6] = 0xFF;
+                b[7] |= 0x0F;
+            }),
+        ),
+        a(
+            "a2-other-label",
+            "A2",
+            "A secret key's BEGIN and END lines",
+            armor.replace("PUBLIC", "SECRET"),
+        ),
+        a(
+            "a2-crlf",
+            "A2",
+            "CRLF line endings",
+            armor.replace('\n', "\r\n"),
+        ),
+        a(
+            "a2-leading-text",
+            "A2",
+            "A comment line before BEGIN",
+            format!("comment\n{armor}"),
+        ),
+        a(
+            "a2-trailing-text",
+            "A2",
+            "An empty line after END",
+            format!("{armor}\n"),
+        ),
+        a(
+            "a2-no-final-lf",
+            "A2",
+            "No LF after END",
+            armor.trim_end_matches('\n').into(),
+        ),
+        a(
+            "a2-header-line",
+            "A2",
+            "An RFC 1421-style header after BEGIN",
+            format!(
+                "{}Version: 1\n\n{}",
+                &armor[..first_line_end],
+                &armor[first_line_end..]
+            ),
+        ),
+        a(
+            "a3-short-line",
+            "A3",
+            "A 60-character line before the last",
+            {
+                let body: String = armor
+                    .lines()
+                    .skip(1)
+                    .take_while(|l| !l.starts_with('-'))
+                    .collect();
+                let mut text = String::from(&armor[..first_line_end]);
+                for line in body.as_bytes().chunks(60) {
+                    text.push_str(core::str::from_utf8(line).unwrap());
+                    text.push('\n');
+                }
+                text.push_str("-----END AFTERQ PUBLIC KEY-----\n");
+                text
+            },
+        ),
+        a(
+            "a3-no-data",
+            "A3",
+            "BEGIN followed by END",
+            format!(
+                "{}-----END AFTERQ PUBLIC KEY-----\n",
+                &armor[..first_line_end]
+            ),
+        ),
+        a(
+            "a4-url-safe",
+            "A4",
+            "The URL-safe alphabet (- and _)",
+            reencoded(&[0xFB, 0xFF, 0xBF]).replace("+/+/", "-_-_"),
+        ),
+        a(
+            "a4-nonzero-pad-bits",
+            "A4",
+            "Zg== decodes to f, but Zh== sets unused bits",
+            reencoded(b"f").replace("Zg==", "Zh=="),
+        ),
+        a(
+            "a4-missing-padding",
+            "A4",
+            "Zg without padding",
+            reencoded(b"f").replace("Zg==", "Zg"),
+        ),
+    ];
+    for k in &out {
+        let got = match (k.secret, k.armored) {
+            (false, false) => PublicKey::from_record(&k.input).map(drop),
+            (true, false) => SecretKey::from_record(&k.input).map(drop),
+            (false, true) => PublicKey::from_armor(&k.input).map(drop),
+            (true, true) => SecretKey::from_armor(&k.input).map(drop),
+        };
+        assert_eq!(got, Err(k.expected), "key reject {}", k.name);
+    }
+    out
+}
+
 // ---- Checking --------------------------------------------------------------------------
 
 fn open_vector(keys: &[NamedKey], v: &Vector) -> core::result::Result<Vec<u8>, Error> {
@@ -1257,7 +1522,27 @@ fn vectors_json(keys: &[NamedKey], vectors: &[Vector]) -> String {
                 ("kem_name", s(k.key.kem().info().unwrap().name)),
                 ("seed", h(&k.seed)),
                 ("public_key", h(k.key.public_key().as_bytes())),
+                ("fingerprint", h(k.key.fingerprint().as_bytes())),
                 ("key_id", h(k.key.key_id())),
+                ("public_key_armor", lines(&k.key.public_key().to_armor())),
+                (
+                    "secret_key_armor",
+                    lines(core::str::from_utf8(k.key.to_armor().unwrap().expose_secret()).unwrap()),
+                ),
+            ])
+        })
+        .collect();
+    let key_rejects = key_record_rejects(keys)
+        .into_iter()
+        .map(|r| {
+            J::O(vec![
+                ("name", s(r.name)),
+                ("rule", s(r.rule)),
+                ("expected", s(format!("{:?}", r.expected))),
+                ("description", s(r.description)),
+                ("kind", s(if r.secret { "secret" } else { "public" })),
+                ("form", s(if r.armored { "armor" } else { "record" })),
+                ("input", h(&r.input)),
             ])
         })
         .collect();
@@ -1284,13 +1569,14 @@ fn vectors_json(keys: &[NamedKey], vectors: &[Vector]) -> String {
             f.push(("description", s(v.description.clone())));
             f.push(("key", s(v.key)));
             f.push(("context", h(&v.context)));
-            f.push((
-                "policy",
-                J::O(vec![
-                    ("minimum_status", s(v.policy.minimum_status.name())),
-                    ("max_unwrap_attempts", n(v.policy.max_unwrap_attempts)),
-                ]),
-            ));
+            let mut policy = vec![
+                ("minimum_status", s(v.policy.minimum_status.name())),
+                ("max_unwrap_attempts", n(v.policy.max_unwrap_attempts)),
+            ];
+            if let Some(suite) = v.policy.required_suite {
+                policy.push(("required_suite", s(suite.name())));
+            }
+            f.push(("policy", J::O(policy)));
             match &v.placement {
                 Placement::Attached(env) => {
                     f.push(("placement", s("attached")));
@@ -1340,10 +1626,15 @@ fn vectors_json(keys: &[NamedKey], vectors: &[Vector]) -> String {
                randomness) and intermediates, so sealing can be reproduced byte for byte; \
                its encapsulations are in the order of the HPKE stanzas, \
                stanza_tampered marks a stanza changed on purpose after wrapping, and \
-               decoy_dek, where present, is the different DEK a stanza wraps on purpose.",
+               decoy_dek, where present, is the different DEK a stanza wraps on purpose. \
+               Each key's public_key_armor and secret_key_armor list the lines of its \
+               armored key record (SPEC.md > Key records), each line ending in LF. \
+               key_rejects are key records (form record) and armored texts (form armor) \
+               that must be rejected with the named error; input is hex.",
             ),
         ),
         ("keys", J::A(keys_json)),
+        ("key_rejects", J::A(key_rejects)),
         ("vectors", J::A(vectors_json)),
     ]);
     let mut out = String::new();
@@ -1726,6 +2017,7 @@ fn generator_seals_like_seal() {
         "x",
         &Opts::new(Suite::Default, k.public_key(), CONTEXT, PLAINTEXT),
     );
+    let policy = envelope::SealPolicy::allow_experimental();
     let mut out = Vec::new();
     envelope::seal_into(
         crate::backend(),
@@ -1733,6 +2025,46 @@ fn generator_seals_like_seal() {
         Suite::Default,
         &[k.public_key()],
         CONTEXT,
+        &policy,
+        PLAINTEXT,
+        &mut out,
+        None,
+    )
+    .unwrap();
+    assert_eq!(out, built.attached());
+    // So does the streaming sealer, whatever the pieces.
+    let mut sealer = crate::Sealer::start(
+        crate::backend(),
+        &Recorder::new("x"),
+        Suite::Default,
+        &[k.public_key()],
+        CONTEXT,
+        &policy,
+        true,
+    )
+    .unwrap();
+    let mut streamed = Vec::new();
+    for piece in PLAINTEXT.chunks(3) {
+        sealer.update(piece, &mut streamed).unwrap();
+    }
+    sealer.finish(&mut streamed).unwrap();
+    assert_eq!(streamed, built.attached());
+    // And with four recipients.
+    let four: Vec<&PublicKey> = [XW1, MK768, MK1024, XW2]
+        .iter()
+        .map(|n| key(&keys, n).public_key())
+        .collect();
+    let mut o = Opts::new(Suite::Default, four[0], CONTEXT, PLAINTEXT);
+    o.recipients = four.iter().map(|&k| (k, None)).collect();
+    let built = build("y", &o);
+    let mut out = Vec::new();
+    envelope::seal_into(
+        crate::backend(),
+        &Recorder::new("y"),
+        Suite::Default,
+        &four,
+        CONTEXT,
+        &policy,
         PLAINTEXT,
         &mut out,
         None,

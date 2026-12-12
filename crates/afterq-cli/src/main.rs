@@ -1,0 +1,601 @@
+//! `afterq`: post-quantum file encryption from the command line (experimental, unaudited).
+//!
+//! A thin layer over the `afterq` library: it parses arguments, reads and writes files and
+//! turns errors into messages. Every cryptographic and format decision is the library's.
+
+mod args;
+mod inspect;
+
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, BufWriter, Cursor, IsTerminal, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use afterq::armor::Label;
+use afterq::io::{
+    Access, ArmorReader, ArmorWriter, Overwrite, SealWriter, StagedFile, afterq_error,
+    is_limit_exceeded, open_stream, open_to_path, open_to_vec, sibling_temp_path,
+};
+use afterq::{
+    Error, KemId, KeySet, OpenPolicy, PublicKey, SealPolicy, SecretKey, SecretVec, Status, Suite,
+};
+
+use args::{Command, Keygen, Open, Seal, Usage};
+
+/// The most plaintext `afterq open` holds in memory when it writes verified output to
+/// standard output (decision D2.3). Larger objects need `-o FILE` or `--provisional`.
+const STDOUT_LIMIT: usize = 64 << 20;
+/// The longest key file read.
+const MAX_KEY_FILE: u64 = afterq::format::MAX_KEY_ARMOR_LEN as u64;
+
+const HELP: &str = "\
+afterq: post-quantum file encryption (experimental, unaudited; do not protect real data)
+
+Usage:
+  afterq keygen [--kem KEM | -s SUITE] -o FILE [--force]
+  afterq seal -r PUBKEY... [-s SUITE] [-c CONTEXT] --allow-experimental [-a] [-o OUT] [--force] [IN]
+  afterq open -k KEY... [-c CONTEXT] [--require-suite SUITE] [--provisional] [-o OUT] [--force] [IN]
+  afterq inspect [IN]
+  afterq --version | --help
+
+keygen   Writes a secret key to FILE (owner-only) and its public key to FILE.pub.
+seal     Encrypts IN (default: standard input) to each recipient public key.
+open     Decrypts IN with any of the secret keys. With -o, the plaintext reaches OUT only
+         after the whole file has been authenticated; on standard output it is held in
+         memory (up to 64 MiB) until then, unless --provisional streams it unverified.
+inspect  Describes an encrypted file or key file, and the status of every algorithm in it.
+         Nothing is decrypted.
+
+Options:
+  -s, --suite SUITE         default, default-xchacha, cnsa2, embedded (default: default)
+      --kem KEM             x-wing, ml-kem-768, ml-kem-1024
+  -r, --recipient FILE      a public key file (repeat for several recipients, up to 256)
+  -k, --key FILE            a secret key file (repeat to try several)
+  -c, --context TEXT        the context the file is bound to; opening needs the same one
+      --context-hex HEX     the context as hex bytes
+      --allow-experimental  seal with Experimental algorithms (today: every suite)
+      --require-suite SUITE refuse a file unless its payload and the recipient entry for
+                            your key use SUITE's algorithms (other recipients' entries
+                            are not checked)
+  -a, --armor               write the encrypted file as ASCII armor
+  -o, --output FILE         write to FILE instead of standard output
+      --force               replace an existing output file (never the input file)
+      --provisional         stream unverified plaintext to standard output
+
+Exit status: 0 success, 1 failure, 2 usage error.
+";
+
+fn main() -> ExitCode {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let command = match args::parse(&argv) {
+        Ok(c) => c,
+        Err(Usage(message)) => {
+            eprintln!("afterq: {message}\nRun `afterq --help` for usage.");
+            return ExitCode::from(2);
+        }
+    };
+    let result = match command {
+        Command::Help => {
+            print!("{HELP}");
+            Ok(())
+        }
+        Command::Version => {
+            version();
+            Ok(())
+        }
+        Command::Keygen(k) => keygen(&k),
+        Command::Seal(s) => seal(&s),
+        Command::Open(o) => open(&o),
+        Command::Inspect(input) => inspect::run(input.as_deref()),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("afterq: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn version() {
+    let info = afterq::backend_info();
+    println!(
+        "afterq {} (experimental, unaudited; PQE1 format provisional)",
+        env!("CARGO_PKG_VERSION")
+    );
+    println!("backend: {} ({})", info.name, info.summary);
+    for c in info.components {
+        println!("  {} {}: {}", c.name, c.version, c.provides);
+    }
+}
+
+/// Words a library error for the command line. `Crypto` stays opaque, as the library
+/// keeps it.
+fn describe(e: Error) -> String {
+    match e {
+        Error::Malformed => "not a valid AfterQ file or key (malformed)".into(),
+        Error::UnknownAlgorithm => {
+            "uses an algorithm or format version this build does not know".into()
+        }
+        Error::Unsupported => "uses an algorithm this build's backend does not provide".into(),
+        Error::Policy => {
+            "refused by policy (an algorithm's status, the required suite, or the unwrap budget)"
+                .into()
+        }
+        Error::NoRecipient => "the file is not addressed to any of the given keys".into(),
+        Error::Crypto => "decryption failed: wrong key or context, or the file was changed \
+                          or truncated"
+            .into(),
+        Error::InvalidPublicKey => "invalid public key".into(),
+        Error::InvalidLength => "invalid length (a context longer than 4096 bytes, or too \
+                                 many recipients)"
+            .into(),
+        other => other.to_string(),
+    }
+}
+
+fn io_message(what: &str, e: &io::Error) -> String {
+    match afterq_error(e) {
+        Some(inner) => format!("{what}: {}", describe(inner)),
+        None => format!("{what}: {e}"),
+    }
+}
+
+/// Reads at most `limit` bytes into a buffer reserved once, so a secret key file's text is
+/// never copied by a reallocation, and wiped when dropped.
+pub(crate) fn read_key_file(reader: impl Read, limit: u64) -> io::Result<SecretVec> {
+    let capacity = usize::try_from(limit + 1).expect("key files are small");
+    let mut bytes = Vec::with_capacity(capacity);
+    let read = reader.take(limit + 1).read_to_end(&mut bytes);
+    // Hand the bytes to the wiping buffer before acting on the result.
+    let text = SecretVec::new(bytes);
+    read?;
+    if text.expose_secret().len() as u64 > limit {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "too large for a key file",
+        ));
+    }
+    Ok(text)
+}
+
+fn read_bounded(path: &Path, limit: u64) -> Result<SecretVec, String> {
+    let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    read_key_file(file, limit).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn load_public(path: &Path) -> Result<PublicKey, String> {
+    let text = read_bounded(path, MAX_KEY_FILE)?;
+    if Label::detect(text.expose_secret()) == Some(Label::SecretKey) {
+        return Err(format!(
+            "{}: this is a secret key; give the public key ({}.pub)",
+            path.display(),
+            path.display()
+        ));
+    }
+    PublicKey::from_armor(text.expose_secret())
+        .map_err(|e| format!("{}: {}", path.display(), describe(e)))
+}
+
+fn load_secret(path: &Path) -> Result<SecretKey, String> {
+    #[cfg(unix)]
+    if let Ok(meta) = fs::metadata(path) {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o077 != 0 {
+            eprintln!(
+                "afterq: warning: {} can be read by other users; run `chmod 600 {}`",
+                path.display(),
+                path.display()
+            );
+        }
+    }
+    let text = read_bounded(path, MAX_KEY_FILE)?;
+    SecretKey::from_armor(text.expose_secret())
+        .map_err(|e| format!("{}: {}", path.display(), describe(e)))
+}
+
+fn kem_for(k: &Keygen) -> KemId {
+    k.kem
+        .unwrap_or_else(|| k.suite.unwrap_or(Suite::Default).spec().kem)
+}
+
+fn exists(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok()
+}
+
+fn exists_message(path: &Path) -> String {
+    format!("{} exists; pass --force to replace it", path.display())
+}
+
+/// Writes `bytes` to a new staged file for `dest` and syncs it. Nothing appears at `dest`
+/// until it is published.
+fn stage(dest: &Path, access: Access, bytes: &[u8]) -> Result<StagedFile, String> {
+    let mut staged =
+        StagedFile::new(dest, access).map_err(|e| format!("{}: {e}", dest.display()))?;
+    staged
+        .write_all(bytes)
+        .and_then(|()| staged.file().sync_all())
+        .map_err(|e| format!("{}: {e}", dest.display()))?;
+    Ok(staged)
+}
+
+/// `afterq keygen`. Both files are written and synced under hidden names first, so a
+/// failure while writing changes nothing; only then are they published, the secret key
+/// first. Without `--force` each is published only if its name is free, and the secret key
+/// is taken back if the public key cannot be published. With `--force` an existing secret
+/// key is first moved aside under a hidden name and put back if either file cannot be
+/// published, so a failure never loses the key that opens existing files; it is deleted
+/// only once the new pair is in place. If the process is killed in between, it is still
+/// there, as `.FILE.afterq-…`.
+fn keygen(k: &Keygen) -> Result<(), String> {
+    let kem = kem_for(k);
+    let public_path = public_path_for(&k.output);
+    for path in [&k.output, &public_path] {
+        if !k.force && exists(path) {
+            return Err(exists_message(path));
+        }
+    }
+    // `--force` moves an existing secret key aside before replacing it: never a directory.
+    if fs::symlink_metadata(&k.output).is_ok_and(|m| m.is_dir()) {
+        return Err(format!("{} is a directory", k.output.display()));
+    }
+    let key = SecretKey::generate(kem).map_err(describe)?;
+    let secret = key.to_armor().map_err(describe)?;
+    let staged_secret = stage(&k.output, Access::OwnerOnly, secret.expose_secret())?;
+    let staged_public = stage(
+        &public_path,
+        Access::Default,
+        key.public_key().to_armor().as_bytes(),
+    )?;
+    if k.force {
+        replace_key_pair(&k.output, staged_secret, staged_public)?;
+    } else {
+        publish_new(staged_secret, Overwrite::Never)?;
+        if let Err(e) = publish_new(staged_public, Overwrite::Never) {
+            // The secret key was published a moment ago, by this command: take it back.
+            let _ = fs::remove_file(&k.output);
+            return Err(e);
+        }
+    }
+    let info = kem.expect_info();
+    println!(
+        "Generated a key pair: {} ({}, {}).",
+        info.name, info.class, info.status
+    );
+    println!(
+        "  secret key:  {} (owner-only; keep it private)",
+        k.output.display()
+    );
+    println!(
+        "  public key:  {} (give this to senders)",
+        public_path.display()
+    );
+    println!("  fingerprint: {}", key.fingerprint());
+    Ok(())
+}
+
+fn publish_new(staged: StagedFile, overwrite: Overwrite) -> Result<(), String> {
+    let dest = staged.dest().to_owned();
+    staged.publish(overwrite).map_err(|e| {
+        if e.kind() == io::ErrorKind::AlreadyExists {
+            exists_message(&dest)
+        } else {
+            format!("{}: {e}", dest.display())
+        }
+    })
+}
+
+/// `keygen --force`: publishes a staged key pair over an existing one without ever being
+/// left without the old secret key on a failure.
+fn replace_key_pair(
+    secret_path: &Path,
+    staged_secret: StagedFile,
+    staged_public: StagedFile,
+) -> Result<(), String> {
+    let backup = if exists(secret_path) {
+        let backup = sibling_temp_path(secret_path)
+            .map_err(|e| format!("{}: {e}", secret_path.display()))?;
+        fs::rename(secret_path, &backup).map_err(|e| format!("{}: {e}", secret_path.display()))?;
+        Some(backup)
+    } else {
+        None
+    };
+    // After a failure: puts the old secret key back over the new one, or, with no old
+    // one, removes the new one if it was published.
+    let undo = |why: String, published: bool| -> String {
+        match &backup {
+            Some(b) => match fs::rename(b, secret_path) {
+                Ok(()) => format!("{why}; the existing key pair is unchanged"),
+                Err(e) => format!(
+                    "{why}; the previous secret key could not be put back ({e}) and is kept as {}",
+                    b.display()
+                ),
+            },
+            None => {
+                if published {
+                    let _ = fs::remove_file(secret_path);
+                }
+                why
+            }
+        }
+    };
+    publish_new(staged_secret, Overwrite::Allow).map_err(|why| undo(why, false))?;
+    publish_new(staged_public, Overwrite::Allow).map_err(|why| undo(why, true))?;
+    if let Some(b) = backup
+        && let Err(e) = fs::remove_file(&b)
+    {
+        eprintln!(
+            "afterq: warning: the replaced secret key is still at {} ({e}); delete it",
+            b.display()
+        );
+    }
+    Ok(())
+}
+
+fn public_path_for(secret: &Path) -> PathBuf {
+    let mut name = secret.as_os_str().to_owned();
+    name.push(".pub");
+    PathBuf::from(name)
+}
+
+/// The input file, or standard input for none or `-`.
+fn input_path(input: Option<&Path>) -> Option<&Path> {
+    input.filter(|p| p.as_os_str() != "-")
+}
+
+fn raw_input(input: Option<&Path>) -> Result<Box<dyn Read>, String> {
+    Ok(match input_path(input) {
+        None => Box::new(io::stdin()),
+        Some(p) => Box::new(File::open(p).map_err(|e| format!("{}: {e}", p.display()))?),
+    })
+}
+
+/// The longest prefix looked at to tell armor from a binary file: more than any `BEGIN`
+/// line.
+const HEAD_LEN: usize = 64;
+
+/// Opens the input and reads its first bytes, as many as [`HEAD_LEN`] unless it is
+/// shorter: a pipe can deliver fewer in one read. Returns them and a reader of the whole
+/// input, those bytes included.
+pub(crate) fn peek_input(input: Option<&Path>) -> Result<(Vec<u8>, Box<dyn BufRead>), String> {
+    let mut raw = raw_input(input)?;
+    let mut head = vec![0u8; HEAD_LEN];
+    let mut got = 0;
+    while got < HEAD_LEN {
+        match raw.read(&mut head[got..]) {
+            Ok(0) => break,
+            Ok(n) => got += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(format!("read: {e}")),
+        }
+    }
+    head.truncate(got);
+    let reader = BufReader::with_capacity(1 << 16, Cursor::new(head.clone()).chain(raw));
+    Ok((head, Box::new(reader)))
+}
+
+pub(crate) fn input_reader(input: Option<&Path>) -> Result<Box<dyn BufRead>, String> {
+    Ok(Box::new(BufReader::with_capacity(
+        1 << 16,
+        raw_input(input)?,
+    )))
+}
+
+/// Whether `output` is the input file (the same file under any name, hard links
+/// included), so that publishing over it would destroy the input.
+fn is_input(input: Option<&Path>, output: &Path) -> bool {
+    let Ok(out) = fs::metadata(output) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let input_meta = match input_path(input) {
+            Some(p) => fs::metadata(p),
+            None => {
+                use std::os::fd::AsFd;
+                io::stdin()
+                    .as_fd()
+                    .try_clone_to_owned()
+                    .map(File::from)
+                    .and_then(|f| f.metadata())
+            }
+        };
+        input_meta.is_ok_and(|m| m.dev() == out.dev() && m.ino() == out.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = out;
+        match input_path(input) {
+            Some(p) => matches!(
+                (fs::canonicalize(p), fs::canonicalize(output)),
+                (Ok(a), Ok(b)) if a == b
+            ),
+            None => false,
+        }
+    }
+}
+
+fn seal(s: &Seal) -> Result<(), String> {
+    let recipients = s
+        .recipients
+        .iter()
+        .map(|p| load_public(p).map(|k| (p, k)))
+        .collect::<Result<Vec<_>, _>>()?;
+    // Friendly versions of the library's policy checks; the library enforces them anyway.
+    for (path, key) in &recipients {
+        if !s.suite.allows_recipient(key.kem()) {
+            return Err(format!(
+                "suite {} does not seal to {} keys ({}); it takes {}",
+                s.suite.cli_name(),
+                key.kem(),
+                path.display(),
+                allowed_kems(s.suite)
+            ));
+        }
+    }
+    let policy = if s.allow_experimental {
+        SealPolicy::allow_experimental()
+    } else {
+        SealPolicy::default()
+    };
+    let worst = recipients
+        .iter()
+        .map(|(_, k)| k.kem().expect_info().status)
+        .chain([s.suite.status()])
+        .max()
+        .unwrap_or(Status::Recommended);
+    if worst > policy.minimum_status && worst <= Status::Experimental {
+        return Err(format!(
+            "suite {} or a recipient key uses Experimental algorithms (every post-quantum \
+             KEM is still a draft or newly standardized); pass --allow-experimental to seal \
+             anyway",
+            s.suite.cli_name()
+        ));
+    }
+    let keys: Vec<&PublicKey> = recipients.iter().map(|(_, k)| k).collect();
+
+    if s.output.is_none() && !s.armor && io::stdout().is_terminal() {
+        return Err(
+            "refusing to write binary output to a terminal; use -o FILE or -a (armor)".into(),
+        );
+    }
+    let input = input_reader(s.input.as_deref())?;
+    match &s.output {
+        Some(path) => {
+            // Publishing replaces the output only once it is complete, but replacing the
+            // input with its own ciphertext would still lose the plaintext.
+            if is_input(s.input.as_deref(), path) {
+                return Err(format!(
+                    "{} is the input file; write the sealed file somewhere else",
+                    path.display()
+                ));
+            }
+            if !s.force && exists(path) {
+                return Err(exists_message(path));
+            }
+            let staged = StagedFile::new(path, Access::Default)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            let staged = seal_into(s, &keys, &policy, input, BufWriter::new(staged))
+                .and_then(|w| w.into_inner().map_err(io::IntoInnerError::into_error))
+                .map_err(|e| io_message("seal", &e))?;
+            let overwrite = if s.force {
+                Overwrite::Allow
+            } else {
+                Overwrite::Never
+            };
+            publish_new(staged, overwrite)?;
+        }
+        None => {
+            seal_into(
+                s,
+                &keys,
+                &policy,
+                input,
+                BufWriter::new(io::stdout().lock()),
+            )
+            .and_then(|mut w| w.flush())
+            .map_err(|e| io_message("seal", &e))?;
+        }
+    }
+    Ok(())
+}
+
+/// Seals `input` into `sink`, armored with `-a`, and returns the sink.
+fn seal_into<W: Write>(
+    s: &Seal,
+    keys: &[&PublicKey],
+    policy: &SealPolicy,
+    mut input: Box<dyn BufRead>,
+    sink: W,
+) -> io::Result<W> {
+    if s.armor {
+        let armored = ArmorWriter::new(sink, Label::EncryptedFile);
+        let mut w = SealWriter::new(armored, s.suite, keys, &s.context, policy)?;
+        io::copy(&mut input, &mut w)?;
+        w.finish()?.finish()
+    } else {
+        let mut w = SealWriter::new(sink, s.suite, keys, &s.context, policy)?;
+        io::copy(&mut input, &mut w)?;
+        w.finish()
+    }
+}
+
+fn allowed_kems(suite: Suite) -> String {
+    match suite.spec().recipient_kems {
+        Some(kems) => kems
+            .iter()
+            .map(|k| k.to_string())
+            .collect::<Vec<_>>()
+            .join(", "),
+        None => "any post-quantum or hybrid KEM".into(),
+    }
+}
+
+fn open(o: &Open) -> Result<(), String> {
+    let mut keys = KeySet::new();
+    for path in &o.keys {
+        if !keys.insert(load_secret(path)?) {
+            eprintln!(
+                "afterq: warning: {} is the same key as an earlier -k; ignored",
+                path.display()
+            );
+        }
+    }
+    let mut policy = OpenPolicy::default();
+    if let Some(suite) = o.require_suite {
+        policy = policy.with_required_suite(suite);
+    }
+    let (head, input) = peek_input(o.input.as_deref())?;
+    let input: Box<dyn Read> = if Label::detect(&head) == Some(Label::EncryptedFile) {
+        Box::new(ArmorReader::new(input, Label::EncryptedFile))
+    } else {
+        Box::new(input)
+    };
+    match &o.output {
+        Some(path) => {
+            let overwrite = if o.force {
+                Overwrite::Allow
+            } else {
+                Overwrite::Never
+            };
+            open_to_path(&keys, &o.context, &policy, input, path, overwrite).map_err(|e| {
+                if e.kind() == io::ErrorKind::AlreadyExists {
+                    exists_message(path)
+                } else {
+                    io_message("open", &e)
+                }
+            })?;
+        }
+        None if o.provisional => {
+            let stdout = io::stdout().lock();
+            open_stream(&keys, &o.context, &policy, input, BufWriter::new(stdout)).map_err(
+                |e| {
+                    io_message(
+                        "open (the plaintext already written is incomplete or untrusted)",
+                        &e,
+                    )
+                },
+            )?;
+        }
+        None => {
+            let plaintext =
+                open_to_vec(&keys, &o.context, &policy, input, STDOUT_LIMIT).map_err(|e| {
+                    if is_limit_exceeded(&e) {
+                        "the plaintext is larger than 64 MiB; use -o FILE (verified) or \
+                         --provisional (streamed, unverified)"
+                            .to_owned()
+                    } else {
+                        io_message("open", &e)
+                    }
+                })?;
+            let plaintext = SecretVec::new(plaintext);
+            let mut stdout = io::stdout().lock();
+            stdout
+                .write_all(plaintext.expose_secret())
+                .and_then(|()| stdout.flush())
+                .map_err(|e| format!("write: {e}"))?;
+        }
+    }
+    Ok(())
+}

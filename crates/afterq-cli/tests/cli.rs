@@ -1,0 +1,550 @@
+//! End-to-end tests of the `afterq` binary: the U1, U2 and U3 behaviour the demos show.
+
+use std::collections::hash_map::RandomState;
+use std::fs;
+use std::hash::{BuildHasher, Hasher};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::time::Duration;
+
+/// A fresh directory for one test: created exclusively, so never one that already existed,
+/// and removed on drop.
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Self {
+        loop {
+            let mut h = RandomState::new().build_hasher();
+            h.write_u32(std::process::id());
+            let dir = std::env::temp_dir().join(format!("afterq-cli-{name}-{:016x}", h.finish()));
+            match fs::create_dir(&dir) {
+                Ok(()) => return Dir(dir),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => panic!("{}: {e}", dir.display()),
+            }
+        }
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+
+    /// The names in the directory, sorted.
+    fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(&self.0)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn afterq(dir: &Path, args: &[&str], stdin: Option<&[u8]>) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_afterq"))
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    if let Some(bytes) = stdin {
+        input.write_all(bytes).unwrap();
+    }
+    drop(input);
+    child.wait_with_output().unwrap()
+}
+
+fn ok(dir: &Path, args: &[&str]) -> Output {
+    let out = afterq(dir, args, None);
+    assert!(
+        out.status.success(),
+        "afterq {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out
+}
+
+fn fails(dir: &Path, args: &[&str], code: i32, message: &str) {
+    let out = afterq(dir, args, None);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(code), "afterq {args:?}: {stderr}");
+    assert!(stderr.contains(message), "afterq {args:?}: {stderr}");
+}
+
+#[test]
+fn keygen_seal_open_inspect() {
+    let d = Dir::new("roundtrip");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "alice.key"]);
+    ok(dir, &["keygen", "--kem", "ml-kem-1024", "-o", "bob.key"]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(d.path("alice.key"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "secret key files are owner-only");
+    }
+    // Key files are never overwritten without --force.
+    let before = fs::read(d.path("alice.key")).unwrap();
+    fails(dir, &["keygen", "-o", "alice.key"], 1, "--force");
+    assert_eq!(fs::read(d.path("alice.key")).unwrap(), before);
+
+    let plaintext = b"quarterly numbers\n".repeat(10_000);
+    fs::write(d.path("report.txt"), &plaintext).unwrap();
+    // Sealing with an Experimental suite needs the opt-in (D2.1).
+    fails(
+        dir,
+        &["seal", "-r", "alice.key.pub", "-o", "r.pqe", "report.txt"],
+        1,
+        "--allow-experimental",
+    );
+    assert!(!d.path("r.pqe").exists());
+    let seal = [
+        "seal",
+        "-r",
+        "alice.key.pub",
+        "-r",
+        "bob.key.pub",
+        "-c",
+        "reports/q4",
+        "--allow-experimental",
+        "-o",
+        "r.pqe",
+        "report.txt",
+    ];
+    ok(dir, &seal);
+    // Each recipient opens it, to a file (verified) and to standard output.
+    ok(
+        dir,
+        &[
+            "open",
+            "-k",
+            "alice.key",
+            "-c",
+            "reports/q4",
+            "-o",
+            "a.txt",
+            "r.pqe",
+        ],
+    );
+    assert_eq!(fs::read(d.path("a.txt")).unwrap(), plaintext);
+    let out = ok(dir, &["open", "-k", "bob.key", "-c", "reports/q4", "r.pqe"]);
+    assert_eq!(out.stdout, plaintext);
+    let out = ok(
+        dir,
+        &[
+            "open",
+            "-k",
+            "bob.key",
+            "-c",
+            "reports/q4",
+            "--provisional",
+            "r.pqe",
+        ],
+    );
+    assert_eq!(out.stdout, plaintext);
+    // The wrong context, or a key the file is not addressed to.
+    fails(
+        dir,
+        &["open", "-k", "bob.key", "-c", "reports/q3", "r.pqe"],
+        1,
+        "decryption failed",
+    );
+    ok(dir, &["keygen", "-o", "carol.key"]);
+    fails(
+        dir,
+        &["open", "-k", "carol.key", "-c", "reports/q4", "r.pqe"],
+        1,
+        "not addressed",
+    );
+    // A public key is not a secret key.
+    fails(dir, &["open", "-k", "bob.key.pub", "r.pqe"], 1, "malformed");
+
+    let out = ok(dir, &["inspect", "r.pqe"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    for needle in [
+        "recipients:  2",
+        "X-Wing (hybrid) [Experimental]",
+        "ML-KEM-1024",
+        "[Recommended]",
+    ] {
+        assert!(text.contains(needle), "{needle}: {text}");
+    }
+    let out = ok(dir, &["inspect", "bob.key"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("contents are not shown"));
+    assert!(!text.contains("BEGIN"));
+}
+
+#[test]
+fn suites_armor_and_stdin() {
+    let d = Dir::new("suites");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "x.key"]);
+    ok(dir, &["keygen", "-s", "cnsa2", "-o", "m.key"]);
+    // Cnsa2 seals only to ML-KEM-1024 keys (D2.6).
+    fails(
+        dir,
+        &[
+            "seal",
+            "-r",
+            "x.key.pub",
+            "-s",
+            "cnsa2",
+            "--allow-experimental",
+            "-a",
+        ],
+        1,
+        "does not seal to X-Wing",
+    );
+    let out = afterq(
+        dir,
+        &[
+            "seal",
+            "-r",
+            "m.key.pub",
+            "-s",
+            "cnsa2",
+            "--allow-experimental",
+            "-a",
+        ],
+        Some(b"from stdin"),
+    );
+    assert!(out.status.success());
+    assert!(
+        out.stdout
+            .starts_with(b"-----BEGIN AFTERQ ENCRYPTED FILE-----\n")
+    );
+    fs::write(d.path("m.asc"), &out.stdout).unwrap();
+    let out = afterq(
+        dir,
+        &[
+            "open",
+            "-k",
+            "x.key",
+            "-k",
+            "m.key",
+            "--require-suite",
+            "cnsa2",
+        ],
+        Some(&fs::read(d.path("m.asc")).unwrap()),
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.stdout, b"from stdin");
+    fails(
+        dir,
+        &["open", "-k", "m.key", "--require-suite", "default", "m.asc"],
+        1,
+        "policy",
+    );
+}
+
+#[test]
+fn tampering_leaves_no_output() {
+    let d = Dir::new("tamper");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    fs::write(d.path("big.bin"), vec![3u8; 300_000]).unwrap();
+    ok(
+        dir,
+        &[
+            "seal",
+            "-r",
+            "k.key.pub",
+            "--allow-experimental",
+            "-o",
+            "big.pqe",
+            "big.bin",
+        ],
+    );
+    let sealed = fs::read(d.path("big.pqe")).unwrap();
+    let header_len =
+        usize::try_from(u32::from_be_bytes(sealed[32..36].try_into().unwrap())).unwrap();
+    let mut cases = Vec::new();
+    for at in [7, header_len - 1, header_len + 10, sealed.len() - 1] {
+        let mut b = sealed.clone();
+        b[at] ^= 0x01;
+        cases.push(b);
+    }
+    cases.push(sealed[..sealed.len() - 1].to_vec());
+    cases.push(sealed[..header_len + 65_552].to_vec());
+    cases.push([&sealed[..], b"extra"].concat());
+    for (i, case) in cases.iter().enumerate() {
+        fs::write(d.path("bad.pqe"), case).unwrap();
+        let out = afterq(
+            dir,
+            &["open", "-k", "k.key", "-o", "out.bin", "bad.pqe"],
+            None,
+        );
+        assert_eq!(out.status.code(), Some(1), "case {i}");
+        assert!(
+            !d.path("out.bin").exists(),
+            "case {i} left plaintext behind"
+        );
+        let out = afterq(dir, &["open", "-k", "k.key", "bad.pqe"], None);
+        assert_eq!(out.status.code(), Some(1), "case {i}");
+        assert!(
+            out.stdout.is_empty(),
+            "case {i} printed unverified plaintext"
+        );
+    }
+    // No temporary files are left in the directory either.
+    let names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(names.iter().all(|n| !n.contains(".afterq-")), "{names:?}");
+}
+
+#[test]
+fn usage_errors_exit_2() {
+    let d = Dir::new("usage");
+    fails(&d.0, &["frobnicate"], 2, "unknown command");
+    fails(&d.0, &["seal"], 2, "-r");
+    fails(
+        &d.0,
+        &["open", "-k", "k", "--provisional", "-o", "x"],
+        2,
+        "--provisional",
+    );
+    let out = ok(&d.0, &["--version"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("experimental, unaudited"));
+}
+
+/// Review finding (Phase 2 PR): `seal --force` opened the output with truncation before
+/// reading the input, so sealing a file onto itself (or onto a hard link to it) sealed an
+/// empty file and reported success, and a later failure deleted the existing output.
+#[test]
+fn seal_never_destroys_its_input_or_a_previous_output() {
+    let d = Dir::new("seal-alias");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    let plaintext = b"irreplaceable\n".repeat(1000);
+    fs::write(d.path("doc.txt"), &plaintext).unwrap();
+    fs::hard_link(d.path("doc.txt"), d.path("alias.pqe")).unwrap();
+    // Off Unix the input is recognized by its canonical path, which a hard link does not
+    // share (issue #14).
+    let outputs: &[&str] = if cfg!(unix) {
+        &["doc.txt", "alias.pqe", "./doc.txt"]
+    } else {
+        &["doc.txt", "./doc.txt"]
+    };
+    for &out in outputs {
+        fails(
+            dir,
+            &[
+                "seal",
+                "-r",
+                "k.key.pub",
+                "--allow-experimental",
+                "--force",
+                "-o",
+                out,
+                "doc.txt",
+            ],
+            1,
+            "is the input file",
+        );
+        assert_eq!(fs::read(d.path("doc.txt")).unwrap(), plaintext);
+    }
+    // Through standard input too, on Unix (where the input's identity is known).
+    #[cfg(unix)]
+    {
+        let out = Command::new(env!("CARGO_BIN_EXE_afterq"))
+            .args([
+                "seal",
+                "-r",
+                "k.key.pub",
+                "--allow-experimental",
+                "--force",
+                "-o",
+                "doc.txt",
+            ])
+            .current_dir(dir)
+            .stdin(fs::File::open(d.path("doc.txt")).unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("is the input file"));
+        assert_eq!(fs::read(d.path("doc.txt")).unwrap(), plaintext);
+    }
+    // A seal that fails part way leaves an existing output as it was, and nothing else.
+    fs::write(d.path("old.pqe"), b"previous contents").unwrap();
+    fs::create_dir(d.path("unreadable")).unwrap();
+    let out = afterq(
+        dir,
+        &[
+            "seal",
+            "-r",
+            "k.key.pub",
+            "--allow-experimental",
+            "--force",
+            "-o",
+            "old.pqe",
+            "unreadable",
+        ],
+        None,
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(fs::read(d.path("old.pqe")).unwrap(), b"previous contents");
+    assert_eq!(
+        d.names(),
+        [
+            "alias.pqe",
+            "doc.txt",
+            "k.key",
+            "k.key.pub",
+            "old.pqe",
+            "unreadable"
+        ]
+    );
+    // Without --force an existing output is refused before any work.
+    fails(
+        dir,
+        &[
+            "seal",
+            "-r",
+            "k.key.pub",
+            "--allow-experimental",
+            "-o",
+            "old.pqe",
+            "doc.txt",
+        ],
+        1,
+        "--force",
+    );
+    // With it, the output is replaced once the sealed file is complete.
+    ok(
+        dir,
+        &[
+            "seal",
+            "-r",
+            "k.key.pub",
+            "--allow-experimental",
+            "--force",
+            "-o",
+            "old.pqe",
+            "doc.txt",
+        ],
+    );
+    let out = ok(dir, &["open", "-k", "k.key", "old.pqe"]);
+    assert_eq!(out.stdout, plaintext);
+}
+
+/// Review finding (Phase 2 PR): `keygen --force` deleted the old secret key before the new
+/// pair was written, so a failure left no key for the files already sealed to it; and the
+/// public key was written with a check-then-write.
+#[test]
+fn keygen_force_keeps_the_old_key_if_the_new_pair_fails() {
+    let d = Dir::new("keygen");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    let old_secret = fs::read(d.path("k.key")).unwrap();
+    fs::write(d.path("msg"), b"sealed to the old key").unwrap();
+    ok(
+        dir,
+        &[
+            "seal",
+            "-r",
+            "k.key.pub",
+            "--allow-experimental",
+            "-o",
+            "msg.pqe",
+            "msg",
+        ],
+    );
+    // The public key's name cannot take a file: publishing it fails after the new secret
+    // key is already in place.
+    fs::remove_file(d.path("k.key.pub")).unwrap();
+    fs::create_dir(d.path("k.key.pub")).unwrap();
+    fails(
+        dir,
+        &["keygen", "--force", "-o", "k.key"],
+        1,
+        "the existing key pair is unchanged",
+    );
+    assert_eq!(fs::read(d.path("k.key")).unwrap(), old_secret);
+    let out = ok(dir, &["open", "-k", "k.key", "msg.pqe"]);
+    assert_eq!(out.stdout, b"sealed to the old key");
+    assert_eq!(d.names(), ["k.key", "k.key.pub", "msg", "msg.pqe"]);
+
+    // Without --force, a public key file in the way stops it before anything is written.
+    fs::remove_dir(d.path("k.key.pub")).unwrap();
+    fs::write(d.path("n.key.pub"), b"someone else's").unwrap();
+    fails(dir, &["keygen", "-o", "n.key"], 1, "--force");
+    assert!(!d.path("n.key").exists());
+    assert_eq!(fs::read(d.path("n.key.pub")).unwrap(), b"someone else's");
+
+    // A successful --force replaces both files and leaves nothing else behind.
+    ok(dir, &["keygen", "--force", "-o", "k.key"]);
+    assert_ne!(fs::read(d.path("k.key")).unwrap(), old_secret);
+    assert_eq!(
+        d.names(),
+        ["k.key", "k.key.pub", "msg", "msg.pqe", "n.key.pub"]
+    );
+    fails(dir, &["open", "-k", "k.key", "msg.pqe"], 1, "not addressed");
+}
+
+/// Review finding (Phase 2 PR): `inspect` told armor from binary on one read, so a pipe
+/// that delivered the first bytes in two pieces was read as a binary file.
+#[test]
+fn inspect_reads_armor_from_a_slow_pipe() {
+    let d = Dir::new("pipe");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    let text = fs::read(d.path("k.key.pub")).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_afterq"))
+        .arg("inspect")
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    input.write_all(&text[..5]).unwrap();
+    input.flush().unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    input.write_all(&text[5..]).unwrap();
+    drop(input);
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("AfterQ public key"));
+}
+
+#[test]
+fn a_repeated_key_is_reported() {
+    let d = Dir::new("dupkey");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    fs::copy(d.path("k.key"), d.path("copy.key")).unwrap();
+    let out = afterq(
+        dir,
+        &["seal", "-r", "k.key.pub", "--allow-experimental", "-a"],
+        Some(b"hi"),
+    );
+    fs::write(d.path("m.asc"), &out.stdout).unwrap();
+    let out = ok(dir, &["open", "-k", "k.key", "-k", "copy.key", "m.asc"]);
+    assert_eq!(out.stdout, b"hi");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("copy.key is the same key"));
+}

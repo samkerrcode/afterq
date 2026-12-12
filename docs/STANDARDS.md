@@ -38,6 +38,9 @@ documents below; their revisions were checked on the IETF Datatracker on 2026-12
 | [RFC 8439](https://www.rfc-editor.org/rfc/rfc8439) ChaCha20-Poly1305 | Final | RFC | — | ChaCha20-Poly1305, `Recommended` |
 | [draft-irtf-cfrg-xchacha-03](https://datatracker.ietf.org/doc/draft-irtf-cfrg-xchacha/03/) XChaCha20-Poly1305 | 03 | Expired CFRG draft | None (no HPKE ID) | XChaCha20-Poly1305, `Experimental`, wire ID `0xFE01`. Widely implemented; the status reflects only the expired document |
 | [RFC 8701](https://www.rfc-editor.org/rfc/rfc8701) GREASE | Final | RFC | The `0x?A?A` pattern | 16 reserved GREASE values per identifier kind, never assigned |
+| [RFC 7468](https://www.rfc-editor.org/rfc/rfc7468) Textual encodings | Final | RFC | — | Armor for key records and envelopes ([SPEC.md § 5.5](SPEC.md#55-armor)): the strict encoding of §3, narrowed to one form (64-character lines, LF only, no headers or surrounding text). Labels `AFTERQ PUBLIC KEY`, `AFTERQ SECRET KEY`, `AFTERQ ENCRYPTED FILE` are AfterQ's own. The same narrowing age makes for its armor |
+| [RFC 4648](https://www.rfc-editor.org/rfc/rfc4648) Base64 | Final | RFC | — | §4 standard alphabet with padding inside armor; non-zero pad bits rejected (§3.5 allows that). Tested with the §10 vectors |
+| [CNSA 2.0](https://media.defense.gov/2022/Sep/07/2003071834/-1/-1/0/CSA_CNSA_2.0_ALGORITHMS_.PDF) (NSA, September 2022) | Advisory as published | — | — | Why `Cnsa2` seals only to ML-KEM-1024 (decision D2.6) and uses SHA-384 and AES-256. AfterQ makes no compliance claim |
 | FIPS 204 ML-DSA, FIPS 205 SLH-DSA | Final | Final | — | Not used before Phase 4 (signatures). Can be `Recommended` when added |
 | FIPS 206 FN-DSA, HQC standard | — | No public draft | — | Watch list only |
 
@@ -71,8 +74,9 @@ codepoint); the 16 GREASE values `0x?A?A` of every kind are never assigned.
 Payload profiles `0x0001` `aes256gcm-sha256`, `0x0002` `xchacha20-sha256`, `0x0003`
 `aes256gcm-sha384`, `0x0004` `chacha20-sha256`. Suites `0x0001` `Default`, `0x0002`
 `DefaultXChaCha`, `0x0003` `Cnsa2` and `0x0004` `Embedded` are all `Experimental`, because
-every KEM is (decision D2.1 settles what the default does about that); suite IDs are not on
-the wire and exist for key files (D2.2). `Fips` is not in the registry: decision D3.4 proposes
+every KEM is, so sealing needs an explicit opt-in (decision D2.1); suite IDs are not on the
+wire, and key records do not use them either (D2.2). Each KEM's key family (SPEC.md § 5.2)
+is its wire ID. `Fips` is not in the registry: decision D3.4 proposes
 dropping it. GREASE extension types with bit 15 set are critical, so readers must reject them;
 writers use only `0x0A0A`–`0x7A7A` as GREASE extensions.
 

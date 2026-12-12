@@ -7,9 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
-# The demos are examples, so the library they use is a dev-dependency.
+# The demos are examples, so the library they use is a dev-dependency. `std` adds the
+# `afterq::io` adapters the streaming demos use.
 [dev-dependencies]
-afterq.workspace = true
+afterq = { workspace = true, features = ["std"] }
 
 [[example]]
 name = "kem_roundtrip"
@@ -18,6 +19,14 @@ path = "kem_roundtrip.rs"
 [[example]]
 name = "hello_seal"
 path = "hello_seal.rs"
+
+[[example]]
+name = "archive_stream"
+path = "archive_stream.rs"
+
+[[example]]
+name = "queue_message"
+path = "queue_message.rs"
 
 [lints]
 workspace = true
