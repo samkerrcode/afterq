@@ -261,11 +261,22 @@ pub(crate) fn open_payload(
     Ok(out)
 }
 
+/// Wipes a byte vector's contents and spare capacity, then empties it. `Vec::zeroize` wipes
+/// the contents one volatile byte at a time; wiping the slice is one vectorized fill behind
+/// an optimization barrier, which matters at one chunk per call.
+pub(crate) fn wipe_vec(v: &mut Vec<u8>) {
+    v.as_mut_slice().zeroize();
+    v.spare_capacity_mut().zeroize();
+    v.clear();
+}
+
 /// Seals a payload that arrives in pieces (the streaming [`Sealer`](crate::Sealer)).
 ///
 /// It holds back at most one chunk of plaintext: a full chunk is sealed as a non-last chunk
 /// only once more plaintext arrives, so [`ChunkSealer::finish`] always has the last chunk
-/// in hand. Plaintext is copied into the output and encrypted there in place.
+/// in hand. A whole chunk that arrives with more plaintext after it is sealed straight
+/// from the input; only what may be the last chunk is held, and wiped once it is sealed.
+/// Plaintext is copied into the output and encrypted there in place.
 pub(crate) struct ChunkSealer {
     key: Box<dyn DynAeadKey>,
     prefix: SecretVec,
@@ -305,14 +316,29 @@ impl ChunkSealer {
         self
     }
 
+    /// As [`ChunkSealer::with_counter`], for a caller that does not know the parameters.
+    #[cfg(test)]
+    pub(crate) fn starting_at(self, next: u64, bytes: u64) -> Self {
+        let counter = ChunkCounter::starting_at(&self.params, next, bytes);
+        self.with_counter(counter)
+    }
+
     /// Takes more plaintext and appends every chunk now known not to be the last to `out`.
     /// Passing a limit of SPEC.md § 9 is [`Error::InvalidLength`].
     pub(crate) fn update(&mut self, mut data: &[u8], out: &mut Vec<u8>) -> Result<()> {
+        let size = self.params.chunk_size;
         while !data.is_empty() {
-            if self.pending.len() == self.params.chunk_size {
-                self.emit(false, out)?;
+            if self.pending.len() == size {
+                // More plaintext follows, so the chunk held back is not the last.
+                self.seal_pending(false, out)?;
             }
-            let take = (self.params.chunk_size - self.pending.len()).min(data.len());
+            if self.pending.is_empty() && data.len() > size {
+                // A whole chunk with more after it: not the last, so it need not be held.
+                self.seal_chunk(&data[..size], false, out)?;
+                data = &data[size..];
+                continue;
+            }
+            let take = (size - self.pending.len()).min(data.len());
             self.pending.extend_from_slice(&data[..take]);
             data = &data[take..];
         }
@@ -321,20 +347,29 @@ impl ChunkSealer {
 
     /// Appends the last chunk: what is held back, empty only if no plaintext came at all.
     pub(crate) fn finish(mut self, out: &mut Vec<u8>) -> Result<()> {
-        self.emit(true, out)
+        self.seal_pending(true, out)
     }
 
-    fn emit(&mut self, last: bool, out: &mut Vec<u8>) -> Result<()> {
-        let len = self.pending.len();
+    /// Seals the chunk held back, then wipes it.
+    fn seal_pending(&mut self, last: bool, out: &mut Vec<u8>) -> Result<()> {
+        let mut pending = core::mem::take(&mut self.pending);
+        let result = self.seal_chunk(&pending, last, out);
+        pending.as_mut_slice().zeroize();
+        pending.clear();
+        self.pending = pending;
+        result
+    }
+
+    /// Appends one sealed chunk to `out`. On failure `out` is as it was.
+    fn seal_chunk(&mut self, plaintext: &[u8], last: bool, out: &mut Vec<u8>) -> Result<()> {
+        let len = plaintext.len();
         let counter = self.counter.take(len).ok_or(Error::InvalidLength)?;
         chunk_nonce(self.prefix.expose_secret(), counter, last, &mut self.nonce);
         let start = out.len();
-        out.extend_from_slice(&self.pending);
+        out.extend_from_slice(plaintext);
         out.resize(start + len + self.params.tag_len, 0);
         let (body, tag) = out[start..].split_at_mut(len);
-        let sealed = self.key.seal_in_place(&self.nonce, &self.fixed, body, tag);
-        self.pending.zeroize();
-        if let Err(e) = sealed {
+        if let Err(e) = self.key.seal_in_place(&self.nonce, &self.fixed, body, tag) {
             out[start..].zeroize();
             out.truncate(start);
             return Err(e);
@@ -345,7 +380,7 @@ impl ChunkSealer {
 
 impl Drop for ChunkSealer {
     fn drop(&mut self) {
-        self.pending.zeroize();
+        wipe_vec(&mut self.pending);
     }
 }
 
@@ -353,9 +388,12 @@ impl Drop for ChunkSealer {
 /// (decision D1.5). It holds at most `F + T + 1` bytes (`F` a full chunk on the wire, `T`
 /// the declared trailer length) in one buffer allocated up front: once it holds more than
 /// `F + T` bytes, the first `F` are a chunk that is not the last, which it hands to a
-/// callback (to be opened in place) and drops. At end of input the last `T` bytes held are
-/// the trailer and the rest is the last chunk. Work is linear in the input: each chunk
-/// costs one move of at most `T + 1` bytes.
+/// callback and drops. At end of input the last `T` bytes held are the trailer and the rest
+/// is the last chunk. Work is linear in the input: each chunk costs one move of at most
+/// `T + 1` bytes.
+///
+/// It only ever holds ciphertext: the callbacks decrypt into the caller's output, never in
+/// the framer's buffer. The buffer is still wiped on drop.
 ///
 /// This replaces the Phase 1 test prototype, which copied its input and did not keep the
 /// bound (G1a finding 2).
@@ -406,12 +444,11 @@ impl Framer {
     }
 
     /// Takes more input. Calls `on_chunk` with each full chunk now known not to be the
-    /// last, in order; the callback may change the bytes in place (to decrypt them). Stops
-    /// at the callback's first error.
+    /// last, in order. Stops at the callback's first error.
     pub(crate) fn push(
         &mut self,
         mut data: &[u8],
-        mut on_chunk: impl FnMut(&mut [u8]) -> Result<()>,
+        mut on_chunk: impl FnMut(&[u8]) -> Result<()>,
     ) -> Result<()> {
         let hold = self.chunk_ct_len + self.trailer_len;
         while !data.is_empty() {
@@ -419,9 +456,10 @@ impl Framer {
             self.buf.extend_from_slice(&data[..take]);
             data = &data[take..];
             if self.buf.len() > hold {
-                on_chunk(&mut self.buf[..self.chunk_ct_len])?;
+                on_chunk(&self.buf[..self.chunk_ct_len])?;
                 self.chunks += 1;
-                self.buf.zeroize_prefix(self.chunk_ct_len);
+                // Moves the `T + 1` bytes after the chunk to the front; within capacity.
+                self.buf.drain(..self.chunk_ct_len);
             }
         }
         Ok(())
@@ -430,10 +468,7 @@ impl Framer {
     /// At end of input: calls `on_last` with the last chunk and the trailer, or fails with
     /// [`Error::Crypto`] if what is held cannot be a last chunk and a trailer (R23): fewer
     /// than `Nt + T` bytes, or an empty last chunk after a full one.
-    pub(crate) fn finish<T>(
-        mut self,
-        on_last: impl FnOnce(&mut [u8], &[u8]) -> Result<T>,
-    ) -> Result<T> {
+    pub(crate) fn finish<T>(self, on_last: impl FnOnce(&[u8], &[u8]) -> Result<T>) -> Result<T> {
         let held = self.buf.len();
         let last_len = held
             .checked_sub(self.trailer_len)
@@ -442,35 +477,21 @@ impl Framer {
         if last_len == self.tag_len && self.chunks > 0 {
             return Err(Error::Crypto);
         }
-        let (last, trailer) = self.buf.split_at_mut(last_len);
+        let (last, trailer) = self.buf.split_at(last_len);
         on_last(last, trailer)
     }
 }
 
 impl Drop for Framer {
     fn drop(&mut self) {
-        self.buf.zeroize();
-    }
-}
-
-/// Removes the first `n` bytes of a vector, moving the rest to the front, and wipes the
-/// bytes left behind past the new end.
-trait ZeroizePrefix {
-    fn zeroize_prefix(&mut self, n: usize);
-}
-
-impl ZeroizePrefix for Vec<u8> {
-    fn zeroize_prefix(&mut self, n: usize) {
-        let len = self.len();
-        self.copy_within(n.., 0);
-        self[len - n..].zeroize();
-        self.truncate(len - n);
+        wipe_vec(&mut self.buf);
     }
 }
 
 /// Opens a payload that arrives in pieces (the streaming [`Opener`](crate::Opener)),
-/// through a [`Framer`]: each chunk is opened in the framer's buffer, then its plaintext is
-/// appended to the caller's output. Every failure is [`Error::Crypto`] (R23–R25).
+/// through a [`Framer`]: each chunk's ciphertext is appended to the caller's output and
+/// opened there in place, so plaintext exists only in the output. Every failure is
+/// [`Error::Crypto`] (R23–R25).
 pub(crate) struct ChunkOpener {
     key: Box<dyn DynAeadKey>,
     prefix: SecretVec,
@@ -553,7 +574,8 @@ impl ChunkOpener {
     }
 }
 
-/// Opens one chunk in place and appends its plaintext to `out`, then wipes it from `chunk`.
+/// Appends one chunk's ciphertext body to `out` and opens it there in place. On failure
+/// what was appended is wiped and removed, so `out` is as it was.
 #[allow(clippy::too_many_arguments)]
 fn open_chunk(
     key: &dyn DynAeadKey,
@@ -562,17 +584,24 @@ fn open_chunk(
     params: &ChunkParams,
     counter: &mut ChunkCounter,
     nonce: &mut [u8],
-    chunk: &mut [u8],
+    chunk: &[u8],
     last: bool,
     out: &mut Vec<u8>,
 ) -> Result<()> {
-    let (body, tag) = chunk.split_at_mut(chunk.len() - params.tag_len);
+    let (body, tag) = chunk.split_at(chunk.len() - params.tag_len);
     let index = counter.take(body.len()).ok_or(Error::Crypto)?;
     chunk_nonce(prefix.expose_secret(), index, last, nonce);
-    key.open_in_place(nonce, fixed, body, tag)
-        .map_err(|_| Error::Crypto)?;
+    let start = out.len();
     out.extend_from_slice(body);
-    body.zeroize();
+    if key
+        .open_in_place(nonce, fixed, &mut out[start..], tag)
+        .is_err()
+    {
+        // A backend may have decrypted before it checked the tag.
+        out[start..].zeroize();
+        out.truncate(start);
+        return Err(Error::Crypto);
+    }
     Ok(())
 }
 
@@ -908,7 +937,9 @@ mod tests {
             for len in [0usize, 1, 1023, 1024, 1025, 4096, 4097, 10_000] {
                 let pt: Vec<u8> = (0..len).map(|i| (i % 251).to_le_bytes()[0]).collect();
                 let expected = seal(&p, &*k, &pt);
-                for piece in [1usize, 7, 1024, 3000, len.max(1)] {
+                // Whole pieces of more than a chunk are sealed straight from the input;
+                // the rest goes through the held-back chunk.
+                for piece in [1usize, 7, 1024, 2049, 3000, 5000, len.max(1)] {
                     let mut sealer = chunk_sealer(&p, aead);
                     let mut out = Vec::new();
                     for part in pt.chunks(piece) {
@@ -962,6 +993,17 @@ mod tests {
             assert_eq!(run(&case).unwrap_err(), Error::Crypto);
             assert_eq!(open(&p, &*k, &case).unwrap_err(), Error::Crypto);
         }
+        // A chunk that fails leaves nothing of itself in the output: only the plaintext of
+        // the chunks authenticated before it.
+        let mut tampered = payload;
+        tampered[1040 + 5] ^= 1;
+        let mut opener = chunk_opener(&p, aead, 0);
+        let mut out = vec![0xEE];
+        assert_eq!(
+            opener.update(&tampered, &mut out).unwrap_err(),
+            Error::Crypto
+        );
+        assert_eq!(out, [&[0xEE][..], &[5; 1024]].concat());
     }
 
     /// The streaming sealer refuses to pass the AES-GCM usage limit, as the one-shot

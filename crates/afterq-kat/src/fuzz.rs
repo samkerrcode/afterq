@@ -23,14 +23,25 @@
 //!   plaintext of a known object with the same header.
 //! * **One encoding:** a key record or armored text that parses re-encodes to exactly the
 //!   input bytes.
+//! * **The `std` adapters agree too** (added after the Phase 2 PR review, which found
+//!   their failure paths untested): `io::OpenReader` over a reader that returns short
+//!   pieces and fails now and then with `Interrupted` or a transient error, read into
+//!   buffers of random sizes and retried after each transient error, returns what `open`
+//!   returns, also through `io::ArmorReader` over the armored input; once it reports an
+//!   AfterQ error it repeats it. `io::ArmorReader` agrees with `armor::decode` on every
+//!   armor seed. `io::SealWriter` over a sink that takes short writes and may fail once
+//!   either produces an object that opens to the input, or, after the failure, refuses
+//!   every later call.
 
 use std::collections::BTreeMap;
+use std::io::{self, BufReader, Read, Write};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use afterq::armor::{self, Label};
 use afterq::format::{Header, PREAMBLE_LEN};
+use afterq::io::{ArmorReader, OpenReader, SealWriter, afterq_error};
 use afterq::{KemId, OpenPolicy, Opener, PublicKey, SealPolicy, SecretKey, Status, Suite};
 
 use crate::hex;
@@ -518,7 +529,7 @@ fn open_streaming(key: &SecretKey, seed: &Seed, input: &[u8], split: usize) -> (
 }
 
 /// Key-record and armor targets: no panic, and anything accepted re-encodes to the input.
-fn key_targets(seed: &Seed, input: &[u8]) -> Result<Vec<(String, Outcome)>, String> {
+fn key_targets(seed: &Seed, input: &[u8], split: usize) -> Result<Vec<(String, Outcome)>, String> {
     let canonical = |what: &str, ok: bool| {
         if ok {
             Ok(())
@@ -552,7 +563,223 @@ fn key_targets(seed: &Seed, input: &[u8]) -> Result<Vec<(String, Outcome)>, Stri
     if let Ok(encoded) = &outcome {
         canonical(&format!("{:?}", seed.kind), encoded == input)?;
     }
-    Ok(vec![(format!("{:?}", seed.kind), outcome.map(|_| None))])
+    let mut outcomes = vec![(format!("{:?}", seed.kind), outcome.map(|_| None))];
+    if let SeedKind::Armor(label) = seed.kind {
+        let streamed = caught("ArmorReader", &mut || armor_reader(label, input, split))??;
+        let whole = armor::decode(label, input).map(Some);
+        if streamed != whole {
+            return Err(format!(
+                "ArmorReader returned {:?} where armor::decode returned {:?}",
+                streamed.as_ref().map(|_| "data"),
+                whole.as_ref().map(|_| "data")
+            ));
+        }
+        outcomes.push(("ArmorReader".into(), streamed.map(|_| None)));
+    }
+    Ok(outcomes)
+}
+
+/// The error a [`Flaky`] reader or [`FlakySink`] injects, after which the caller retries.
+const TRANSIENT: &str = "afterq-fuzz: transient error";
+
+fn is_transient(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::Other && e.to_string() == TRANSIENT
+}
+
+/// A reader that returns its data in short pieces and fails now and then with
+/// `Interrupted` or a transient error, as a pipe or socket can.
+struct Flaky<'a> {
+    data: &'a [u8],
+    rng: Rng,
+}
+
+impl Read for Flaky<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self.rng.below(6) {
+            0 => Err(io::ErrorKind::Interrupted.into()),
+            1 => Err(io::Error::other(TRANSIENT)),
+            _ => {
+                let n = (1 + self.rng.below(9000))
+                    .min(buf.len())
+                    .min(self.data.len());
+                buf[..n].copy_from_slice(&self.data[..n]);
+                self.data = &self.data[n..];
+                Ok(n)
+            }
+        }
+    }
+}
+
+/// Reads `reader` to the end in buffers of random sizes (empty ones included), retrying
+/// after each transient error. Returns what was read, and the AfterQ error that stopped
+/// it, if any. Any other error is a finding, and so is a reader that does not repeat its
+/// AfterQ error.
+fn read_retrying(
+    reader: &mut dyn Read,
+    rng: &mut Rng,
+) -> Result<(Vec<u8>, Option<afterq::Error>), String> {
+    let mut out = Vec::new();
+    let mut buf = vec![0u8; 9000];
+    loop {
+        let size = rng.below(buf.len() + 1);
+        match reader.read(&mut buf[..size]) {
+            Ok(0) if size > 0 => return Ok((out, None)),
+            Ok(n) => out.extend_from_slice(&buf[..n]),
+            Err(e) if is_transient(&e) => {}
+            Err(e) => {
+                let Some(error) = afterq_error(&e) else {
+                    return Err(format!(
+                        "a reader returned an error that is not AfterQ's: {e}"
+                    ));
+                };
+                let again = reader.read(&mut buf[..1]);
+                if again.as_ref().err().and_then(afterq_error) != Some(error) {
+                    return Err(format!(
+                        "a reader did not repeat its error {error:?}: then {again:?}"
+                    ));
+                }
+                return Ok((out, Some(error)));
+            }
+        }
+    }
+}
+
+/// Decodes armored `input` through `ArmorReader` over a flaky reader.
+fn armor_reader(label: Label, input: &[u8], split: usize) -> Result<Outcome, String> {
+    let mut rng = Rng(split as u64 ^ 0xA2_0A2);
+    let flaky = Flaky {
+        data: input,
+        rng: Rng(rng.next()),
+    };
+    let lines = BufReader::with_capacity(1 + rng.below(200), flaky);
+    let mut reader = ArmorReader::new(lines, label);
+    let (data, error) = read_retrying(&mut reader, &mut rng)?;
+    Ok(match error {
+        None => Ok(Some(data)),
+        Some(e) => Err(e),
+    })
+}
+
+/// Opens `input` with `OpenReader` over a flaky reader, through armor if `armored`.
+/// Returns the outcome and the plaintext released before it.
+fn open_reader(
+    key: &SecretKey,
+    seed: &Seed,
+    input: &[u8],
+    split: usize,
+    armored: bool,
+) -> Result<(Outcome, Vec<u8>), String> {
+    let mut rng = Rng(split as u64 ^ u64::from(armored) << 40);
+    let text;
+    let source: Box<dyn Read> = if armored {
+        text = armor::encode(Label::EncryptedFile, input).map_err(|e| e.to_string())?;
+        let flaky = Flaky {
+            data: text.as_bytes(),
+            rng: Rng(rng.next()),
+        };
+        let lines = BufReader::with_capacity(1 + rng.below(200), flaky);
+        Box::new(ArmorReader::new(lines, Label::EncryptedFile))
+    } else {
+        Box::new(Flaky {
+            data: input,
+            rng: Rng(rng.next()),
+        })
+    };
+    let mut reader = match OpenReader::new(source, key, &seed.context, &seed.policy) {
+        Ok(r) => r,
+        Err(e) => {
+            let error = afterq_error(&e).ok_or("OpenReader::new failed outside AfterQ")?;
+            return Ok((Err(error), Vec::new()));
+        }
+    };
+    let (plaintext, error) = read_retrying(&mut reader, &mut rng)?;
+    Ok(match error {
+        None => (Ok(Some(plaintext.clone())), plaintext),
+        Some(e) => (Err(e), plaintext),
+    })
+}
+
+/// A sink that takes short writes and, if `fail_after` is set, fails once after that many
+/// writes, then works again.
+struct FlakySink {
+    got: Vec<u8>,
+    rng: Rng,
+    fail_after: Option<usize>,
+    failed: bool,
+}
+
+impl Write for FlakySink {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if let Some(n) = self.fail_after.as_mut() {
+            if *n == 0 {
+                self.fail_after = None;
+                self.failed = true;
+                return Err(io::Error::other(TRANSIENT));
+            }
+            *n -= 1;
+        }
+        let n = (1 + self.rng.below(20_000)).min(buf.len());
+        self.got.extend_from_slice(&buf[..n]);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Seals `input` as plaintext through `SealWriter` over a flaky sink. A complete object
+/// must open to `input`; after an injected failure every later call must fail. Returns
+/// the target's name for the statistics.
+fn seal_writer(key: &SecretKey, seed: &Seed, input: &[u8], split: usize) -> Result<String, String> {
+    let mut rng = Rng(split as u64 ^ 0x5EA1);
+    let sink = FlakySink {
+        got: Vec::new(),
+        rng: Rng(rng.next()),
+        fail_after: (rng.below(3) == 0).then(|| rng.below(3)),
+        failed: false,
+    };
+    let recipients = [key.public_key()];
+    let allow = SealPolicy::allow_experimental();
+    let mut writer = match SealWriter::new(sink, Suite::Default, &recipients, &seed.context, &allow)
+    {
+        Ok(w) => w,
+        Err(e) => {
+            let one_shot = afterq::seal(Suite::Default, &recipients, &seed.context, &allow, input);
+            if one_shot.err() != afterq_error(&e) {
+                return Err(format!("SealWriter::new failed ({e}) where seal did not"));
+            }
+            return Ok("SealWriter (refused)".into());
+        }
+    };
+    let mut rest = input;
+    while !rest.is_empty() {
+        let n = (1 + rng.below(100_000)).min(rest.len());
+        match writer.write(&rest[..n]) {
+            Ok(0) => return Err("SealWriter accepted nothing".into()),
+            Ok(m) => rest = &rest[m..],
+            Err(e) if is_transient(&e) => {
+                if writer.write(b"x").is_ok() || writer.finish().is_ok() {
+                    return Err("SealWriter went on after its sink failed".into());
+                }
+                return Ok("SealWriter (sink failed)".into());
+            }
+            Err(e) => return Err(format!("SealWriter failed: {e}")),
+        }
+    }
+    let sink = match writer.finish() {
+        Ok(sink) => sink,
+        Err(e) if is_transient(&e) => return Ok("SealWriter (sink failed)".into()),
+        Err(e) => return Err(format!("SealWriter::finish failed: {e}")),
+    };
+    debug_assert!(!sink.failed);
+    match afterq::open(key, &seed.context, &OpenPolicy::default(), &sink.got) {
+        Ok(plaintext) if plaintext == input => Ok("SealWriter".into()),
+        other => Err(format!(
+            "an object from SealWriter did not open to its input: {:?}",
+            other.map(|_| "other plaintext")
+        )),
+    }
 }
 
 /// Runs the parser, `open` and streaming targets on one envelope, or the key-record and
@@ -565,7 +792,7 @@ fn default_targets(
     stats: &mut Stats,
 ) -> Result<Vec<(String, Outcome)>, String> {
     if seed.kind != SeedKind::Envelope {
-        return key_targets(seed, input);
+        return key_targets(seed, input, split);
     }
     let key = &corpus.keys[seed.key].1;
     let parsed: Outcome = caught("Header::parse", &mut || Header::parse(input).map(|_| None))?;
@@ -598,9 +825,12 @@ fn default_targets(
             attached.as_ref().map(|_| "plaintext")
         ));
     }
-    if !provisional.is_empty() {
-        // Plaintext came out, so the header verified: it must be a known object's header,
-        // and the plaintext a prefix of that object's.
+    // Plaintext that came out before a failure means the header verified: it must be a
+    // known object's header, and the plaintext a prefix of that object's.
+    let check_provisional = |what: &str, provisional: &[u8]| {
+        if provisional.is_empty() {
+            return Ok(());
+        }
         let header = Header::parse(input).map(|(h, _)| h.as_bytes().to_vec());
         let known = corpus.seeds.iter().any(|s| {
             s.key == seed.key
@@ -608,17 +838,41 @@ fn default_targets(
                 && header.as_ref().is_ok_and(|h| s.envelope.starts_with(h))
                 && s.plaintext
                     .as_ref()
-                    .is_some_and(|p| p.starts_with(&provisional))
+                    .is_some_and(|p| p.starts_with(provisional))
         });
-        if !known {
-            return Err("the streaming Opener released plaintext of no known object".into());
+        if known {
+            Ok(())
+        } else {
+            Err(format!("{what} released plaintext of no known object"))
         }
-    }
-    Ok(vec![
-        ("open".into(), attached),
+    };
+    check_provisional("the streaming Opener", &provisional)?;
+    let mut outcomes = vec![
+        ("open".into(), attached.clone()),
         ("open_detached".into(), detached),
         ("Opener".into(), streamed),
-    ])
+    ];
+    // The `std` adapters, over a flaky reader, directly and through armor.
+    let armorable = !input.is_empty();
+    for (name, armored) in [("OpenReader", false), ("ArmorReader+OpenReader", true)] {
+        if armored && !armorable {
+            continue;
+        }
+        let (outcome, provisional) =
+            caught(name, &mut || open_reader(key, seed, input, split, armored))??;
+        if outcome != attached {
+            return Err(format!(
+                "{name} returned {:?} where open returned {:?}",
+                outcome.as_ref().map(|_| "plaintext"),
+                attached.as_ref().map(|_| "plaintext")
+            ));
+        }
+        check_provisional(name, &provisional)?;
+        outcomes.push((name.into(), outcome));
+    }
+    let sealed = caught("SealWriter", &mut || seal_writer(key, seed, input, split))??;
+    outcomes.push((sealed, Ok(None)));
+    Ok(outcomes)
 }
 
 /// Fuzzes with the parser and `open` targets.

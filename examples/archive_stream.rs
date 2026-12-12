@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 
 use afterq::io::{Overwrite, SealWriter, afterq_error, open_to_path};
 use afterq::{Error, OpenPolicy, SealPolicy, SecretKey, Suite};
+use afterq_examples::TempDir;
 
 /// The most the resident set may grow while sealing and opening, whatever the size.
 const RSS_BUDGET_MIB: u64 = 48;
@@ -46,11 +47,10 @@ fn main() -> ExitCode {
         }
     }
     println!("AfterQ Phase 2 demo: archive stream, {mib} MiB (experimental, unaudited)\n");
-    let dir = std::env::temp_dir().join(format!("afterq-archive-{}", std::process::id()));
-    let result = fs::create_dir_all(&dir)
+    // A fresh private directory, removed (with everything in it) when `dir` is dropped.
+    let result = TempDir::new("afterq-archive")
         .map_err(|e| e.to_string())
-        .and_then(|()| demo(&dir, mib << 20));
-    let _ = fs::remove_dir_all(&dir);
+        .and_then(|dir| demo(dir.path(), mib << 20));
     match result {
         Ok(()) => {
             println!("\nPASS");

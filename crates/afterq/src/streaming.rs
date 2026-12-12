@@ -32,7 +32,9 @@ use crate::stream::{ChunkOpener, ChunkSealer};
 /// ([`Sealer::new_detached`]) the output is the payload alone and the caller stores the
 /// header. The sealer holds back at most one chunk (64 KiB) of plaintext, wiped when it is
 /// sealed or the sealer is dropped. The object is complete only after
-/// [`finish`](Sealer::finish): an object whose writer stopped early fails to open.
+/// [`finish`](Sealer::finish): an object whose writer stopped early fails to open. Once a
+/// call fails, every later call fails with the same error: the object is incomplete and
+/// must be discarded.
 ///
 /// ```
 /// use afterq::{OpenPolicy, Opener, SealPolicy, Sealer, SecretKey, Suite};
@@ -63,6 +65,7 @@ pub struct Sealer {
     header: Vec<u8>,
     header_pending: bool,
     chunks: ChunkSealer,
+    failed: Option<Error>,
 }
 
 impl Sealer {
@@ -121,6 +124,7 @@ impl Sealer {
             header,
             header_pending: attached,
             chunks,
+            failed: None,
         })
     }
 
@@ -140,13 +144,23 @@ impl Sealer {
     /// Passing a limit of SPEC.md § 9 (2³² chunks; 2³⁸ bytes under AES-256-GCM) is
     /// [`Error::InvalidLength`].
     pub fn update(&mut self, plaintext: &[u8], out: &mut Vec<u8>) -> Result<()> {
+        if let Some(e) = self.failed {
+            return Err(e);
+        }
         self.emit_header(out);
-        self.chunks.update(plaintext, out)
+        let result = self.chunks.update(plaintext, out);
+        if let Err(e) = result {
+            self.failed = Some(e);
+        }
+        result
     }
 
     /// Appends the rest of the object: the last chunk. Without this call the object is
     /// incomplete and fails to open.
     pub fn finish(mut self, out: &mut Vec<u8>) -> Result<()> {
+        if let Some(e) = self.failed {
+            return Err(e);
+        }
         self.emit_header(out);
         self.chunks.finish(out)
     }
@@ -341,6 +355,30 @@ mod tests {
         }
         s.finish(&mut out).unwrap();
         out
+    }
+
+    /// Once a call fails the sealer stays failed, so a caller that goes on cannot finish
+    /// an object with a chunk missing.
+    #[test]
+    fn a_failed_sealer_stays_failed() {
+        let key = SecretKey::generate(KemId::ML_KEM_768).unwrap();
+        let mut sealer = Sealer::new(Suite::Default, &[key.public_key()], b"ctx", &ALLOW).unwrap();
+        // One chunk number left: the second full chunk passes the 2^32-chunk limit.
+        sealer.chunks = core::mem::replace(
+            &mut sealer.chunks,
+            Sealer::new(Suite::Default, &[key.public_key()], b"ctx", &ALLOW)
+                .unwrap()
+                .chunks,
+        )
+        .starting_at(format::MAX_CHUNKS - 1, 0);
+        let chunk = 1 << format::CHUNK_LOG2_DEFAULT;
+        let mut out = Vec::new();
+        let err = sealer.update(&vec![1; 2 * chunk + 1], &mut out);
+        assert_eq!(err.unwrap_err(), Error::InvalidLength);
+        for more in [&b""[..], b"x"] {
+            assert_eq!(sealer.update(more, &mut out), Err(Error::InvalidLength));
+        }
+        assert_eq!(sealer.finish(&mut out), Err(Error::InvalidLength));
     }
 
     fn opened_in_pieces(keys: &dyn Keys, env: &[u8], piece: usize) -> Result<Vec<u8>> {

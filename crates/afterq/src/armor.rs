@@ -15,8 +15,10 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
 
 use afterq_core::{Error, Result};
+use zeroize::Zeroize;
 
 /// Characters per full base64 line.
 pub const LINE_LEN: usize = 64;
@@ -112,7 +114,11 @@ fn encode_group(input: &[u8], out: &mut String) {
 
 /// Encodes data a line at a time: [`Encoder::update`] emits every complete 64-character
 /// line, [`Encoder::finish`] the last line and the `END` line.
-#[derive(Debug)]
+///
+/// It holds back up to one line's worth of the data, which may be secret (a secret key
+/// record): that scratch is wiped as each line is written and when the encoder is dropped,
+/// and `Debug` shows only the label. The text it appends to the caller's `String` is the
+/// caller's to wipe.
 pub struct Encoder {
     label: Label,
     pending: Vec<u8>,
@@ -154,6 +160,7 @@ impl Encoder {
             // has a non-empty last line to write.
             if self.pending.len() == LINE_BYTES && !data.is_empty() {
                 Self::line(&self.pending, out);
+                self.pending.as_mut_slice().zeroize();
                 self.pending.clear();
             }
         }
@@ -169,6 +176,23 @@ impl Encoder {
         Self::line(&self.pending, out);
         out.push_str(&self.label.end_line());
         Ok(())
+    }
+}
+
+impl Drop for Encoder {
+    fn drop(&mut self) {
+        // The capacity is exactly one line, never reallocated: this wipes every copy.
+        self.pending.as_mut_slice().zeroize();
+        self.pending.spare_capacity_mut().zeroize();
+    }
+}
+
+impl fmt::Debug for Encoder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Never the held-back bytes: they can be part of a secret key record.
+        f.debug_struct("Encoder")
+            .field("label", &self.label)
+            .finish_non_exhaustive()
     }
 }
 
@@ -321,9 +345,21 @@ fn decode_line(text: &[u8], out: &mut Vec<u8>) -> Result<bool> {
 /// Decodes a complete armored text. `text` must be exactly the canonical form: one `BEGIN`
 /// line for `label`, the data lines and one `END` line, each ending in LF, and nothing
 /// else. The caller bounds the length of `text`.
+///
+/// The output is reserved once, at its largest possible size, and wiped if decoding fails,
+/// so a rejected secret key leaves no decoded copy behind.
 pub fn decode(label: Label, text: &[u8]) -> Result<Vec<u8>> {
-    let mut decoder = Decoder::new(label);
     let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let result = decode_into(label, text, &mut out);
+    if result.is_err() {
+        out.as_mut_slice().zeroize();
+        out.clear();
+    }
+    result.map(|()| out)
+}
+
+fn decode_into(label: Label, text: &[u8], out: &mut Vec<u8>) -> Result<()> {
+    let mut decoder = Decoder::new(label);
     let mut rest = text;
     while !rest.is_empty() {
         let end = rest
@@ -331,11 +367,10 @@ pub fn decode(label: Label, text: &[u8]) -> Result<Vec<u8>> {
             .position(|&b| b == b'\n')
             .ok_or(Error::Malformed)?;
         let (line, tail) = rest.split_at(end + 1);
-        decoder.line(line, &mut out)?;
+        decoder.line(line, out)?;
         rest = tail;
     }
-    decoder.finish()?;
-    Ok(out)
+    decoder.finish()
 }
 
 #[cfg(test)]
@@ -466,6 +501,21 @@ mod tests {
         let dashes = encode(Label::SecretKey, &[0xFB, 0xFF]).unwrap();
         assert!(dashes.contains("+/8="));
         reject(&dashes.replace("+/8=", "-_8="));
+    }
+
+    /// Review finding (Phase 2 PR): `Encoder` derived `Debug` over its held-back bytes, so
+    /// formatting one fed part of a secret key record printed key material.
+    #[test]
+    fn encoder_debug_shows_no_data() {
+        let secret = b"\xA5 TOP-SECRET-KEY-BYTES \x5A";
+        let mut e = Encoder::new(Label::SecretKey);
+        let mut out = String::new();
+        e.update(secret, &mut out);
+        let shown = format!("{e:?}");
+        assert_eq!(shown, "Encoder { label: SecretKey, .. }");
+        assert!(!shown.contains("TOP-SECRET"));
+        // Nor any byte of it in decimal, as a derived Vec<u8> Debug would print.
+        assert!(!shown.contains("165") && !shown.contains("90"), "{shown}");
     }
 
     #[test]

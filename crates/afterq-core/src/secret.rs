@@ -124,7 +124,12 @@ impl SecretVec {
 #[cfg(feature = "alloc")]
 impl Drop for SecretVec {
     fn drop(&mut self) {
-        self.0.zeroize();
+        // The contents and the spare capacity, each as one slice: one vectorized fill
+        // behind an optimization barrier. `Vec::zeroize` wipes the contents one volatile
+        // byte at a time, which is slow for large secrets such as a decrypted file.
+        self.0.as_mut_slice().zeroize();
+        self.0.spare_capacity_mut().zeroize();
+        self.0.clear();
     }
 }
 

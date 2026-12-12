@@ -12,8 +12,9 @@
 |---|---|
 | The plaintext of a sealed object | Confidentiality now and after large quantum computers exist; integrity |
 | The DEK of an object | Never leaves memory; one DEK per object; wiped after use |
-| Recipient secret keys (seeds) | Held by the application or, from Phase 4, the keyring. AfterQ wipes its in-memory copies. The CLI stores them as unencrypted, owner-only key files (SPEC.md § 5.3), never replaced without `--force` |
-| Plaintext on disk | `afterq open -o` and `io::open_to_path` put plaintext at the destination only after the whole object is authenticated; the file is owner-only |
+| Recipient secret keys (seeds) | Held by the application or, from Phase 4, the keyring. AfterQ wipes its in-memory copies. The CLI stores them as unencrypted, owner-only key files (SPEC.md § 5.3), never replaced without `--force`; with it, the old key is kept aside until the new pair is in place and put back if publishing fails |
+| Plaintext on disk | `afterq open -o` and `io::open_to_path` put plaintext at the destination only after the whole object is authenticated; the file is owner-only. Until then it is in an owner-only hidden file next to the destination (`.NAME.afterq-…`), which is removed on any error but stays if the process is killed (see Residual risks) |
+| The input of `afterq seal` | Never replaced by its own ciphertext: an output that is the input file under any name is refused, and an output is published only once complete |
 | Object identity | An object opens only as the object the caller asked for (through the caller context) |
 | The reading process | Bounded memory and work on any input, no crash |
 
@@ -86,7 +87,10 @@ These are outside what layer 1 gives. The README states them (decision D2.4).
   example the empty context everywhere), A2 can swap them. Contexts hold stable identity only
   (tenant, object ID, purpose), never a key version, so they survive rotation.
 - Wiping secrets is best effort: AfterQ zeroizes its own buffers but cannot clear copies made
-  by the operating system (swap, core dumps) or by the compiler.
+  by the operating system (swap, core dumps) or by the compiler. This includes the `std`
+  adapters' plaintext and key-text buffers, which grow without leaving copies; buffers the
+  caller passes in (the output of `Opener::update`, the plaintext `open` or `open_to_vec`
+  returns) are the caller's to wipe.
 
 ## Error and timing notes
 
@@ -126,6 +130,16 @@ These are outside what layer 1 gives. The README states them (decision D2.4).
    awaiting expert review (issue #10).
 7. Fingerprints survive a draft-to-final codepoint change through the key family (D2.2);
    whether one key may be used under both codepoints is awaiting expert review (issue #11).
+8. **Verified output and a killed process.** `io::open_to_path` writes unverified plaintext
+   to an owner-only hidden file in the destination directory and removes it on any error,
+   but a process killed by `SIGKILL`, by `SIGINT` without a handler, or by a power loss
+   cannot remove it. Nothing is ever left under the destination name. The same holds for
+   the CLI's staged sealed files and key files, and for the old secret key that
+   `keygen --force` keeps aside until the new pair is published.
+9. **Publishing without hard links.** `Overwrite::Never` links the finished file into place,
+   which fails if the name exists. Where the file system has no hard links it reserves the
+   name by exclusive creation and renames over the reservation: a process that deletes the
+   reservation and puts its own file there in that moment would have it replaced.
 
 ## What later phases add
 

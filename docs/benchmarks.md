@@ -13,36 +13,36 @@ Backend: `rustcrypto`; median of 15 batches.
 
 | Algorithm | Operation | Time (µs) | Throughput |
 |---|---|--:|--:|
-| ML-KEM-768 | generate | 41.12 |  |
-| ML-KEM-768 | parse encapsulation key | 24.73 |  |
-| ML-KEM-768 | encapsulate | 14.33 |  |
-| ML-KEM-768 | decapsulate | 21.97 |  |
-| ML-KEM-1024 | generate | 60.55 |  |
-| ML-KEM-1024 | parse encapsulation key | 41.20 |  |
-| ML-KEM-1024 | encapsulate | 19.34 |  |
-| ML-KEM-1024 | decapsulate | 29.59 |  |
-| X-Wing | generate | 75.64 |  |
-| X-Wing | parse encapsulation key | 24.81 |  |
-| X-Wing | encapsulate | 112.82 |  |
-| X-Wing | decapsulate | 157.84 |  |
-| AES-256-GCM | seal 1 KiB | 0.88 | 1114 MiB/s |
-| AES-256-GCM | open 1 KiB | 0.89 | 1101 MiB/s |
-| AES-256-GCM | seal 64 KiB | 47.36 | 1320 MiB/s |
-| AES-256-GCM | open 64 KiB | 49.70 | 1258 MiB/s |
-| ChaCha20-Poly1305 | seal 1 KiB | 2.29 | 427 MiB/s |
-| ChaCha20-Poly1305 | open 1 KiB | 2.30 | 425 MiB/s |
-| ChaCha20-Poly1305 | seal 64 KiB | 58.82 | 1063 MiB/s |
-| ChaCha20-Poly1305 | open 64 KiB | 61.41 | 1018 MiB/s |
-| XChaCha20-Poly1305 | seal 1 KiB | 2.50 | 391 MiB/s |
-| XChaCha20-Poly1305 | open 1 KiB | 2.60 | 375 MiB/s |
-| XChaCha20-Poly1305 | seal 64 KiB | 65.29 | 957 MiB/s |
-| XChaCha20-Poly1305 | open 64 KiB | 66.45 | 941 MiB/s |
-| HKDF-SHA256 | extract + expand 32 B | 3.55 |  |
-| HKDF-SHA384 | extract + expand 32 B | 3.50 |  |
-| HMAC-SHA256 | compute 1 KiB | 6.19 | 158 MiB/s |
-| HMAC-SHA384 | compute 1 KiB | 3.14 | 311 MiB/s |
-| SHA-256 | digest 64 KiB | 296.96 | 210 MiB/s |
-| SHA-384 | digest 64 KiB | 122.95 | 508 MiB/s |
+| ML-KEM-768 | generate | 38.64 |  |
+| ML-KEM-768 | parse encapsulation key | 25.46 |  |
+| ML-KEM-768 | encapsulate | 14.48 |  |
+| ML-KEM-768 | decapsulate | 22.21 |  |
+| ML-KEM-1024 | generate | 60.83 |  |
+| ML-KEM-1024 | parse encapsulation key | 41.60 |  |
+| ML-KEM-1024 | encapsulate | 18.63 |  |
+| ML-KEM-1024 | decapsulate | 30.14 |  |
+| X-Wing | generate | 76.61 |  |
+| X-Wing | parse encapsulation key | 24.70 |  |
+| X-Wing | encapsulate | 114.31 |  |
+| X-Wing | decapsulate | 156.95 |  |
+| AES-256-GCM | seal 1 KiB | 0.94 | 1042 MiB/s |
+| AES-256-GCM | open 1 KiB | 0.95 | 1031 MiB/s |
+| AES-256-GCM | seal 64 KiB | 48.87 | 1279 MiB/s |
+| AES-256-GCM | open 64 KiB | 50.06 | 1248 MiB/s |
+| ChaCha20-Poly1305 | seal 1 KiB | 2.35 | 415 MiB/s |
+| ChaCha20-Poly1305 | open 1 KiB | 2.31 | 422 MiB/s |
+| ChaCha20-Poly1305 | seal 64 KiB | 58.60 | 1066 MiB/s |
+| ChaCha20-Poly1305 | open 64 KiB | 61.07 | 1023 MiB/s |
+| XChaCha20-Poly1305 | seal 1 KiB | 2.47 | 396 MiB/s |
+| XChaCha20-Poly1305 | open 1 KiB | 2.41 | 405 MiB/s |
+| XChaCha20-Poly1305 | seal 64 KiB | 59.82 | 1045 MiB/s |
+| XChaCha20-Poly1305 | open 64 KiB | 62.56 | 999 MiB/s |
+| HKDF-SHA256 | extract + expand 32 B | 3.13 |  |
+| HKDF-SHA384 | extract + expand 32 B | 3.03 |  |
+| HMAC-SHA256 | compute 1 KiB | 5.95 | 164 MiB/s |
+| HMAC-SHA384 | compute 1 KiB | 3.15 | 310 MiB/s |
+| SHA-256 | digest 64 KiB | 294.40 | 212 MiB/s |
+| SHA-384 | digest 64 KiB | 118.59 | 527 MiB/s |
 
 ## Envelopes
 
@@ -52,20 +52,22 @@ Opening tries the stanza addressed to the key, found by key ID; with 4 recipient
 
 | Suite | Recipients | Envelope bytes | Overhead bytes | Seal (µs) | Open (µs) | Header parse (µs) |
 |---|--:|--:|--:|--:|--:|--:|
-| Default | 1 | 1544 | 1288 | 148.6 | 189.9 | 0.1 |
-| Default | 4 | 5144 | 4888 | 565.9 | 202.3 | 0.2 |
-| DefaultXChaCha | 1 | 1544 | 1288 | 146.3 | 195.7 | 0.1 |
-| DefaultXChaCha | 4 | 5144 | 4888 | 557.2 | 218.6 | 0.2 |
-| Cnsa2 | 1 | 2008 | 1752 | 48.2 | 59.9 | 0.1 |
-| Cnsa2 | 4 | 6952 | 6696 | 146.7 | 64.9 | 0.2 |
-| Embedded | 1 | 1512 | 1256 | 52.3 | 55.2 | 0.1 |
-| Embedded | 4 | 5016 | 4760 | 152.1 | 68.3 | 0.2 |
+| Default | 1 | 1544 | 1288 | 142.3 | 183.7 | 0.1 |
+| Default | 4 | 5144 | 4888 | 538.9 | 199.7 | 0.2 |
+| DefaultXChaCha | 1 | 1544 | 1288 | 145.1 | 189.8 | 0.1 |
+| DefaultXChaCha | 4 | 5144 | 4888 | 542.7 | 202.6 | 0.2 |
+| Cnsa2 | 1 | 2008 | 1752 | 45.8 | 54.6 | 0.1 |
+| Cnsa2 | 4 | 6952 | 6696 | 150.2 | 62.5 | 0.2 |
+| Embedded | 1 | 1512 | 1256 | 46.3 | 51.5 | 0.1 |
+| Embedded | 4 | 5016 | 4760 | 147.7 | 67.8 | 0.2 |
 
 ### Bulk (64 MiB, streaming, 64 KiB chunks)
 
+Fed in 64 KiB pieces, as `io::copy` from a file does; the output buffer is drained after each piece, as a writer would, so the figures are the streaming code's and not the cost of filling a fresh 64 MiB buffer. Median of 5 runs.
+
 | Suite | Seal (MiB/s) | Open (MiB/s) |
 |---|--:|--:|
-| Default | 604 | 734 |
-| DefaultXChaCha | 666 | 813 |
-| Cnsa2 | 749 | 948 |
-| Embedded | 630 | 709 |
+| Default | 1066 | 1055 |
+| DefaultXChaCha | 893 | 921 |
+| Cnsa2 | 1057 | 1090 |
+| Embedded | 896 | 888 |

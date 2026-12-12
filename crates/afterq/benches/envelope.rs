@@ -15,6 +15,7 @@ const BATCHES: usize = 15;
 const MIN_BATCH: Duration = Duration::from_millis(4);
 const SMALL: usize = 256;
 const BULK: usize = 64 << 20;
+const BULK_RUNS: usize = 5;
 
 fn measure(mut f: impl FnMut()) -> Duration {
     let mut per_batch = 1u32;
@@ -97,29 +98,64 @@ fn main() {
         "\n### Bulk ({} MiB, streaming, 64 KiB chunks)\n",
         BULK >> 20
     );
+    println!(
+        "Fed in 64 KiB pieces, as `io::copy` from a file does; the output buffer is drained \
+         after each piece, as a writer would, so the figures are the streaming code's and \
+         not the cost of filling a fresh 64 MiB buffer. Median of {BULK_RUNS} runs.\n"
+    );
     println!("| Suite | Seal (MiB/s) | Open (MiB/s) |");
     println!("|---|--:|--:|");
     let data = vec![0x5Au8; BULK];
     for suite in Suite::ALL {
         let key = SecretKey::generate_for(suite).unwrap();
+        // The object to open, sealed untimed.
         let mut env = Vec::with_capacity(BULK + (1 << 20));
-        let start = Instant::now();
         let mut sealer = Sealer::new(suite, &[key.public_key()], b"bulk", &allow).unwrap();
         for piece in data.chunks(1 << 16) {
             sealer.update(piece, &mut env).unwrap();
         }
         sealer.finish(&mut env).unwrap();
-        let seal = start.elapsed();
-        let mut out = Vec::with_capacity(BULK);
-        let start = Instant::now();
-        let mut opener = Opener::new(&key, b"bulk", &policy).unwrap();
-        for piece in env.chunks(1 << 16) {
-            opener.update(piece, &mut out).unwrap();
+        let mut out = Vec::with_capacity(1 << 20);
+        let mut seal = Vec::new();
+        let mut open = Vec::new();
+        for _ in 0..BULK_RUNS {
+            let start = Instant::now();
+            let mut sealer = Sealer::new(suite, &[key.public_key()], b"bulk", &allow).unwrap();
+            let mut total = 0;
+            for piece in data.chunks(1 << 16) {
+                sealer.update(piece, &mut out).unwrap();
+                total += out.len();
+                black_box(&out);
+                out.clear();
+            }
+            sealer.finish(&mut out).unwrap();
+            total += out.len();
+            out.clear();
+            seal.push(start.elapsed());
+            assert_eq!(total, env.len());
+
+            let start = Instant::now();
+            let mut opener = Opener::new(&key, b"bulk", &policy).unwrap();
+            let mut total = 0;
+            for piece in env.chunks(1 << 16) {
+                opener.update(piece, &mut out).unwrap();
+                total += out.len();
+                black_box(&out);
+                out.clear();
+            }
+            opener.finish(&mut out).unwrap();
+            total += out.len();
+            out.clear();
+            open.push(start.elapsed());
+            assert_eq!(total, BULK);
         }
-        opener.finish(&mut out).unwrap();
-        let open = start.elapsed();
-        assert_eq!(out.len(), BULK);
-        let rate = |d: Duration| format!("{:.0}", (BULK >> 20) as f64 / d.as_secs_f64());
+        let rate = |mut times: Vec<Duration>| {
+            times.sort();
+            format!(
+                "{:.0}",
+                (BULK >> 20) as f64 / times[times.len() / 2].as_secs_f64()
+            )
+        };
         println!("| {suite} | {} | {} |", rate(seal), rate(open));
     }
 }

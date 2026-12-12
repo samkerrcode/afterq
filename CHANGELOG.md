@@ -37,6 +37,41 @@ Everything here is **experimental and unaudited**.
   (U2), `demos/tamper.sh` (U3), `examples/queue_message.rs` (U11); a page per phase in
   `docs/demos/` with VHS tapes and the GIFs rendered from them. The envelope benchmark (`crates/afterq/benches/envelope.rs`)
   adds small-message and bulk tables to `docs/benchmarks.md`.
+- Phase 2 PR review follow-ups (2026-12-12), each with a regression test:
+  - `afterq seal -o` writes to a hidden staged file and publishes it only when complete, and
+    refuses an output that is the input file (any name, hard links included), so `--force`
+    can no longer seal a file onto itself and lose it, and a failed seal leaves an existing
+    output as it was.
+  - `afterq keygen` writes and syncs both files before publishing either. With `--force` the
+    old secret key is moved aside and put back if the new pair cannot be published; without
+    it neither file can replace an existing one.
+  - `afterq::io::StagedFile` (and `Access`, `sibling_temp_path`), which `open_to_path` and
+    the CLI share. `Overwrite::Never` on a file system without hard links reserves the name
+    by exclusive creation instead of checking and then renaming; cleanup after a successful
+    publish no longer reports an error; the directory is synced after the rename (Unix).
+  - `SealWriter` and `ArmorWriter`: any error is final (a retry used to seal the same
+    plaintext twice and could finish "successfully"), and one large `write` is taken 64 KiB at
+    a time. `Sealer` stays failed after an error, as `Opener` does.
+  - `ArmorReader`: a format error is repeated by every later read (it used to become a clean
+    end of input), nothing from a rejected line is returned, and a line cut by an inner read
+    error is resumed.
+  - `OpenReader`: a read into an empty buffer reads nothing and is not end of stream.
+  - `armor::Encoder` no longer derives `Debug` (it printed held-back secret key bytes) and
+    wipes its scratch; `armor::decode` wipes its output when it fails. The `io` adapters wipe
+    their plaintext and key-text buffers and grow them without leaving copies;
+    `io::is_limit_exceeded` tells `open_to_vec`'s size limit from other `InvalidInput` errors.
+  - CLI: `inspect` and `open` read the first 64 bytes in full before telling armor from
+    binary (a pipe can deliver fewer); a repeated `-k` key is reported; the `--require-suite`
+    help says what is checked; key files are read without reallocation and wiped.
+  - Streaming throughput: full chunks are sealed straight from the input, chunks are opened in
+    the caller's output instead of being copied out and wiped, and held-back plaintext is
+    wiped with one vectorized fill instead of byte by byte. The bulk benchmark drains its
+    output buffer per piece and reports the median of five runs.
+  - The fuzzer checks `io::OpenReader` (directly and through `io::ArmorReader`) over a reader
+    with short reads and transient errors against one-shot `open`, `io::ArmorReader` against
+    `armor::decode`, and `io::SealWriter` over a failing sink.
+  - The examples and tests create their temporary directories exclusively under random names
+    and remove only those.
 
 - Phase 1 (provisional: the transcript passed an AI review, gate G1a, and awaits expert
   review, G1b; record in `docs/reviews/g1a.md`):

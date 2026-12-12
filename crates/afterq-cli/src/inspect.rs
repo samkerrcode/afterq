@@ -11,7 +11,7 @@ use afterq::io::ArmorReader;
 use afterq::registry::KemInfo;
 use afterq::{PublicKey, SecretKey, Status, Suite};
 
-use crate::{MAX_KEY_FILE, describe, input_reader};
+use crate::{MAX_KEY_FILE, describe, peek_input, read_key_file};
 
 fn status(s: Status) -> String {
     format!("[{s}]")
@@ -25,15 +25,12 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 pub fn run(input: Option<&Path>) -> Result<(), String> {
-    let mut reader = input_reader(input)?;
-    let head = reader
-        .fill_buf()
-        .map_err(|e| format!("read: {e}"))?
-        .to_vec();
+    // The first bytes in full, even from a pipe that delivers them a few at a time.
+    let (head, reader) = peek_input(input)?;
     match Label::detect(&head) {
         Some(Label::PublicKey) => {
             let text = read_key_text(reader)?;
-            let key = PublicKey::from_armor(&text).map_err(describe)?;
+            let key = PublicKey::from_armor(text.expose_secret()).map_err(describe)?;
             println!("AfterQ public key");
             key_lines(
                 key.kem().expect_info(),
@@ -43,7 +40,7 @@ pub fn run(input: Option<&Path>) -> Result<(), String> {
             Ok(())
         }
         Some(Label::SecretKey) => {
-            let text = afterq::SecretVec::new(read_key_text(reader)?);
+            let text = read_key_text(reader)?;
             let key = SecretKey::from_armor(text.expose_secret()).map_err(describe)?;
             println!("AfterQ secret key (its contents are not shown)");
             key_lines(
@@ -61,13 +58,8 @@ pub fn run(input: Option<&Path>) -> Result<(), String> {
     }
 }
 
-fn read_key_text(reader: Box<dyn BufRead>) -> Result<Vec<u8>, String> {
-    let mut text = Vec::new();
-    reader
-        .take(MAX_KEY_FILE + 1)
-        .read_to_end(&mut text)
-        .map_err(|e| format!("read: {e}"))?;
-    Ok(text)
+fn read_key_text(reader: Box<dyn BufRead>) -> Result<afterq::SecretVec, String> {
+    read_key_file(reader, MAX_KEY_FILE).map_err(|e| format!("read: {e}"))
 }
 
 fn key_lines(kem: &KemInfo, fingerprint: &str, key_id: &[u8]) {
