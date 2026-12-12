@@ -5,15 +5,18 @@ use core::fmt;
 /// The error type for every AfterQ operation.
 ///
 /// Each variant except [`Error::Crypto`] answers a question about **public** input only:
-/// whether an algorithm is known, whether this build implements it, whether a length or a
-/// public key is well formed, whether policy allows it. Anything that depends on secret
+/// whether the format and its identifiers are recognized, whether this build implements
+/// them, whether policy allows them, whether a length, a public key or a header is well
+/// formed, whether a header names the caller's key at all. Anything that depends on secret
 /// data or on the outcome of a decryption or verification is reported as
 /// [`Error::Crypto`], which carries no detail, so that error values cannot act as an
-/// oracle (DESIGN.md › Opening).
+/// oracle (DESIGN.md › Opening; the order of checks is in docs/SPEC.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Error {
-    /// The algorithm identifier is not in the registry: the format is not recognized.
+    /// The format is not recognized: an algorithm or payload-profile identifier that is not
+    /// in the registry, or a format feature this version does not know (another format
+    /// version, a reserved flag bit, an unknown critical extension, a trailer type).
     UnknownAlgorithm,
     /// The algorithm is in the registry, but the backend compiled into this build does
     /// not implement it, or does not offer the requested capability (for example
@@ -30,6 +33,14 @@ pub enum Error {
     Policy,
     /// The randomness source failed.
     Rng,
+    /// The input is not a well-formed envelope: it breaks one of the numbered structural
+    /// rules in docs/SPEC.md (a length, count, range or ordering rule). Checked on public
+    /// header bytes before any secret operation.
+    Malformed,
+    /// No recipient stanza in the header names the caller's key (its key ID and KEM). The
+    /// key ID is public, so this says nothing secret; once an unwrap has been attempted,
+    /// every failure is [`Error::Crypto`].
+    NoRecipient,
     /// A cryptographic operation that involves secret data failed: authentication,
     /// decryption, verification or a secret-key check. Deliberately carries no detail.
     Crypto,
@@ -47,6 +58,8 @@ impl fmt::Display for Error {
             Error::InvalidPublicKey => "invalid public key",
             Error::Policy => "refused by policy",
             Error::Rng => "randomness source failed",
+            Error::Malformed => "malformed envelope",
+            Error::NoRecipient => "no recipient stanza for this key",
             Error::Crypto => "cryptographic operation failed",
         })
     }

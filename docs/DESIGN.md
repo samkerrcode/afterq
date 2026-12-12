@@ -77,12 +77,12 @@ Algorithm IDs reuse the HPKE / IANA codepoints wherever those exist and are fina
 
 **Why chunks bind only the fixed header:** rewrap replaces recipient stanzas. If chunks authenticated the stanzas, every rewrap would mean re-encrypting all the data, which breaks the L2 promise. The stanzas are covered by `header_mac` instead. Whoever rewraps holds the DEK, so they can recompute it.
 
-**The key-commitment claim, stated for review.** This envelope is our own composition of standard parts. HPKE's and Tink's proofs don't cover it, and vectors we generate ourselves only show that the code keeps doing what it does. So the claim is written down precisely and reviewed independently in Phase 1 (open question 20):
+**The key-commitment claim, stated for review.** Written out with the exact transcript in [SPEC.md § 6.7](SPEC.md#67-the-key-commitment-claim); AI-reviewed at gate G1a (2026-12-11), which made it computational and scoped it to readers who pass the MAC; **awaiting expert review** (G1b, decision D1.3). This envelope is our own composition of standard parts. HPKE's and Tink's proofs don't cover it, and vectors we generate ourselves only show that the code keeps doing what it does. So the claim is written down precisely and reviewed independently in Phase 1 (open question 20):
 
 - *Adversary:* a malicious sender who chooses every byte of the file, including the profile ID, the stanzas and a different DEK per recipient.
-- *Claim:* for one file, there are no two different (DEK, context) pairs under which `header_mac` verifies. Every reader who gets past the MAC therefore holds the same DEK and context, derives the same payload key and sees the same plaintext or the same failure ("invisible salamanders" on non-committing AEADs such as GCM are ruled out).
+- *Claim (computational):* under the assumptions below, it is infeasible to construct one file for which two different (DEK, context) pairs both pass `header_mac`. Any two readers who get past the MAC therefore derive the same payload key and see the same plaintext or the same failure ("invisible salamanders" on non-committing AEADs such as GCM are ruled out). It says nothing about readers who fail: a malicious sender can always make one recipient fail to open.
 - *What is committed:* the DEK and context (through the MAC key), and every header byte (through the MAC input). The profile ID is in the fixed header, so one file has one MAC algorithm and one label set; the claim has to hold across profiles and across draft and final algorithm IDs, not just within one.
-- *What it rests on:* collision resistance of the profile's HMAC over (key, message) with fixed-length keys, and of the KDF from (DEK, nonce, fixed header, context) to subkeys.
+- *What it rests on:* collision resistance, for adversarially chosen inputs, of the profile's HMAC in its key on a fixed message, and of the KDF from (DEK, nonce, fixed header, context) to the MAC key. These are assumptions beyond the PRF security that confidentiality needs; the injective `info` encoding only rules out ambiguous serialization.
 - *What it needs from the reader:* `header_mac` is checked **before** any plaintext is released.
 
 The exact labels, the MAC input and the HPKE `info` and `aad` are frozen in SPEC.md before any vector is called normative. Any later change must keep the claim.
@@ -95,23 +95,25 @@ The exact labels, the MAC input and the HPKE `info` and `aad` are frozen in SPEC
 - **What goes in it:** stable identity only. It must survive rotation, so it never contains a key version or a generation number.
 - **Rewrap needs it.** The rewrap engine supplies the context for the object it believes it is rewrapping, so a rewrap also checks identity.
 - **What it does not give:** freshness. An old but once-valid header for the same object still opens (see [Object identity and freshness](#object-identity-and-freshness)). It is also not a replay defence: an application that must detect duplicate delivery puts a message ID in the context or the payload and tracks it itself.
-- The empty context is the default and is a distinct value, not "skip the binding". The encoding and maximum length are open question 18.
+- The empty context is the default and is a distinct value, not "skip the binding". It is encoded with a `u16` length prefix and is at most 4096 bytes ([SPEC.md § 6.2](SPEC.md#62-key-schedule), decision D1.4).
 
 ### Opening
 
 The order of checks is part of the design, because a reader handles hostile input. The caller supplies its keys, the expected context and an open policy; none of these come from the file.
 
-1. Parse the fixed header and `header_len`. Reject an unknown `ver`, any reserved flag bit that is set, a `chunk_log2` outside the range SPEC.md allows, and a `header_len` above the maximum. All of this happens before anything is allocated from attacker-controlled lengths.
+1. Parse the fixed header and `header_len`. Reject an unknown magic (the only version indicator), any reserved flag bit that is set, a `chunk_log2` outside the range SPEC.md allows, and a `header_len` above the maximum. All of this happens before anything is allocated from attacker-controlled lengths.
 2. Parse stanzas and extensions strictly inside `header_len`. Reject unknown critical extensions; skip unknown stanza types and unknown non-critical extensions.
 3. Try stanzas the caller holds a key for. `key_id` is an unauthenticated hint that narrows the search; it is never trusted. A stanza that fails to open is skipped, not reported.
 4. Derive the subkeys and verify `header_mac` in constant time.
 5. Only then decrypt chunks.
 
-Every failure after step 2 returns the same opaque error.
+Every failure from the first unwrap on returns the same opaque error. Before that, the reader decides only on public data (the header, the public half of the caller's key, the policy) and says which check failed; SPEC.md › [Opening and must-reject rules](SPEC.md#8-opening-and-must-reject-rules) numbers every rule and gives its error. Phase 1 refines the earlier "opaque after step 2": "no stanza names this key" is its own public error, because `key_id` is visible in clear anyway.
 
 **Work is budgeted, not just memory.** `header_len` bounds allocation, but a hostile header can still demand work: many stanzas, many candidates per `key_id`, or a remote unwrap per candidate. SPEC.md sets a maximum recipient count, and the opener enforces a maximum number of candidate keys per hint and a maximum number of unwrap attempts per file, with a lower default when unwrapping calls a remote key service. Keys are found by an indexed lookup on `key_id`, never by scanning a keyring.
 
 **Three questions a reader answers separately,** each with its own non-secret error: is the format recognized (the IDs are in the registry), is the backend able (this build implements them), and does policy permit it (algorithm status and the caller's minimum). They are checked on public header bytes, before any secret operation.
+
+**The shape of `open` (decision D1.8).** `open(key, context, &policy, envelope)` and `open_detached(key, context, &policy, header, payload)`. The policy is a non-exhaustive struct with a `Default`, so fields can be added without breaking callers: in Phase 1 it holds the least acceptable algorithm status (default `Deprecated`, so only `Forbidden` is refused) and the unwrap budget (default 16); an expected signer, per-hint candidate limits and legacy access join it later. The errors map onto the three questions: `UnknownAlgorithm` (format unknown, including another magic or an unknown critical extension), `Unsupported` (backend unable), `Policy` (policy refuses). Two more public errors are needed: `Malformed` (bytes the format does not allow) and `NoRecipient` (no stanza names the caller's key). `Crypto` is the single opaque error for everything after the first unwrap. A context over the limit is the caller's error, `InvalidLength`.
 
 **What "opened" means.** There are three levels and the API keeps them apart:
 
@@ -141,30 +143,38 @@ It is not a session protocol and must not be described as one:
 
 The cost for small messages is the header, not chunking. A short message pays one 16-byte tag, but also one KEM encapsulation and one wrapped DEK **per recipient**, plus the fixed header and MAC: roughly 1.3 KB for a single X-Wing recipient and about 1.2 KB more for each additional one (SPEC.md gives exact sizes). That is reasonable for a message that is stored or forwarded on its own, and a poor default for every packet on an established connection.
 
-### Native wire format (v0 draft; SPEC.md becomes authoritative)
+### Native wire format
+
+[SPEC.md](SPEC.md) is authoritative for bytes from Phase 1. In outline:
 
 ```
-fixed header:   magic "PQE1" | ver u8 | profile u16 | chunk_log2 u8 | flags u8 | payload_nonce (24B)
-header_len:     u32, length of everything from here to the end of header_mac (not part of the chunk AAD)
-recipients:     count varint | stanza*
-  stanza:       type u16 | len varint | body
-    type HPKE:  kem_id u16 | kdf_id u16 | aead_id u16 | key_id (16B) | enc (len-prefixed) | wrapped_dek (len-prefixed)
-extensions:     count varint | ext*
-  ext:          type u16 (top bit = critical) | len varint | body
+fixed header:   magic "PQE1" | profile u16 | chunk_log2 u8 | flags u8 | payload_nonce (24B)      32 bytes
+header_len:     u32, the length of the whole header, fixed header to header_mac
+stanzas:        count u16 (1..=256) | stanza*        stanza: type u16 | len u32 | body
+  type HPKE:    kem_id u16 | kdf_id u16 | aead_id u16 | key_id (16B) | enc_len u16 | enc | wrapped_len u16 | wrapped_dek
+extensions:     count u16 (0..=64) | ext*            ext: type u16 (top bit = critical) | len u32 | body; types strictly increasing
 header_mac:     length set by the profile (32B for HMAC-SHA256, 48B for HMAC-SHA384)
 payload:        chunk_0 … chunk_n (last)
-trailer:        optional, only if its flag is set (framing is open question 19)
+trailer:        only if the TRAILER flag is set; its type and exact length are declared in a critical extension
 ```
 
-- **Finding the end of the payload is not yet specified, and it must be before the trailer bit is reserved.** The last-chunk flag is an input to the nonce, not a byte on the wire. Without a trailer, a reader finds the final chunk at end of input: a short chunk is final, and a full one is final if nothing follows. With a trailer after the last chunk, a reader that cannot seek has no way to tell where a short final chunk stops. Two candidate answers: the MAC-covered header declares the trailer's exact length, so the reader holds back that many bytes and treats them as the trailer at end of input; or every chunk carries an explicit length or final marker. SPEC.md picks one and shows the bytes for an empty payload, a short final chunk and an exactly full final chunk, each with and without a trailer, for a reader that cannot seek.
+What Phase 1 changed from the draft that stood here, and why:
+
+- **One version indicator.** The `ver` byte is gone; the magic changes (`PQE2`) on a structural change (open question 12).
+- **Fixed-width lengths** instead of varints, so every value has one encoding (open question 11).
+- **`header_len` counts the whole header**, so `header ‖ payload` splits at `header_len` without parsing.
+- **The end of the payload is specified** (open question 19). A trailer, when one exists, declares its exact length in a MAC-covered critical extension; a reader that cannot seek holds back one full chunk plus the trailer length plus one byte. SPEC.md § 4.2 has the byte examples. Phase 1 registers no trailer type, so a v0 reader refuses any object that declares one.
+- **HPKE `aad`** is the 22-byte stanza metadata (algorithm IDs and `key_id`), not `key_id` alone (open question 14), and `info` is a label plus the fixed header. Both are in the review packet.
+
+The points below still hold:
 
 - `header_len` lets a reader bound its allocation, find the payload and split off a detached header without parsing stanzas. It sits outside the fixed header because a rewrap changes it.
-- `flags` bits that are not defined must be zero, and a reader rejects any it doesn't know. One bit is reserved now for "a trailer follows the last chunk" (see sender authentication below), so adding a trailer later is not a structural change.
+- `flags` bits that are not defined must be zero, and a reader rejects any it doesn't know. Bit 0 means "a trailer follows the last chunk" (see sender authentication below), so adding a trailer later is not a structural change.
 - `key_id` is 16 opaque bytes to L1. The keyring fills it with the key version ID. Standalone use fills it with the first 16 bytes of the SHA-256 of `algorithm ID ‖ public key`. It is a lookup hint only. It is visible in clear, so files sealed to the same key are linkable: **recipient anonymity is a non-goal** (age makes the opposite choice).
 - Input smaller than one chunk uses the same format. The only streaming overhead is one 16-byte tag per chunk.
 - Data is treated as bytes. Armored (base64) output is optional, and the decoder is strict: one canonical encoding, no trailing data.
 - A COSE_Encrypt mode, following the COSE PQ-KEM / HPKE drafts, exists for cross-language interoperability.
-- Optional sender authentication uses a registered signature algorithm (ML-DSA first). HPKE base mode alone does not authenticate the sender. **A signature over the header alone is not enough:** every recipient, and the rewrap engine, holds the DEK and could replace the payload while keeping such a signature valid, and a signature that covered the stanzas would be broken by every rewrap. The signature therefore has to cover the fixed header and the payload and exclude the stanzas. A streaming sealer only knows a payload digest at the end, so the signature goes in a trailer after the last chunk. The exact construction is open question 13 and is settled, with review, before Phase 6. Whether a signature is *required*, and from whom, is decided by the caller's open policy, never by the file (see [Opening](#opening)).
+- Optional sender authentication uses a registered signature algorithm (ML-DSA first). HPKE base mode alone does not authenticate the sender. **A signature over the header alone is not enough:** every recipient, and the rewrap engine, holds the DEK and could replace the payload while keeping such a signature valid, and a signature that covered the stanzas would be broken by every rewrap. The signature therefore has to cover the fixed header and the payload and exclude the stanzas. A streaming sealer only knows a payload digest at the end, so the signature goes in a trailer after the last chunk, and its length must be known when the header is written (the declared-length framing). The exact construction is open question 13 and is settled, with review, before Phase 6. Whether a signature is *required*, and from whom, is decided by the caller's open policy, never by the file (see [Opening](#opening)).
 
 ## L2: Keyring and lifecycle
 
@@ -293,7 +303,7 @@ A suite's status is the worst status of the algorithms it uses. In Phase 0 every
 - **A registry entry has two IDs: the wire ID and the HPKE ID.** HPKE feeds its KEM, KDF and AEAD codepoints into the key schedule, and the draft test vectors only pass with the IANA values. IANA has already registered codepoints for the ML-KEM and X-Wing HPKE KEMs from drafts. So the HPKE computation always uses the IANA codepoint the pinned draft specifies, while the *wire* ID for a draft algorithm comes from our private-use range. If a draft changes behaviour under an unchanged IANA codepoint, the two behaviours still have different wire IDs and old files keep their meaning.
 - The registry records the **exact draft revision** an implementation follows, and a backend whose upstream crate implements a different revision reports "unsupported" unless the KATs for the pinned revision pass.
 - **GREASE:** tests insert unknown stanza types, non-critical extensions and profile IDs from a reserved range, so parsers keep handling the unknown correctly and the format doesn't ossify.
-- **Identifier spaces** (decision D0.7, implemented in `afterq_core::registry`): each kind (KEM, AEAD, KDF, MAC, hash, signature, payload profile) has its own 16-bit space. `0x0000` is never assigned, so zeroed memory never reads as an algorithm. `0xFE00`–`0xFEFF` is private use, for drafts and for algorithms with no IANA codepoint (XChaCha20-Poly1305). The 16 values `0x?A?A` (the RFC 8701 pattern) are GREASE and never assigned. Where IANA has a final HPKE codepoint, the wire ID equals it. IDs are newtypes over `u16`, not enums, so a reader can hold and skip an identifier it does not know. The current assignments are in [STANDARDS.md](STANDARDS.md#registry-assignments-provisional-until-phase-1) and are provisional until gate G1.
+- **Identifier spaces** (decision D0.7, implemented in `afterq_core::registry`): each kind (KEM, AEAD, KDF, MAC, hash, signature, payload profile) has its own 16-bit space. `0x0000` is never assigned, so zeroed memory never reads as an algorithm. `0xFE00`–`0xFEFF` is private use, for drafts and for algorithms with no IANA codepoint (XChaCha20-Poly1305). The 16 values `0x?A?A` (the RFC 8701 pattern) are GREASE and never assigned. Where IANA has a final HPKE codepoint, the wire ID equals it. IDs are newtypes over `u16`, not enums, so a reader can hold and skip an identifier it does not know. The current assignments are in [STANDARDS.md](STANDARDS.md#registry-assignments-fixed-for-pqe1-at-gate-g1) and are provisional until gate G1b (expert review).
 
 ### Candidates on the watch list
 
@@ -314,7 +324,9 @@ These are not commitments; each is added when its standard is stable enough, thr
 
 ## Open questions
 
-Each question has a proposed answer in the text above or in the list below. **When** each one must be decided is in the [decision register in ROADMAP.md](../ROADMAP.md#decisions-by-phase); answers that affect bytes are recorded in SPEC.md, the rest here.
+Each question has a proposed answer in the text above or in the list below.
+
+**Phase 1 status.** SPEC.md v0 records answers to 1, 2, 4, 5 and 6 (confirmed, D1.10), 8, 9, 11 and 12 (D1.1: fixed-width lengths, at most 256 stanzas, a 1 MiB header limit, the magic as the only version), 17 for the format (D1.7), 18 (D1.4), 19 (D1.5), 20 and 14 (D1.3), 21 (D1.2) and 22 (D1.6); 27 is answered here under [Opening](#opening) (D1.8). Answers 3, 14, 18, 19 and 20 form the transcript; they passed an AI review (gate G1a, 2026-12-11) and are **awaiting expert review** (G1b). Question 16 is answered for Phase 1: the `rustcrypto` backend offers deterministic encapsulation for golden vectors; other backends are Phase 3. **When** each one must be decided is in the [decision register in ROADMAP.md](../ROADMAP.md#decisions-by-phase); answers that affect bytes are recorded in SPEC.md, the rest here.
 
 Questions 1–10 came out of the original design review.
 
@@ -342,7 +354,7 @@ Questions 11–17 came out of the December 2026 review. They have proposed answe
 Questions 18–27 came out of the two outside reviews that followed.
 
 18. Caller context → proposed: bound into every subkey label with a length prefix, so a mismatch fails at `header_mac`, and rewrap must supply it. Alternative: bind it only into the payload key, so rewrap needs no context but a mismatch is found at the first chunk. Also: maximum length, and whether the keyring's context has a fixed structure.
-19. Final-chunk framing with a trailer → declared trailer length in the header versus explicit per-chunk framing ([wire format](#native-wire-format-v0-draft-specmd-becomes-authoritative)). Needs byte examples for a reader that cannot seek.
+19. Final-chunk framing with a trailer → declared trailer length in the header versus explicit per-chunk framing ([wire format](#native-wire-format)). Needs byte examples for a reader that cannot seek.
 20. The key-commitment claim and the frozen transcript → the claim in [Sealing](#sealing), the exact KDF labels, the MAC input including `header_len`, and the HPKE `info` and `aad`. Needs independent review before vectors are normative.
 21. Work and size limits → maximum header size, recipients, candidates per `key_id`, unwrap attempts per file, the `chunk_log2` range, and bytes and chunks per key for each profile.
 22. Rewriter handling of unknown stanzas and extensions → proposed: fail unless the caller says drop or keep. Decide whether "keep" should exist at all.

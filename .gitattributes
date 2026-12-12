@@ -1,3 +1,5 @@
 # Test vectors are compared byte-for-byte against the SHA-256 digests in
 # tests/vectors/manifest.json, so git must never rewrite their line endings.
 tests/vectors/** -text linguist-vendored
+# SPEC.md holds a block generated from the golden vectors and compared by `cargo test`.
+docs/SPEC.md text eol=lf

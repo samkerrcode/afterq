@@ -4,15 +4,17 @@
 
 name: CI
 
-# Changes that touch only Markdown skip CI: no build, test or vector check reads a .md file.
-# A push or PR that changes any other file runs everything. If a check ever reads Markdown
-# (e.g. `include_str!` of a doc, or a generated doc diffed in CI), remove the ignore.
+# Changes that touch only Markdown skip CI, except docs/SPEC.md: its annotated hexdump is
+# generated from the golden vectors and `cargo test` checks it. A push or PR that changes
+# any other file runs everything. The order of the patterns matters: the last match wins,
+# so SPEC.md is included again after `!**.md`. If another check starts reading a Markdown
+# file, add it after `!**.md` too.
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md"]
+    paths: ["**", "!**.md", "docs/SPEC.md"]
   pull_request:
-    paths-ignore: ["**.md"]
+    paths: ["**", "!**.md", "docs/SPEC.md"]
   workflow_dispatch:
 
 permissions:
@@ -79,8 +81,21 @@ jobs:
           persist-credentials: false
       - name: Install the pinned toolchain
         run: rustup toolchain install
+      - run: cargo xtask vectors --check
       - run: cargo xtask kat --verbose
       - run: cargo xtask examples
+
+  fuzz:
+    name: fuzz the header parser and open (time-boxed)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      # A finding prints the input in hex, with the key seed and context that reproduce it.
+      - run: cargo xtask fuzz --seconds 120 --seed ${{ github.run_id }}
 
   backends:
     name: backend selection, no_std and WASM

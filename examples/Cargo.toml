@@ -15,5 +15,9 @@ afterq.workspace = true
 name = "kem_roundtrip"
 path = "kem_roundtrip.rs"
 
+[[example]]
+name = "hello_seal"
+path = "hello_seal.rs"
+
 [lints]
 workspace = true

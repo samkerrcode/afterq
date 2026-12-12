@@ -22,8 +22,13 @@
 //! * [GREASE values](ranges::is_grease) are never assigned. Tests put them into headers
 //!   so parsers keep skipping unknown identifiers correctly.
 //!
-//! The identifiers below are **provisional until Phase 1** freezes the first golden
-//! vectors. Sources, codepoints and dates checked are recorded in `docs/STANDARDS.md`.
+//! The registry also holds the identifiers of the `PQE1` wire format that are not
+//! algorithms: [recipient stanza types](StanzaType) and [header extension
+//! types](ExtensionType), with the same GREASE rule.
+//!
+//! The assignments become fixed for `PQE1` at gate G1 (Phase 1); draft algorithms keep their
+//! private-use IDs until their standards are final. Sources, codepoints and dates checked
+//! are recorded in `docs/STANDARDS.md`; the wire format is in `docs/SPEC.md`.
 
 use core::fmt;
 
@@ -284,6 +289,23 @@ registry_id!(
     PROFILES,
     "payload profile"
 );
+registry_id!(
+    /// Identifies a recipient stanza type in a `PQE1` header (docs/SPEC.md). A reader skips
+    /// stanza types it does not know.
+    StanzaType,
+    StanzaTypeInfo,
+    STANZA_TYPES,
+    "stanza type"
+);
+registry_id!(
+    /// Identifies a header extension type in a `PQE1` header (docs/SPEC.md). The top bit is
+    /// the critical bit: a reader rejects a file with an unknown critical extension and
+    /// skips an unknown non-critical one.
+    ExtensionType,
+    ExtensionTypeInfo,
+    EXTENSION_TYPES,
+    "extension type"
+);
 
 /// A registered KEM.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -346,6 +368,11 @@ pub struct AeadInfo {
     pub nonce_len: usize,
     /// Tag length in bytes.
     pub tag_len: usize,
+    /// The most plaintext, in bytes, that may be encrypted under one key, from the AEAD's
+    /// published single-key confidentiality limit; `None` if the AEAD has no such limit
+    /// beyond the format's own (docs/SPEC.md › Limits). Every chunk of a `PQE1` payload
+    /// is encrypted under one per-object key, so this caps the payload of one object.
+    pub usage_limit_bytes: Option<u64>,
 }
 
 /// A registered key-derivation function.
@@ -441,6 +468,37 @@ pub struct PayloadProfile {
     pub mac: MacId,
 }
 
+/// A registered recipient stanza type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct StanzaTypeInfo {
+    /// Wire identifier.
+    pub id: StanzaType,
+    /// Name.
+    pub name: &'static str,
+}
+
+/// A registered header extension type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ExtensionTypeInfo {
+    /// Wire identifier; its top bit is the critical bit.
+    pub id: ExtensionType,
+    /// Name.
+    pub name: &'static str,
+}
+
+impl ExtensionType {
+    /// The critical bit of an extension type.
+    pub const CRITICAL_BIT: u16 = 0x8000;
+
+    /// Whether the critical bit is set: a reader that does not know this type must reject
+    /// the file.
+    pub const fn is_critical(self) -> bool {
+        self.0 & Self::CRITICAL_BIT != 0
+    }
+}
+
 impl PayloadProfile {
     /// The worst status of the profile's algorithms.
     pub const fn status(&self) -> Status {
@@ -474,6 +532,10 @@ pub enum Suite {
 pub struct SuiteSpec {
     /// The suite.
     pub suite: Suite,
+    /// Its identifier. Suites are not written into `PQE1` files (each file names its
+    /// payload profile, and each stanza its own algorithms); the identifier is reserved for
+    /// key files and tools (decision D2.2) and follows the same rules as the other spaces.
+    pub id: u16,
     /// Its name.
     pub name: &'static str,
     /// Payload profile (fixed for the life of an object).
@@ -508,6 +570,11 @@ impl Suite {
     /// The suite's name.
     pub const fn name(self) -> &'static str {
         self.spec().name
+    }
+
+    /// The suite's identifier (see [`SuiteSpec::id`]).
+    pub const fn id(self) -> u16 {
+        self.spec().id
     }
 
     /// The worst status of everything the suite uses.
@@ -571,6 +638,14 @@ const FIPS_180_4: Source = Source {
     document: "FIPS 180-4 (SHA-2)",
     revision: "final",
 };
+
+/// The single-key AES-GCM confidentiality limit used for payload profiles: 2^38 bytes of
+/// plaintext per key. draft-irtf-cfrg-aead-limits-13 §6.2.1 gives
+/// `q + s <= p^(1/2) * 2^(129/2) - 1` (blocks); with at most 2^38 bytes (2^34 blocks), at
+/// most 2^28 chunks (the smallest chunk is 1 KiB) and two AAD blocks per chunk,
+/// `q + s < 2^34.1`, so the confidentiality advantage stays below 2^-60, the target TLS 1.3
+/// uses (RFC 8446 §5.5). Recorded in docs/SPEC.md › Limits.
+const AES_GCM_USAGE_LIMIT_BYTES: u64 = 1 << 38;
 
 // ---------------------------------------------------------------------------------------
 // The tables.
@@ -654,6 +729,7 @@ pub const AEADS: &[AeadInfo] = &[
         key_len: 32,
         nonce_len: 12,
         tag_len: 16,
+        usage_limit_bytes: Some(AES_GCM_USAGE_LIMIT_BYTES),
     },
     AeadInfo {
         id: AeadId::CHACHA20_POLY1305,
@@ -664,6 +740,9 @@ pub const AEADS: &[AeadInfo] = &[
         key_len: 32,
         nonce_len: 12,
         tag_len: 16,
+        // draft-irtf-cfrg-aead-limits-13 §6.3.1: no confidentiality limit beyond the PRF
+        // security of ChaCha20.
+        usage_limit_bytes: None,
     },
     AeadInfo {
         id: AeadId::XCHACHA20_POLY1305,
@@ -674,6 +753,8 @@ pub const AEADS: &[AeadInfo] = &[
         key_len: 32,
         nonce_len: 24,
         tag_len: 16,
+        // As ChaCha20-Poly1305: XChaCha20 derives a ChaCha20 key per nonce.
+        usage_limit_bytes: None,
     },
 ];
 
@@ -804,6 +885,39 @@ pub const PROFILES: &[PayloadProfile] = &[
     },
 ];
 
+impl StanzaType {
+    /// HPKE base mode (RFC 9180) wrapping the DEK for one recipient key.
+    pub const HPKE: StanzaType = StanzaType(0x0001);
+}
+
+/// Every registered recipient stanza type.
+pub const STANZA_TYPES: &[StanzaTypeInfo] = &[StanzaTypeInfo {
+    id: StanzaType::HPKE,
+    name: "hpke",
+}];
+
+impl ExtensionType {
+    /// Padding: a body of zero bytes, so a rewritten header can keep its length. Not
+    /// critical.
+    pub const PADDING: ExtensionType = ExtensionType(0x0001);
+    /// Declares a trailer after the last chunk: its type and exact length. Critical, and
+    /// present exactly when the `TRAILER` flag is set. `PQE1` v0 registers no trailer type.
+    pub const TRAILER: ExtensionType = ExtensionType(0x8002);
+}
+
+/// Every registered header extension type. The low 15 bits are unique across entries, so
+/// a value and the same value with the critical bit flipped never both mean something.
+pub const EXTENSION_TYPES: &[ExtensionTypeInfo] = &[
+    ExtensionTypeInfo {
+        id: ExtensionType::PADDING,
+        name: "padding",
+    },
+    ExtensionTypeInfo {
+        id: ExtensionType::TRAILER,
+        name: "trailer",
+    },
+];
+
 /// Every suite, in the order of [`Suite::ALL`].
 ///
 /// The `Fips` suite of DESIGN.md is not listed: whether it exists at all is decision D3.4
@@ -811,6 +925,7 @@ pub const PROFILES: &[PayloadProfile] = &[
 pub const SUITES: &[SuiteSpec] = &[
     SuiteSpec {
         suite: Suite::Default,
+        id: 0x0001,
         name: "Default",
         profile: ProfileId::AES256GCM_SHA256,
         kem: KemId::X_WING,
@@ -819,6 +934,7 @@ pub const SUITES: &[SuiteSpec] = &[
     },
     SuiteSpec {
         suite: Suite::DefaultXChaCha,
+        id: 0x0002,
         name: "DefaultXChaCha",
         profile: ProfileId::XCHACHA20_SHA256,
         kem: KemId::X_WING,
@@ -828,6 +944,7 @@ pub const SUITES: &[SuiteSpec] = &[
     },
     SuiteSpec {
         suite: Suite::Cnsa2,
+        id: 0x0003,
         name: "Cnsa2",
         profile: ProfileId::AES256GCM_SHA384,
         kem: KemId::ML_KEM_1024,
@@ -836,6 +953,7 @@ pub const SUITES: &[SuiteSpec] = &[
     },
     SuiteSpec {
         suite: Suite::Embedded,
+        id: 0x0004,
         name: "Embedded",
         profile: ProfileId::CHACHA20_SHA256,
         kem: KemId::ML_KEM_768,
@@ -886,6 +1004,46 @@ mod tests {
         let profiles: [(u16, &str); 4] =
             core::array::from_fn(|i| (PROFILES[i].id.0, PROFILES[i].name));
         check_ids("profile", &profiles);
+        let stanzas: [(u16, &str); 1] =
+            core::array::from_fn(|i| (STANZA_TYPES[i].id.0, STANZA_TYPES[i].name));
+        check_ids("stanza type", &stanzas);
+        let extensions: [(u16, &str); 2] =
+            core::array::from_fn(|i| (EXTENSION_TYPES[i].id.0, EXTENSION_TYPES[i].name));
+        check_ids("extension type", &extensions);
+        let suites: [(u16, &str); 4] = core::array::from_fn(|i| (SUITES[i].id, SUITES[i].name));
+        check_ids("suite", &suites);
+    }
+
+    #[test]
+    fn extension_types_are_unique_ignoring_the_critical_bit() {
+        for (i, a) in EXTENSION_TYPES.iter().enumerate() {
+            for b in &EXTENSION_TYPES[i + 1..] {
+                assert_ne!(
+                    a.id.0 & 0x7FFF,
+                    b.id.0 & 0x7FFF,
+                    "{} and {}",
+                    a.name,
+                    b.name
+                );
+            }
+        }
+        assert!(!ExtensionType::PADDING.is_critical());
+        assert!(ExtensionType::TRAILER.is_critical());
+        // GREASE extension types come in both kinds, so tests can use either.
+        assert!(ExtensionType::from_u16(0x8A8A).is_critical());
+        assert!(!ExtensionType::from_u16(0x0A0A).is_critical());
+    }
+
+    #[test]
+    fn aead_usage_limits() {
+        assert_eq!(
+            AeadId::AES_256_GCM.expect_info().usage_limit_bytes,
+            Some(1 << 38)
+        );
+        assert_eq!(
+            AeadId::CHACHA20_POLY1305.expect_info().usage_limit_bytes,
+            None
+        );
     }
 
     #[test]

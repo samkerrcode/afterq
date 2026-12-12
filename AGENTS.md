@@ -18,7 +18,7 @@ This file does **not** repeat plans or design. Read the source document instead,
 
 ## How to work in this repo
 
-- **Find the current task:** the earliest phase in ROADMAP.md that has unticked boxes. Tick boxes as tasks are finished. Don't start later-phase work unless asked.
+- **Find the current task:** the earliest phase in ROADMAP.md that has unticked boxes, ignoring boxes marked **non-blocking** (expert sign-offs tracked as `expert-review` issues). Tick boxes as tasks are finished. Don't start later-phase work unless asked.
 - **Decisions come before the code that depends on them.** Check the phase's decisions and gate in ROADMAP.md first. If a decision is unrecorded, record the proposed answer (or ask, for ones marked Review) before writing that code. Don't decide a later phase's question early.
 - **Design changes:** edit DESIGN.md (or SPEC.md, once it exists), and the roadmap if the plan changes. If code and docs disagree, raise it; don't silently pick one.
 - **Adding or changing an algorithm:** follow the "Algorithm track" checklist in ROADMAP.md.
@@ -60,16 +60,16 @@ cargo deny check                              # advisories, licenses, sources (d
 | Command | Does |
 |---|---|
 | `cargo xtask kat [--verbose]` | KAT and negative-test report from `tests/vectors/manifest.json`; exit 1 on failure |
+| `cargo xtask vectors [--check]` | Regenerates the `PQE1` golden vectors (`tests/vectors/pqe1/`), the hexdump block in `docs/SPEC.md` and the manifest; `--check` fails if they are out of date (`cargo test` checks too) |
+| `cargo xtask fuzz [--seconds N] [--seed S]` | Std-only mutation fuzzer on the header parser and `open` (default 60 s); findings go to `target/fuzz-findings/` |
 | `cargo xtask examples` | Runs every demo in release mode |
 | `cargo xtask bench` | Runs `crates/afterq/benches/primitives.rs`, rewrites `docs/benchmarks.md` |
 | `cargo xtask features` | Checks that no backend, or two backends, fails to build |
 | `cargo xtask targets` | `no_std` build for `thumbv7em-none-eabihf`, WASM build for `wasm32-unknown-unknown` |
 | `cargo xtask ci [--strict]` | Everything CI runs; missing targets/toolchains/tools are skipped unless `--strict` |
 
-`cargo xtask vectors` (golden vectors) arrives in Phase 1.
+Backends: `afterq` has exactly one backend feature. `rustcrypto` is the default; select another with `--no-default-features --features <name>`. `libcrux` and `aws-lc-rs` exist but deliberately fail to build until Phase 3. Never use `--all-features`. `afterq`'s `test-support` feature is not a backend: it exposes HPKE key-schedule internals to `afterq-kat`, which enables it, and must never be enabled by applications.
 
-Backends: `afterq` has exactly one backend feature. `rustcrypto` is the default; select another with `--no-default-features --features <name>`. `libcrux` and `aws-lc-rs` exist but deliberately fail to build until Phase 3. Never use `--all-features`.
+Demos: `cargo run --release --example kem_roundtrip` and `cargo run --release --example hello_seal`, or `just demo-kem-roundtrip` and `just demo-hello-seal` (`just --list` shows the aliases; `just` is optional).
 
-Demos: `cargo run --release --example kem_roundtrip`, or `just demo-kem-roundtrip` (`just --list` shows the aliases; `just` is optional).
-
-Test vectors: never edit files in `tests/vectors/`. After adding one, regenerate the manifest with `python3 -I tests/vectors/tools/make_manifest.py tests/vectors` (see `tests/vectors/README.md`).
+Test vectors: never edit files in `tests/vectors/`; `pqe1/` is only ever regenerated with `cargo xtask vectors`. After adding a third-party file, regenerate the manifest with `python3 -I tests/vectors/tools/make_manifest.py tests/vectors` (see `tests/vectors/README.md`).

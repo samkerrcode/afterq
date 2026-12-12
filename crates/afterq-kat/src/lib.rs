@@ -16,12 +16,15 @@
 
 #![forbid(unsafe_code)]
 
+pub mod fuzz;
 pub mod hex;
 pub mod json;
 pub mod negative;
 pub mod rsp;
 
+mod hpke;
 mod manifest;
+mod pqe1;
 mod runners;
 
 use std::collections::BTreeMap;
