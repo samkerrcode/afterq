@@ -550,8 +550,12 @@ fn publish(
             // over the reservation. Never a check followed by a rename.
             Err(_) => {
                 let reservation = create_new(dest, Access::OwnerOnly)?;
+                let reserved = reservation.metadata();
+                // Closed before the rename and any removal: on Windows a file deleted
+                // while a handle is open can linger, pending deletion.
+                drop(reservation);
                 let renamed = fs::rename(temp, dest);
-                if renamed.is_err() && still_same_file(&reservation, dest) {
+                if renamed.is_err() && reserved.is_ok_and(|r| still_our_reservation(&r, dest)) {
                     let _ = fs::remove_file(dest);
                 }
                 renamed
@@ -560,20 +564,27 @@ fn publish(
     }
 }
 
-/// Whether `path` still names the file `file` is open on. Unknown (false) off Unix.
-fn still_same_file(file: &File, path: &Path) -> bool {
+/// Whether `path` still names the empty reservation whose metadata is `a`, so that
+/// removing it removes nothing but the reservation.
+///
+/// On Unix: the same device and inode. Elsewhere stable `std` has no file identity, so
+/// this is a conservative stand-in: `path` is an empty regular file created at the same
+/// instant as the reservation (on Windows, to 100 ns). Anything else is left alone.
+fn still_our_reservation(a: &fs::Metadata, path: &Path) -> bool {
+    let Ok(b) = fs::symlink_metadata(path) else {
+        return false;
+    };
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        match (file.metadata(), fs::symlink_metadata(path)) {
-            (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
-            _ => false,
-        }
+        a.dev() == b.dev() && a.ino() == b.ino()
     }
     #[cfg(not(unix))]
     {
-        let _ = (file, path);
-        false
+        b.is_file()
+            && a.len() == 0
+            && b.len() == 0
+            && matches!((a.created(), b.created()), (Ok(x), Ok(y)) if x == y)
     }
 }
 

@@ -22,6 +22,7 @@ impl TempDir {
             hasher.write_u32(std::process::id());
             let name = format!("{prefix}-{:016x}", hasher.finish());
             let path = std::env::temp_dir().join(name);
+            #[cfg_attr(not(unix), allow(unused_mut))]
             let mut builder = fs::DirBuilder::new();
             #[cfg(unix)]
             {
