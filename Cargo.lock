@@ -65,6 +65,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "afterq-cli"
+version = "0.0.0"
+dependencies = [
+ "afterq",
+]
+
+[[package]]
 name = "afterq-core"
 version = "0.0.0"
 dependencies = [

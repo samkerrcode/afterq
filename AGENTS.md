@@ -62,14 +62,16 @@ cargo deny check                              # advisories, licenses, sources (d
 | `cargo xtask kat [--verbose]` | KAT and negative-test report from `tests/vectors/manifest.json`; exit 1 on failure |
 | `cargo xtask vectors [--check]` | Regenerates the `PQE1` golden vectors (`tests/vectors/pqe1/`), the hexdump block in `docs/SPEC.md` and the manifest; `--check` fails if they are out of date (`cargo test` checks too) |
 | `cargo xtask fuzz [--seconds N] [--seed S]` | Std-only mutation fuzzer on the header parser and `open` (default 60 s); findings go to `target/fuzz-findings/` |
-| `cargo xtask examples` | Runs every demo in release mode |
-| `cargo xtask bench` | Runs `crates/afterq/benches/primitives.rs`, rewrites `docs/benchmarks.md` |
+| `cargo xtask examples` | Runs every example in release mode, then the shell demos in `demos/` with the release CLI (skipped without bash) |
+| `cargo xtask bench` | Runs `crates/afterq/benches/primitives.rs` and `envelope.rs`, rewrites `docs/benchmarks.md` |
 | `cargo xtask features` | Checks that no backend, or two backends, fails to build |
 | `cargo xtask targets` | `no_std` build for `thumbv7em-none-eabihf`, WASM build for `wasm32-unknown-unknown` |
 | `cargo xtask ci [--strict]` | Everything CI runs; missing targets/toolchains/tools are skipped unless `--strict` |
 
-Backends: `afterq` has exactly one backend feature. `rustcrypto` is the default; select another with `--no-default-features --features <name>`. `libcrux` and `aws-lc-rs` exist but deliberately fail to build until Phase 3. Never use `--all-features`. `afterq`'s `test-support` feature is not a backend: it exposes HPKE key-schedule internals to `afterq-kat`, which enables it, and must never be enabled by applications.
+Backends: `afterq` has exactly one backend feature. `rustcrypto` is the default; select another with `--no-default-features --features <name>`. `libcrux` and `aws-lc-rs` exist but deliberately fail to build until Phase 3. Never use `--all-features`. `afterq`'s `test-support` feature is not a backend: it exposes HPKE key-schedule internals to `afterq-kat`, which enables it, and must never be enabled by applications. `afterq`'s `std` feature is not a backend either: it adds `afterq::io` (readers, writers, verified file output) and is off by default so the crate stays `no_std`; `afterq-cli` and the examples enable it, so workspace builds see it through feature unification (`cargo test -p afterq --features std` tests it alone).
 
-Demos: `cargo run --release --example kem_roundtrip` and `cargo run --release --example hello_seal`, or `just demo-kem-roundtrip` and `just demo-hello-seal` (`just --list` shows the aliases; `just` is optional).
+CLI: `cargo run --release -p afterq-cli -- <keygen|seal|open|inspect> ...` (`--help` lists the options), or `cargo install --path crates/afterq-cli`. Its tests: `cargo test -p afterq-cli`.
+
+Demos (each phase's are described in `docs/demos/phase-N.md`): `cargo run --release --example <kem_roundtrip|hello_seal|archive_stream|queue_message>` (`archive_stream -- --mib N` sets the size, default 256), and `bash demos/<multi-recipient|tamper|archive>.sh` (bash 3.2+; set `AFTERQ` to a built binary or they build it; `SIZE_MIB=4096 demos/archive.sh` for the 4 GiB run). `just demo-<name>` aliases exist for each (`just --list`; `just` is optional). `docs/demos/*.tape` render with VHS (`vhs docs/demos/<name>.tape`), which is not a project dependency.
 
 Test vectors: never edit files in `tests/vectors/`; `pqe1/` is only ever regenerated with `cargo xtask vectors`. After adding a third-party file, regenerate the manifest with `python3 -I tests/vectors/tools/make_manifest.py tests/vectors` (see `tests/vectors/README.md`).
