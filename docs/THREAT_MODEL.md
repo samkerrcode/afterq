@@ -1,8 +1,10 @@
 # Threat model, v0
 
-> **Status: v0** (ROADMAP Phase 1). It covers layer 1, one-shot `seal` and `open` of a `PQE1`
-> object, and records decision D1.9. It starts from [DESIGN.md › Security scope](DESIGN.md#security-scope)
-> and is completed in Phase 8. AfterQ is experimental and unaudited.
+> **Status: v0, updated for Phase 2.** It covers layer 1: one-shot and streaming `seal` and
+> `open` of a `PQE1` object to one or more recipients, key records and armor, and the
+> command-line tool; it records decision D1.9. It starts from
+> [DESIGN.md › Security scope](DESIGN.md#security-scope) and is completed in Phase 8. AfterQ
+> is experimental and unaudited.
 
 ## Assets
 
@@ -10,7 +12,8 @@
 |---|---|
 | The plaintext of a sealed object | Confidentiality now and after large quantum computers exist; integrity |
 | The DEK of an object | Never leaves memory; one DEK per object; wiped after use |
-| Recipient secret keys (seeds) | Held by the application or, from Phase 4, the keyring. AfterQ wipes its in-memory copies; storing them is the application's job |
+| Recipient secret keys (seeds) | Held by the application or, from Phase 4, the keyring. AfterQ wipes its in-memory copies. The CLI stores them as unencrypted, owner-only key files (SPEC.md § 5.3), never replaced without `--force` |
+| Plaintext on disk | `afterq open -o` and `io::open_to_path` put plaintext at the destination only after the whole object is authenticated; the file is owner-only |
 | Object identity | An object opens only as the object the caller asked for (through the caller context) |
 | The reading process | Bounded memory and work on any input, no crash |
 
@@ -33,14 +36,16 @@
 | A2 | Any change to an object is detected before plaintext is released: header bytes, chunk order, truncation, trailing bytes | `header_mac` over every header byte (§ 6.3); STREAM chunks with counter and last flag (§ 4); one-shot `open` returns only after every chunk verifies |
 | A2 | Two complete objects sealed to the same key cannot be swapped, **if** the caller gives them different contexts. This protects existing objects; it does not authenticate where an object came from (see *Sender authentication* under Non-goals) | The context is in every subkey; a mismatch fails `header_mac` (§ 6.2, D1.4) |
 | A2 | A stanza cannot be moved to another object | HPKE `info` contains the fixed header with the object's unique payload nonce (§ 6.4) |
-| A3 | Every reader who gets past `header_mac` sees the same plaintext or the same failure. A malicious sender can still make some recipients fail outright | Key commitment through `header_mac` (§ 6.7): a computational claim, under collision-resistance assumptions on HKDF and HMAC beyond their PRF security. Matters fully once several recipients exist (Phase 2) |
-| A4 | No crash; memory bounded by the input length (one-shot `open` holds the input and a plaintext no longer than it), with every length in the header checked against a limit before allocation; work bounded by the stanza count and the caller's unwrap budget | Rules R1–R21 (§ 8); limits (§ 9); R23 and R25 checked from the payload length before the plaintext is reserved; fuzzing |
+| A3 | Every reader who gets past `header_mac` sees the same plaintext or the same failure. A malicious sender can still make some recipients fail outright | Key commitment through `header_mac` (§ 6.7): a computational claim, under collision-resistance assumptions on HKDF and HMAC beyond their PRF security. In full play since Phase 2, which seals to up to 256 recipients |
+| A1 | No recipient set weakens a file: a post-quantum file never also has a classical-only stanza, and a `Cnsa2` file wraps only to ML-KEM-1024 | The post-quantum recipient rule and the suite's recipient KEMs, checked by `seal` (§ 7, D2.6); a caller can require a suite when opening (R18, R20) |
+| A4 | No crash; memory bounded by the input length (one-shot `open` holds the input and a plaintext no longer than it) or, for the streaming opener, by the header (≤ 1 MiB) plus one chunk on the wire plus one byte, with every length in the header checked against a limit before allocation; work bounded by the stanza count and the caller's unwrap budget over all its keys | Rules R1–R21 (§ 8); limits (§ 9); R23 and R25 checked from the payload length before the plaintext is reserved; the bounded reader (§ 4.2); key records K1–K4 and strict armor A1–A4 (§ 5); fuzzing, with the streaming opener checked against one-shot `open` |
+| A2 | A truncated or changed stream never becomes a verified output | `finish` authenticates the last chunk; the verified paths hold plaintext back until then (D2.3). Output of the streaming `Opener` before `finish` is provisional and documented as such |
 | A4 | Errors reveal nothing secret | Errors before the first unwrap depend only on the header, the caller key's public half and the policy; everything after is one opaque `Crypto` error (§ 8) |
 | A6 | AfterQ's own code does not branch on, or index by, secret key material or the DEK | Constant-time MAC comparison. Timing does show how far `open` got, which depends on the caller's context (see below). Primitives inherit the backend's claims |
 
 ## Non-goals
 
-These are outside what layer 1 gives. The README states them (decision D2.4 in Phase 2).
+These are outside what layer 1 gives. The README states them (decision D2.4).
 
 - **Freshness and rollback (decision D1.9).** Layer 1 gives identity through the context and
   **does not give freshness**. An old object or header that was once valid for the same
@@ -51,6 +56,12 @@ These are outside what layer 1 gives. The README states them (decision D2.4 in P
   an old header, can still read the payload. The response to a compromised key is re-seal.
 - **Sender authentication.** HPKE base mode does not authenticate the sender: anyone with a
   recipient's public key can seal to it. Signatures arrive in Phase 6.
+- **Secret keys at rest.** Key files are protected by file permissions only; anyone who can
+  read a secret key file can open everything sealed to it. Passphrase or hardware
+  protection belongs to the keyring (Phase 4).
+- **Provisional streaming output.** A consumer of the streaming `Opener` (or `afterq open
+  --provisional`) that acts on plaintext before `finish` succeeds can act on a truncated
+  object. The verified paths exist for consumers that cannot hold back.
 - **What a recipient does with the DEK (A5).** A recipient can decrypt, re-encrypt, or forge
   a different object for the other recipients of a multi-recipient object. Only a signature
   rules out the last.
@@ -106,16 +117,21 @@ These are outside what layer 1 gives. The README states them (decision D2.4 in P
    2026-12-11; [record](reviews/g1a.md)) but no expert review (G1b), so `PQE1` stays
    provisional.
 2. X-Wing and the HPKE codepoints for ML-KEM are drafts; their wire IDs are private use.
-3. Fuzzing in Phase 1 is mutation-based and not coverage-guided (ROADMAP task 18).
+3. Fuzzing is mutation-based and not coverage-guided (ROADMAP task 18).
 4. There is no automated constant-time testing yet (Phase 8).
-5. The non-seeking reader for streaming does not yet keep its memory bound (SPEC.md § 4.2);
-   Phase 2 replaces it before any streaming API uses it.
+5. ~~The non-seeking reader does not keep its memory bound.~~ Resolved in Phase 2: the
+   reader holds at most `F + T + 1` bytes, tested byte by byte, in irregular pieces and as
+   one slice (SPEC.md § 4.2); a 4 GiB stream opens with a peak resident set under 2 MB.
+6. Releasing chunk-authenticated plaintext before `finish` (D2.3) is a deliberate trade-off,
+   awaiting expert review (issue #10).
+7. Fingerprints survive a draft-to-final codepoint change through the key family (D2.2);
+   whether one key may be used under both codepoints is awaiting expert review (issue #11).
 
 ## What later phases add
 
 | Phase | Changes to this model |
 |---|---|
-| 2 | Several recipients and the post-quantum recipient rule (A3 key commitment fully in play); streaming with explicitly provisional output; the `Experimental` opt-in for sealing (D2.1) |
+| 2 | Done: several recipients and the post-quantum recipient rule (A3 key commitment fully in play); suites that constrain recipients (D2.6); streaming with explicitly provisional output and verified paths (D2.3); the `Experimental` opt-in for sealing (D2.1); key records and strict armor; the CLI |
 | 4 | Keyring and rewrap: the rewriter authenticates the complete header and supplies the context; optional freshness manifest; candidate limits per `key_id` |
 | 6 | Sender signatures in the trailer; an expected-signer policy |
 | 8 | This document completed; constant-time tests; fuzz corpus in CI |

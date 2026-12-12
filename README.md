@@ -9,20 +9,20 @@
 
 [![CI](https://github.com/samkerrcode/afterq/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/samkerrcode/afterq/actions/workflows/ci.yml)
 [![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-red)](ROADMAP.md)
-[![Phase 1 of 8](https://img.shields.io/badge/roadmap-phase%201%20of%208-orange)](#roadmap)
+[![Phase 2 of 8](https://img.shields.io/badge/roadmap-phase%202%20of%208-orange)](#roadmap)
 [![Version 0.0.0](https://img.shields.io/badge/version-0.0.0-lightgrey)](CHANGELOG.md)
 [![Security: unaudited](https://img.shields.io/badge/security-unaudited-critical)](SECURITY.md)
 [![MSRV 1.88](https://img.shields.io/badge/MSRV-1.88-blue?logo=rust)](rust-toolchain.toml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
-AfterQ is an experimental Rust project working toward post-quantum encryption for files and messages. Today you can seal and open a message for one recipient with the library; streaming, several recipients, the CLI and key rotation are planned.
+AfterQ is an experimental Rust project working toward post-quantum encryption for files and messages. Today the `afterq` command-line tool and the library seal and open files and messages of any size for one or more recipients, in constant memory; key rotation, more backends and bindings are planned.
 
 > [!WARNING]
-> **Experimental, unaudited.** AfterQ is an R&D project in early development. The two lowest layers exist so far (primitives, algorithm registry and one backend; one-shot `seal`/`open` for one recipient), and nothing here has had a security review. The wire format is provisional until its key schedule has been reviewed independently. Don't use it to protect real data. Releases will stay `0.x` until an external audit.
+> **Experimental, unaudited.** AfterQ is an R&D project in early development. The two lowest layers and a minimal CLI exist so far (primitives, algorithm registry and one backend; the envelope with streaming and several recipients; `keygen`, `seal`, `open`, `inspect`), and nothing here has had a security review. The wire format is provisional until its key schedule has been reviewed independently. Don't use it to protect real data. Releases will stay `0.x` until an external audit.
 
 The goal: encrypt files, objects and messages so that data recorded today stays confidential after large quantum computers arrive, and manage the keys too, so you can rotate keys, move to new algorithms and retire old ones without re-encrypting your data.
 
-The Rust crate and the planned command-line tool are both called **`afterq`**.
+The Rust crate and the command-line tool are both called **`afterq`**.
 
 ## Why AfterQ
 
@@ -34,30 +34,52 @@ What the design aims for. See the [roadmap](#roadmap) for what exists today.
 - **Standards, not invented crypto.** Designed around HPKE (RFC 9180), X-Wing, STREAM chunked AEAD, HKDF, COSE and the NIST SP 800-57 key lifecycle.
 - **Runs anywhere.** A pure-Rust default backend, with `no_std`, WASM and bindings for C and Python planned.
 
-## Try it (Phase 1)
+## Try it (Phase 2)
 
-Phase 1 adds the envelope: one-shot `seal` and `open` to one recipient, bound to a context the application chooses, in the `PQE1` format of [docs/SPEC.md](docs/SPEC.md). With Rust installed (`rustup` fetches the pinned toolchain):
+Phase 2 adds the `afterq` command-line tool, streaming in constant memory and several recipients per file. With Rust installed (`rustup` fetches the pinned toolchain):
 
 ```sh
 git clone https://github.com/samkerrcode/afterq && cd afterq
-cargo run --release --example hello_seal      # seal, open, wrong context fails, where the bytes go
-cargo run --release --example kem_roundtrip   # ML-KEM-768, ML-KEM-1024 and X-Wing round trips
-cargo xtask kat --verbose                     # known-answer, HPKE and golden-vector checks
-cargo test --workspace
+cargo install --path crates/afterq-cli        # installs `afterq` into ~/.cargo/bin
+
+afterq keygen -o alice.key                    # alice.key (secret, owner-only) and alice.key.pub
+echo "the quarterly numbers" > report.txt
+afterq seal -r alice.key.pub -c reports/q4 --allow-experimental -o report.pqe report.txt
+afterq open -k alice.key -c reports/q4 -o report.txt.out report.pqe
+afterq inspect report.pqe                     # recipients, algorithms and their status; decrypts nothing
 ```
 
+`--allow-experimental` is required on purpose: every post-quantum KEM AfterQ uses is still a draft or newly standardized, so every suite is `Experimental` and sealing asks you to opt in (decision D2.1). `-c` is the context: it names the object, isn't stored in the file, and must match to open. `open -o` writes the output only after the whole file has been authenticated, so a truncated or tampered file never leaves plaintext behind.
+
+The demos (each runs from a clean clone; `cargo xtask examples` runs them all):
+
+```sh
+demos/multi-recipient.sh                       # U2: one file, three people, three KEMs
+demos/tamper.sh                                # U3: every kind of tampering is detected
+demos/archive.sh                               # U1: a 256 MiB file in constant memory (SIZE_MIB=4096 for 4 GiB)
+cargo run --release --example queue_message    # U11: small events through a directory queue
+```
+
+In Rust:
+
 ```rust
-use afterq::{OpenPolicy, SecretKey, Suite};
+use afterq::{OpenPolicy, SealPolicy, SecretKey, Suite};
 
 let recipient = SecretKey::generate_for(Suite::Default)?;           // X-Wing
-let sealed = afterq::seal(Suite::Default, &[recipient.public_key()], b"tenant-7/invoice-42", b"hello")?;
+let sealed = afterq::seal(
+    Suite::Default,
+    &[recipient.public_key()],                                       // up to 256 recipients
+    b"tenant-7/invoice-42",                                          // the context
+    &SealPolicy::allow_experimental(),
+    b"hello",
+)?;
 let opened = afterq::open(&recipient, b"tenant-7/invoice-42", &OpenPolicy::default(), &sealed)?;
 assert_eq!(opened, b"hello");
 // Another context (another object's identity) fails before any plaintext is released.
 assert!(afterq::open(&recipient, b"tenant-7/invoice-43", &OpenPolicy::default(), &sealed).is_err());
 ```
 
-A one-recipient X-Wing header is 1,272 bytes; the payload adds 16 bytes per 64 KiB chunk. Benchmarks: [docs/benchmarks.md](docs/benchmarks.md).
+`Sealer` and `Opener` do the same in pieces, for data of any size; the `std` feature adds `afterq::io` adapters for readers, writers and files. A one-recipient X-Wing header is 1,272 bytes; the payload adds 16 bytes per 64 KiB chunk. Benchmarks: [docs/benchmarks.md](docs/benchmarks.md). How to run every phase's demo, with captured output: [Phase 0](docs/demos/phase-0.md), [Phase 1](docs/demos/phase-1.md), [Phase 2](docs/demos/phase-2.md).
 
 ## How it works
 
@@ -168,15 +190,15 @@ Full list with requirements: [ROADMAP.md › Use cases](ROADMAP.md#use-cases).
 
 ## Roadmap
 
-**Current status: Phase 1 done; the `PQE1` format is provisional.** The transcript passed an AI review (gate G1a, [record](docs/reviews/g1a.md)); expert review (G1b) is open and wanted, so the format may still change. Phase 2 is next. The plan and task checklists are in [ROADMAP.md](ROADMAP.md).
+**Current status: Phase 2 done; the `PQE1` format is provisional.** The transcript passed an AI review (gate G1a, [record](docs/reviews/g1a.md)); expert review (G1b) is open and wanted, so the format may still change. Next is the MVP release (`afterq` 0.1, still marked unstable), then Phase 3. The plan and task checklists are in [ROADMAP.md](ROADMAP.md).
 
 Every phase ends with a demo that runs from a clean clone, with no cloud accounts or secrets. External services run as local Docker emulators.
 
 | Phase | Status | What gets built | Demo |
 |---|---|---|---|
-| **0** | ✅ Done | Workspace, primitive traits, algorithm registry, RustCrypto backend, known-answer tests | KEM round-trip example and first benchmarks |
-| **1** | ✅ Done (format provisional) | Wire-format spec, threat model, one-shot `seal` / `open` | `hello_seal` example and golden test vectors |
-| **2** | Planned | Streaming, multiple recipients, minimal CLI | Archive encryption (U1), team sharing (U2), tamper detection (U3), queue messages (U11) |
+| **0** | ✅ Done | Workspace, primitive traits, algorithm registry, RustCrypto backend, known-answer tests | [KEM round-trip example and first benchmarks](docs/demos/phase-0.md) |
+| **1** | ✅ Done (format provisional) | Wire-format spec, threat model, one-shot `seal` / `open` | [`hello_seal` example and golden test vectors](docs/demos/phase-1.md) |
+| **2** | ✅ Done (format provisional) | Streaming, multiple recipients, minimal CLI | [Archive encryption (U1), team sharing (U2), tamper detection (U3), queue messages (U11)](docs/demos/phase-2.md) |
 | **MVP** | | **`afterq` 0.1 on crates.io: library + CLI** | |
 | **3** | Planned | libcrux, aws-lc-rs and `no_std` backends | Backend conformance matrix; embedded device under QEMU (U8) |
 | **4** | Planned | Keyring: lifecycle, rotation, header-only rewrap, audit log | SaaS tenants (U4), secrets in git (U6), algorithm migration (U10) |
@@ -193,10 +215,13 @@ Current status and task checklists: [ROADMAP.md](ROADMAP.md).
 So that nobody relies on it for the wrong thing:
 
 - **Not a session or chat protocol.** There is no forward secrecy, ratchet or replay detection between messages. It complements TLS and SSH; it doesn't replace them.
-- **No recipient anonymity.** Files show a key ID in the clear, so files sealed to the same key can be linked.
+- **No sender authentication yet.** Anyone with your public key can seal a file to you, and a recipient of a shared file can make a different file for the other recipients. Signatures arrive in Phase 6.
+- **No recipient anonymity.** Files show a key ID in the clear, so files sealed to the same key can be linked, and the number of recipients and their algorithms are visible.
 - **Payload length is visible.**
-- **No rollback protection on its own.** An old but once-valid header still opens, unless you use the keyring's optional manifest.
+- **No rollback protection on its own.** An old but once-valid file or header still opens, unless you use the keyring's optional manifest (Phase 4).
 - **Rewrap is not revocation.** Rotation stops new exposure. After a key compromise you need a **re-seal**, which generates a new data key.
+- **Secret key files are not encrypted at rest.** `afterq keygen` writes them owner-only; protect them like SSH private keys. Passphrase and hardware protection come with the keyring.
+- **Streaming output can be provisional.** `afterq open --provisional` and the library's `Opener` release plaintext before the whole file is verified; only act on it once they finish without error.
 
 The full scope is in [docs/DESIGN.md › Security scope](docs/DESIGN.md#security-scope).
 
@@ -211,6 +236,8 @@ The full scope is in [docs/DESIGN.md › Security scope](docs/DESIGN.md#security
 | [docs/backend-api-check.md](docs/backend-api-check.md) | How the three planned backends' APIs shaped the primitive traits |
 | [tests/vectors/README.md](tests/vectors/README.md) | Where every test vector comes from |
 | [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) *(v0; completed in Phase 8)* | Assets, adversaries and non-goals |
+| [docs/demos/](docs/demos/phase-2.md) | How to run each phase's demos, with captured output and VHS tapes |
+| [docs/benchmarks.md](docs/benchmarks.md) | Primitive and envelope timings on one machine |
 
 ## AI Development
 

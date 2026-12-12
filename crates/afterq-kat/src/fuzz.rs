@@ -1,5 +1,5 @@
-//! A std-only mutation fuzzer for the `PQE1` header parser and for `open` (ROADMAP Phase 1,
-//! task 18).
+//! A std-only mutation fuzzer for the `PQE1` header parser, `open`, the streaming
+//! `Opener`, key records and armor (ROADMAP Phase 1 task 18, extended in Phase 2).
 //!
 //! It is **not coverage-guided**: it mutates valid and must-reject objects (the golden
 //! vectors when they are committed, plus objects sealed at start-up for every suite) with
@@ -9,7 +9,7 @@
 //! [`afterq::open_detached`]. A coverage-guided fuzzer (`cargo-fuzz`) needs a new
 //! dependency and is awaiting a decision (ROADMAP task 18).
 //!
-//! Two properties are checked on every input:
+//! Properties checked on every input:
 //!
 //! * **No panic** in any target.
 //! * **No forgery:** `open` succeeds only on the exact bytes of a known valid object (a seed
@@ -17,24 +17,46 @@
 //!   header byte is covered by `header_mac` and every payload byte by a chunk tag, so any
 //!   other input must fail. (A mutation can turn a must-reject seed back into the valid
 //!   object it was made from; that is not a forgery.)
+//! * **Streaming agrees with one-shot:** the streaming `Opener`, fed the input in pieces of
+//!   random sizes, returns exactly what `open` returns (the same plaintext or the same
+//!   error), and any provisional plaintext it releases before failing is a prefix of the
+//!   plaintext of a known object with the same header.
+//! * **One encoding:** a key record or armored text that parses re-encodes to exactly the
+//!   input bytes.
 
 use std::collections::BTreeMap;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use afterq::armor::{self, Label};
 use afterq::format::{Header, PREAMBLE_LEN};
-use afterq::{KemId, OpenPolicy, SecretKey, Status, Suite};
+use afterq::{KemId, OpenPolicy, Opener, PublicKey, SealPolicy, SecretKey, Status, Suite};
 
 use crate::hex;
 use crate::json::Json;
 
+/// What a seed is, and so which targets it is fed to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeedKind {
+    /// A `PQE1` object, attached.
+    Envelope,
+    /// A public key record (`PQP1`).
+    PublicRecord,
+    /// A secret key record (`PQS1`).
+    SecretRecord,
+    /// Armored text with this label.
+    Armor(Label),
+}
+
 /// A starting point for mutation: an object with the key, context and policy that open it
-/// (or that it must be refused under).
+/// (or that it must be refused under), or a key record or armored text.
 #[derive(Clone)]
 pub struct Seed {
     /// Where the seed came from.
     pub name: String,
+    /// What it is.
+    pub kind: SeedKind,
     /// Index into [`Corpus::keys`].
     pub key: usize,
     /// The context it was sealed with.
@@ -200,6 +222,7 @@ impl Corpus {
             corpus.add_golden(&Json::parse(&text)?)?;
         }
         let mut rng = Rng(0xAF7E_5EED);
+        let allow = SealPolicy::allow_experimental();
         for suite in Suite::ALL {
             let kem = suite.spec().kem;
             let len = kem
@@ -216,11 +239,13 @@ impl Corpus {
                     suite,
                     &[corpus.keys[index].1.public_key()],
                     context,
+                    &allow,
                     &plaintext,
                 )
                 .map_err(|e| e.to_string())?;
                 corpus.push(Seed {
                     name: format!("sealed {suite} {size}"),
+                    kind: SeedKind::Envelope,
                     key: index,
                     context: context.to_vec(),
                     policy: OpenPolicy::default(),
@@ -230,11 +255,80 @@ impl Corpus {
                 });
             }
         }
+        // Four recipients of three KEMs, opened with the last key; 1 KiB chunks would need
+        // the generator, so the payload spans two 64 KiB chunks instead.
+        let first = corpus.keys.len() - Suite::ALL.len();
+        let recipients: Vec<&PublicKey> = corpus.keys[first..]
+            .iter()
+            .map(|(_, k)| k.public_key())
+            .collect();
+        let plaintext: Vec<u8> = (0..70_000).map(|_| rng.byte()).collect();
+        let envelope = afterq::seal(Suite::Default, &recipients, b"four", &allow, &plaintext)
+            .map_err(|e| e.to_string())?;
+        corpus.push(Seed {
+            name: "sealed four recipients".into(),
+            kind: SeedKind::Envelope,
+            key: corpus.keys.len() - 1,
+            context: b"four".to_vec(),
+            policy: OpenPolicy::default(),
+            envelope,
+            plaintext: Some(plaintext),
+            fields: Vec::new(),
+        });
+        // Key records and armor for every key, and an armored envelope.
+        let mut extra = Vec::new();
+        for (index, (_, key)) in corpus.keys.iter().enumerate() {
+            let public = key.public_key().to_record();
+            let secret = key.to_record().map_err(|e| e.to_string())?;
+            let secret_armor = key.to_armor().map_err(|e| e.to_string())?;
+            for (kind, bytes) in [
+                (SeedKind::PublicRecord, public),
+                (SeedKind::SecretRecord, secret.expose_secret().to_vec()),
+                (
+                    SeedKind::Armor(Label::PublicKey),
+                    key.public_key().to_armor().into_bytes(),
+                ),
+                (
+                    SeedKind::Armor(Label::SecretKey),
+                    secret_armor.expose_secret().to_vec(),
+                ),
+            ] {
+                extra.push(Seed {
+                    name: format!("{kind:?} {} #{index}", key.kem()),
+                    kind,
+                    key: index,
+                    context: Vec::new(),
+                    policy: OpenPolicy::default(),
+                    envelope: bytes,
+                    plaintext: None,
+                    fields: Vec::new(),
+                });
+            }
+        }
+        let small = corpus
+            .seeds
+            .iter()
+            .find(|s| s.name.starts_with("sealed") && s.envelope.len() < 4000)
+            .ok_or("no small sealed seed")?;
+        extra.push(Seed {
+            name: "armored envelope".into(),
+            kind: SeedKind::Armor(Label::EncryptedFile),
+            envelope: armor::encode(Label::EncryptedFile, &small.envelope)
+                .map_err(|e| e.to_string())?
+                .into_bytes(),
+            plaintext: None,
+            ..small.clone()
+        });
+        for seed in extra {
+            corpus.push(seed);
+        }
         Ok(corpus)
     }
 
     fn push(&mut self, mut seed: Seed) {
-        seed.fields = structural_fields(&seed.envelope);
+        if seed.kind == SeedKind::Envelope {
+            seed.fields = structural_fields(&seed.envelope);
+        }
         self.seeds.push(seed);
     }
 
@@ -277,11 +371,18 @@ impl Corpus {
             let opens = v.str_field("expected")? == "ok";
             self.push(Seed {
                 name: format!("golden {}", v.str_field("name")?),
+                kind: SeedKind::Envelope,
                 key,
                 context: v.hex_field("context")?,
-                policy: OpenPolicy::default()
-                    .with_minimum_status(status)
-                    .with_max_unwrap_attempts(budget),
+                policy: {
+                    let policy = OpenPolicy::default()
+                        .with_minimum_status(status)
+                        .with_max_unwrap_attempts(budget);
+                    match p.get("required_suite").and_then(Json::as_str) {
+                        Some(name) => policy.with_required_suite(crate::pqe1::parse_suite(name)?),
+                        None => policy,
+                    }
+                },
                 envelope,
                 plaintext: if opens {
                     Some(v.hex_field("plaintext")?)
@@ -365,7 +466,79 @@ fn mutate(rng: &mut Rng, input: &mut Vec<u8>, seed: &Seed, other: &Seed, max_len
 /// What one target saw: `Ok(Some(plaintext))` if `open` succeeded.
 type Outcome = Result<Option<Vec<u8>>, afterq::Error>;
 
-/// Runs the parser and `open` targets on one input.
+fn caught<T>(what: &str, f: &mut dyn FnMut() -> T) -> Result<T, String> {
+    panic::catch_unwind(AssertUnwindSafe(f)).map_err(|payload| {
+        let message = payload
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_owned())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "non-string panic".into());
+        format!("{what} panicked: {message}")
+    })
+}
+
+/// Opens `input` with the streaming `Opener` in pieces whose sizes come from `split`, and
+/// returns the outcome and the plaintext released before it.
+fn open_streaming(key: &SecretKey, seed: &Seed, input: &[u8], split: usize) -> (Outcome, Vec<u8>) {
+    let mut out = Vec::new();
+    let mut opener = match Opener::new(key, &seed.context, &seed.policy) {
+        Ok(o) => o,
+        Err(e) => return (Err(e), out),
+    };
+    let mut rest = input;
+    let mut piece = split.max(1);
+    while !rest.is_empty() {
+        let n = piece.min(rest.len());
+        if let Err(e) = opener.update(&rest[..n], &mut out) {
+            return (Err(e), out);
+        }
+        rest = &rest[n..];
+        piece = 1 + (piece * 7 + 13) % 70_001;
+    }
+    let result = opener.finish(&mut out);
+    (result.map(|()| Some(out.clone())), out)
+}
+
+/// Key-record and armor targets: no panic, and anything accepted re-encodes to the input.
+fn key_targets(seed: &Seed, input: &[u8]) -> Result<Vec<(String, Outcome)>, String> {
+    let canonical = |what: &str, ok: bool| {
+        if ok {
+            Ok(())
+        } else {
+            Err(format!("{what} accepted a non-canonical encoding"))
+        }
+    };
+    let outcome = match seed.kind {
+        SeedKind::Envelope => unreachable!("envelopes go to the envelope targets"),
+        SeedKind::PublicRecord => caught("PublicKey::from_record", &mut || {
+            PublicKey::from_record(input).map(|k| k.to_record())
+        })?,
+        SeedKind::SecretRecord => caught("SecretKey::from_record", &mut || {
+            SecretKey::from_record(input)
+                .and_then(|k| k.to_record())
+                .map(|r| r.expose_secret().to_vec())
+        })?,
+        SeedKind::Armor(Label::PublicKey) => caught("PublicKey::from_armor", &mut || {
+            PublicKey::from_armor(input).map(|k| k.to_armor().into_bytes())
+        })?,
+        SeedKind::Armor(Label::SecretKey) => caught("SecretKey::from_armor", &mut || {
+            SecretKey::from_armor(input)
+                .and_then(|k| k.to_armor())
+                .map(|t| t.expose_secret().to_vec())
+        })?,
+        SeedKind::Armor(label) => caught("armor::decode", &mut || {
+            armor::decode(label, input)
+                .and_then(|d| armor::encode(label, &d).map(String::into_bytes))
+        })?,
+    };
+    if let Ok(encoded) = &outcome {
+        canonical(&format!("{:?}", seed.kind), encoded == input)?;
+    }
+    Ok(vec![(format!("{:?}", seed.kind), outcome.map(|_| None))])
+}
+
+/// Runs the parser, `open` and streaming targets on one envelope, or the key-record and
+/// armor targets on one of those.
 fn default_targets(
     corpus: &Corpus,
     seed: &Seed,
@@ -373,29 +546,22 @@ fn default_targets(
     split: usize,
     stats: &mut Stats,
 ) -> Result<Vec<(String, Outcome)>, String> {
+    if seed.kind != SeedKind::Envelope {
+        return key_targets(seed, input);
+    }
     let key = &corpus.keys[seed.key].1;
-    let caught = |what: &str, f: &mut dyn FnMut() -> Outcome| -> Result<Outcome, String> {
-        panic::catch_unwind(AssertUnwindSafe(f)).map_err(|payload| {
-            let message = payload
-                .downcast_ref::<&str>()
-                .map(|s| (*s).to_owned())
-                .or_else(|| payload.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "non-string panic".into());
-            format!("{what} panicked: {message}")
-        })
-    };
-    let parsed = caught("Header::parse", &mut || Header::parse(input).map(|_| None))?;
+    let parsed: Outcome = caught("Header::parse", &mut || Header::parse(input).map(|_| None))?;
     if parsed.is_ok() {
         stats.parsed += 1;
     }
     // Only a panic matters here; the result is not used.
-    let _ = caught("Header::parse_detached", &mut || {
+    let _: Outcome = caught("Header::parse_detached", &mut || {
         Header::parse_detached(&input[..split]).map(|_| None)
     })?;
-    let attached = caught("open", &mut || {
+    let attached: Outcome = caught("open", &mut || {
         afterq::open(key, &seed.context, &seed.policy, input).map(Some)
     })?;
-    let detached = caught("open_detached", &mut || {
+    let detached: Outcome = caught("open_detached", &mut || {
         afterq::open_detached(
             key,
             &seed.context,
@@ -405,9 +571,35 @@ fn default_targets(
         )
         .map(Some)
     })?;
+    let (streamed, provisional) =
+        caught("Opener", &mut || open_streaming(key, seed, input, split))?;
+    if streamed != attached {
+        return Err(format!(
+            "the streaming Opener returned {:?} where open returned {:?}",
+            streamed.as_ref().map(|_| "plaintext"),
+            attached.as_ref().map(|_| "plaintext")
+        ));
+    }
+    if !provisional.is_empty() {
+        // Plaintext came out, so the header verified: it must be a known object's header,
+        // and the plaintext a prefix of that object's.
+        let header = Header::parse(input).map(|(h, _)| h.as_bytes().to_vec());
+        let known = corpus.seeds.iter().any(|s| {
+            s.key == seed.key
+                && s.context == seed.context
+                && header.as_ref().is_ok_and(|h| s.envelope.starts_with(h))
+                && s.plaintext
+                    .as_ref()
+                    .is_some_and(|p| p.starts_with(&provisional))
+        });
+        if !known {
+            return Err("the streaming Opener released plaintext of no known object".into());
+        }
+    }
     Ok(vec![
         ("open".into(), attached),
         ("open_detached".into(), detached),
+        ("Opener".into(), streamed),
     ])
 }
 

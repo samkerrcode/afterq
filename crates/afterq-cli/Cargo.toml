@@ -1,0 +1,24 @@
+[package]
+name = "afterq-cli"
+description = "The afterq command-line tool: keygen, seal, open, inspect (experimental, unaudited)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+readme = "../../README.md"
+
+[[bin]]
+name = "afterq"
+path = "src/main.rs"
+# The library is also called `afterq`; documenting both would write the same
+# target/doc/afterq/ directory. The tool's documentation is `afterq --help`.
+doc = false
+
+[dependencies]
+# All logic lives in the library; the tool parses arguments, reads and writes files, and
+# words errors. Arguments are parsed by hand (std only), so it adds no dependency.
+afterq = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true

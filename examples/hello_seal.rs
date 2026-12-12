@@ -15,7 +15,7 @@
 use std::process::ExitCode;
 
 use afterq::format::{FIXED_HEADER_LEN, Header};
-use afterq::{Error, OpenPolicy, SecretKey, Suite};
+use afterq::{Error, OpenPolicy, SealPolicy, SecretKey, Suite};
 
 const MESSAGE: &[u8] = b"Meet at the usual place at nine.";
 const CONTEXT: &[u8] = b"tenant-7/messages/2026-12-11/42";
@@ -50,7 +50,20 @@ fn demo() -> Result<(), String> {
     println!("context         {:?}", String::from_utf8_lossy(CONTEXT));
     println!("message         {:?}\n", String::from_utf8_lossy(MESSAGE));
 
-    let envelope = afterq::seal(suite, &[recipient.public_key()], CONTEXT, MESSAGE)
+    // Every suite is Experimental today, so sealing needs the explicit opt-in (D2.1).
+    let allow = SealPolicy::allow_experimental();
+    check(
+        "the default seal policy refuses an Experimental suite (Error::Policy)",
+        afterq::seal(
+            suite,
+            &[recipient.public_key()],
+            CONTEXT,
+            &SealPolicy::default(),
+            MESSAGE,
+        ) == Err(Error::Policy),
+    )?;
+
+    let envelope = afterq::seal(suite, &[recipient.public_key()], CONTEXT, &allow, MESSAGE)
         .map_err(|e| format!("seal: {e}"))?;
     let policy = OpenPolicy::default();
 
@@ -78,8 +91,9 @@ fn demo() -> Result<(), String> {
         afterq::open(&other, CONTEXT, &policy, &envelope) == Err(Error::NoRecipient),
     )?;
 
-    let detached = afterq::seal_detached(suite, &[recipient.public_key()], CONTEXT, MESSAGE)
-        .map_err(|e| format!("seal_detached: {e}"))?;
+    let detached =
+        afterq::seal_detached(suite, &[recipient.public_key()], CONTEXT, &allow, MESSAGE)
+            .map_err(|e| format!("seal_detached: {e}"))?;
     let opened = afterq::open_detached(
         &recipient,
         CONTEXT,

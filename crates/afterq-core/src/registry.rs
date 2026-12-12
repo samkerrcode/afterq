@@ -335,6 +335,12 @@ pub struct KemInfo {
     pub expanded_decapsulation_key_len: Option<usize>,
     /// Randomness consumed by one encapsulation (used by deterministic KATs).
     pub encapsulation_randomness_len: usize,
+    /// The identifier hashed into a standalone key's fingerprint and `key_id`
+    /// (docs/SPEC.md › Recipient keys, decision D2.2). It is the entry's own wire ID, except
+    /// for an entry registered for the final codepoint of an algorithm whose keys are
+    /// byte-identical to an earlier (draft) entry's: that entry carries the draft's family,
+    /// so a key keeps its fingerprint and `key_id` across the codepoint change.
+    pub key_family: u16,
 }
 
 impl KemInfo {
@@ -546,6 +552,9 @@ pub struct SuiteSpec {
     pub hpke_kdf: KdfId,
     /// HPKE AEAD used to wrap the DEK.
     pub hpke_aead: AeadId,
+    /// The recipient KEMs this suite seals to (decision D2.6). `None`: any registered
+    /// post-quantum or hybrid KEM. Sealing to any other KEM is refused by policy.
+    pub recipient_kems: Option<&'static [KemId]>,
 }
 
 impl Suite {
@@ -575,6 +584,28 @@ impl Suite {
     /// The suite's identifier (see [`SuiteSpec::id`]).
     pub const fn id(self) -> u16 {
         self.spec().id
+    }
+
+    /// Whether the suite seals to a recipient key of this KEM (decision D2.6): one the suite
+    /// lists, or, for a suite that lists none, any registered post-quantum or hybrid KEM.
+    pub fn allows_recipient(self, kem: KemId) -> bool {
+        match self.spec().recipient_kems {
+            Some(kems) => kems.contains(&kem),
+            None => kem
+                .info()
+                .is_some_and(|info| info.class.counts_as_post_quantum()),
+        }
+    }
+
+    /// The suite's name in lower case with hyphens, as the command-line tool writes it:
+    /// `default`, `default-xchacha`, `cnsa2`, `embedded`.
+    pub const fn cli_name(self) -> &'static str {
+        match self {
+            Suite::Default => "default",
+            Suite::DefaultXChaCha => "default-xchacha",
+            Suite::Cnsa2 => "cnsa2",
+            Suite::Embedded => "embedded",
+        }
     }
 
     /// The worst status of everything the suite uses.
@@ -677,6 +708,7 @@ pub const KEMS: &[KemInfo] = &[
         seed_len: Some(64),
         expanded_decapsulation_key_len: Some(2400),
         encapsulation_randomness_len: 32,
+        key_family: KemId::ML_KEM_768.0,
     },
     KemInfo {
         id: KemId::ML_KEM_1024,
@@ -691,6 +723,7 @@ pub const KEMS: &[KemInfo] = &[
         seed_len: Some(64),
         expanded_decapsulation_key_len: Some(3168),
         encapsulation_randomness_len: 32,
+        key_family: KemId::ML_KEM_1024.0,
     },
     KemInfo {
         id: KemId::X_WING,
@@ -706,6 +739,7 @@ pub const KEMS: &[KemInfo] = &[
         // The draft forbids moving expanded X-Wing keys between implementations (§5.5.1).
         expanded_decapsulation_key_len: None,
         encapsulation_randomness_len: 64,
+        key_family: KemId::X_WING.0,
     },
 ];
 
@@ -931,6 +965,7 @@ pub const SUITES: &[SuiteSpec] = &[
         kem: KemId::X_WING,
         hpke_kdf: KdfId::HKDF_SHA256,
         hpke_aead: AeadId::AES_256_GCM,
+        recipient_kems: None,
     },
     SuiteSpec {
         suite: Suite::DefaultXChaCha,
@@ -941,6 +976,7 @@ pub const SUITES: &[SuiteSpec] = &[
         hpke_kdf: KdfId::HKDF_SHA256,
         // HPKE has no XChaCha20 AEAD, so the DEK wrap uses ChaCha20-Poly1305.
         hpke_aead: AeadId::CHACHA20_POLY1305,
+        recipient_kems: None,
     },
     SuiteSpec {
         suite: Suite::Cnsa2,
@@ -950,6 +986,8 @@ pub const SUITES: &[SuiteSpec] = &[
         kem: KemId::ML_KEM_1024,
         hpke_kdf: KdfId::HKDF_SHA384,
         hpke_aead: AeadId::AES_256_GCM,
+        // CNSA 2.0 names ML-KEM-1024 as its key-establishment algorithm.
+        recipient_kems: Some(&[KemId::ML_KEM_1024]),
     },
     SuiteSpec {
         suite: Suite::Embedded,
@@ -959,6 +997,7 @@ pub const SUITES: &[SuiteSpec] = &[
         kem: KemId::ML_KEM_768,
         hpke_kdf: KdfId::HKDF_SHA256,
         hpke_aead: AeadId::CHACHA20_POLY1305,
+        recipient_kems: None,
     },
 ];
 
@@ -1150,6 +1189,38 @@ mod tests {
             );
             assert!(spec.kem.expect_info().hpke_id.is_some(), "{}", spec.name);
         }
+    }
+
+    #[test]
+    fn key_families_are_wire_ids_until_a_final_codepoint_arrives() {
+        // D2.2: no KEM registered so far succeeds a draft entry, so each is its own family
+        // and every standalone key_id stays SHA-256(u16(wire ID) ‖ public key)[..16].
+        for kem in KEMS {
+            assert_eq!(kem.key_family, kem.id.0, "{}", kem.name);
+        }
+    }
+
+    #[test]
+    fn suites_constrain_recipient_kems() {
+        // D2.6: Cnsa2 seals only to ML-KEM-1024; the others to any PQ or hybrid KEM.
+        assert!(Suite::Cnsa2.allows_recipient(KemId::ML_KEM_1024));
+        assert!(!Suite::Cnsa2.allows_recipient(KemId::X_WING));
+        assert!(!Suite::Cnsa2.allows_recipient(KemId::ML_KEM_768));
+        for suite in [Suite::Default, Suite::DefaultXChaCha, Suite::Embedded] {
+            for kem in KEMS {
+                assert!(suite.allows_recipient(kem.id), "{suite} {}", kem.name);
+            }
+            assert!(!suite.allows_recipient(KemId::from_u16(0x1A1A)));
+        }
+        for suite in Suite::ALL {
+            // A suite always allows its own default KEM.
+            assert!(suite.allows_recipient(suite.spec().kem), "{suite}");
+            if let Some(kems) = suite.spec().recipient_kems {
+                assert!(kems.iter().all(|k| k.is_registered()));
+            }
+        }
+        let names: [&str; 4] = core::array::from_fn(|i| Suite::ALL[i].cli_name());
+        assert_eq!(names, ["default", "default-xchacha", "cnsa2", "embedded"]);
     }
 
     #[test]

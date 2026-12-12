@@ -24,6 +24,30 @@ demo-kem-roundtrip:
 demo-hello-seal:
     cargo run --release --example hello_seal
 
+# Phase 2 demo, U1: a 256 MiB archive through the library in constant memory.
+demo-archive-stream:
+    cargo run --release --example archive_stream
+
+# Phase 2 demo, U11: small events through a local directory queue.
+demo-queue-message:
+    cargo run --release --example queue_message
+
+# Phase 2 demo, U1 with the CLI (SIZE_MIB=4096 for the 4 GiB run).
+demo-archive:
+    bash demos/archive.sh
+
+# Phase 2 demo, U2: one file, three recipients, three KEMs.
+demo-multi-recipient:
+    bash demos/multi-recipient.sh
+
+# Phase 2 demo, U3: every kind of tampering is detected.
+demo-tamper:
+    bash demos/tamper.sh
+
+# The afterq CLI, built in release mode: just afterq keygen -o my.key
+afterq *ARGS:
+    cargo run --quiet --release -p afterq-cli -- {{ARGS}}
+
 # Every demo.
 demos:
     cargo xtask examples

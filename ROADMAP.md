@@ -25,7 +25,7 @@ These are the reasons the library exists. Each one becomes an example or demo, a
 
 | ID | Use case | Needs | Demo asset |
 |---|---|---|---|
-| **U1** | **Harvest-now-decrypt-later protection for archives.** Encrypt backups and tarballs to a PQ key, age-style. | Ph 1–2 | `afterq seal` / `open` CLI recording, multi-GB constant-memory run |
+| **U1** | **Harvest-now-decrypt-later protection for archives.** Encrypt backups and tarballs to a PQ key, age-style. | Ph 1–2 | `demos/archive.sh` and `examples/archive_stream.rs`: a multi-GB constant-memory run; CLI recording |
 | **U2** | **Team file sharing.** One file sealed to several recipients, with the PQ-recipient rule enforced. | Ph 2 | `demos/multi-recipient.sh` |
 | **U3** | **Tamper evidence.** Show that flipped bytes, truncation and chunk reordering are each detected. | Ph 2 | `demos/tamper.sh`, plus a GIF |
 | **U4** | **Multi-tenant SaaS data at rest.** A per-tenant KEK, a per-object DEK, rotation and header-only rewrap over an object store. | Ph 4 | `examples/saas-tenants`: 10k objects in a local directory "bucket", rotation, then a report of bytes read and written |
@@ -35,7 +35,7 @@ These are the reasons the library exists. Each one becomes an example or demo, a
 | **U8** | **Constrained devices.** A `no_std` device seals telemetry to a server key. | Ph 3 | `examples/embedded` running under QEMU (`thumbv7m`, no hardware needed) |
 | **U9** | **Cross-language interop.** COSE_Encrypt messages produced in Rust and opened in Python, and the other way round. | Ph 6–7 | `interop/` test plus a Python notebook |
 | **U10** | **Algorithm migration.** Move a tenant from X-Wing to another KEM (e.g. ML-KEM-1024, or HQC once available) by rotating and rewrapping, without touching payloads. Old readers still open files that carry a stanza type they don't know. The demo also shows the limit: rewrap doesn't protect objects whose old headers were already copied, so it ends with a re-seal of one object ([DESIGN.md › L2](docs/DESIGN.md#l2-keyring-and-lifecycle)). | Ph 4, A | `examples/algorithm-migration`: before/after `afterq inspect` output, plus a bytes-rewritten report |
-| **U11** | **Store-and-forward application messages.** Seal a small event to one or more known recipient keys, pass it through a queue or database, and open it only for the expected tenant and purpose. Not a chat, TLS or SSH replacement ([DESIGN.md](docs/DESIGN.md#small-messages-and-what-the-envelope-is-not)). | Ph 1–2 | `examples/queue-message`: a 256-byte event through a local directory queue; opening with the wrong context fails; the application drops a duplicate by its message ID; a table of envelope bytes and latency at 1 and 4 recipients |
+| **U11** | **Store-and-forward application messages.** Seal a small event to one or more known recipient keys, pass it through a queue or database, and open it only for the expected tenant and purpose. Not a chat, TLS or SSH replacement ([DESIGN.md](docs/DESIGN.md#small-messages-and-what-the-envelope-is-not)). | Ph 1–2 | `examples/queue_message.rs`: a 256-byte event through a local directory queue; opening with the wrong context fails; the application drops a duplicate by its message ID; a table of envelope bytes and latency at 1 and 4 recipients |
 
 ## Phases
 
@@ -153,12 +153,14 @@ G1b, expert sign-off (non-blocking: R&D continues; `PQE1` stays provisional unti
 
 | | ID | Decision | Proposed answer | Recorded in |
 |---|---|---|---|---|
-| [ ] | D2.1 | The `Experimental` default. `Default` uses X-Wing, which is still a draft | Keep X-Wing as `Default`; sealing with it needs the explicit opt-in like any `Experimental` algorithm, and the README quick-start shows it. Alternative: make an ML-KEM-768 suite the default until X-Wing is final | DESIGN.md |
-| [ ] | D2.2 | Key-file and armor formats | Strict canonical armor; fingerprint over algorithm ID and public key. **First decide** how a fingerprint survives a draft-to-final codepoint change: `key_id` hashes the wire ID, so the same X-Wing or ML-KEM key gets a new `key_id` when its final ID arrives and stops matching old stanzas (G1a finding C) | SPEC.md |
-| [ ] | D2.3 | Streaming API: provisional versus verified output | Both exist; the CLI and the documented default use verified output | DESIGN.md |
-| [ ] | D2.4 | README scope and non-goals | Text from [DESIGN.md › Security scope](docs/DESIGN.md#security-scope): not a session protocol, no freshness, no recipient anonymity | README.md |
-| [ ] | D2.5 | Provisional vectors become normative | Only if D1.3–D1.5 have been reviewed by an expert (G1b). Otherwise 0.1 ships with the format marked unstable | CHANGELOG.md |
-| [ ] | D2.6 | Does a suite constrain the recipient's KEM? Today `seal(Suite::Cnsa2, …)` to an X-Wing key succeeds, and `OpenPolicy` cannot require a KEM (G1a finding A) | A suite names the recipient KEMs it allows: `Cnsa2` seals only to ML-KEM-1024 and refuses others with `Policy`; `Default` and `Embedded` accept any PQ or hybrid KEM. `OpenPolicy` gains an optional set of acceptable KEMs and profiles. Alternative: document a suite as a default only | DESIGN.md |
+| [x] | D2.1 | The `Experimental` default. `Default` uses X-Wing, which is still a draft | Decided 2026-12-11: keep X-Wing as `Default`. `seal` takes a `SealPolicy` (default: `Recommended`) and checks the profile, the DEK-wrap KDF and AEAD and every recipient's KEM against it, so sealing with any `Experimental` algorithm, which today is every suite, needs `SealPolicy::allow_experimental()` (CLI: `--allow-experimental`). `Deprecated` needs `with_minimum_status(Deprecated)`; `Forbidden` never seals. The README quick-start shows the opt-in. Not taken: an ML-KEM-768 default, because ML-KEM's HPKE binding is a draft too | DESIGN.md › Algorithm status |
+| [x] | D2.2 | Key-file and armor formats. **First decide** how a fingerprint survives a draft-to-final codepoint change (G1a finding C) | Decided 2026-12-11. Fingerprint `SHA-256(u16(key family) ‖ public key)`, `key_id` its first 16 bytes. The key family is a registry field equal to the wire ID for every KEM registered now, so no byte changes; a final codepoint whose keys are byte-identical to a draft's inherits the draft's family, so fingerprints and `key_id`s survive the change ([#11](https://github.com/samkerrcode/afterq/issues/11) asks about using one key under both IDs). Key records `PQP1` (public) and `PQS1` (secret, with a key-encoding tag) in RFC 7468 strict armor with labels `AFTERQ PUBLIC KEY` and `AFTERQ SECRET KEY`; envelopes armor as `AFTERQ ENCRYPTED FILE`; one canonical encoding, no comments or headers. Key files carry no suite. Secret key files are not encrypted at rest (owner-only permissions, as age identity files) | SPEC.md § 5 |
+| [x] | D2.3 | Streaming API: provisional versus verified output | Decided 2026-12-11: both exist. `Opener`, `io::OpenReader` and `io::open_stream` release chunk-authenticated plaintext, documented as provisional until `finish`; the verified paths are one-shot `open` (in memory) and `io::open_to_path` (a temporary file, renamed only after `finish`). The CLI writes files through the verified path, holds stdout output in memory (up to 64 MiB) until the object is authenticated, and streams provisional plaintext only with `--provisional` ([#10](https://github.com/samkerrcode/afterq/issues/10)) | DESIGN.md › Opening |
+| [x] | D2.4 | README scope and non-goals | Decided 2026-12-11: README › What AfterQ is not, from DESIGN.md › Security scope: not a session protocol, no freshness, no recipient anonymity, length visible, no sender authentication yet, rewrap is not revocation, secret key files not encrypted at rest | README.md |
+| [x] | D2.5 | Provisional vectors become normative | Decided 2026-12-11: G1b has not taken place, so the vectors stay provisional and 0.1, when it is published, ships with `PQE1` marked unstable (README, crate docs, CHANGELOG). Revisited when G1b closes | CHANGELOG.md |
+| [x] | D2.6 | Does a suite constrain the recipient's KEM? Today `seal(Suite::Cnsa2, …)` to an X-Wing key succeeds, and `OpenPolicy` cannot require a KEM (G1a finding A) | Decided 2026-12-11 as proposed: a suite names the recipient KEMs it seals to (`Cnsa2`: ML-KEM-1024 only; `Default`, `DefaultXChaCha`, `Embedded`: any post-quantum or hybrid KEM) and `seal` refuses others with `Policy`. `OpenPolicy` gains `required_suite`: the profile must be the suite's (R18) and the candidate stanza's KEM, KDF and AEAD the suite's (R20), else `Policy`. A general set of acceptable algorithms can join the non-exhaustive policy later | DESIGN.md › Suites |
+
+**G2 status: passed 2026-12-11** (no D2 decision is marked Review). D2.5 leaves `PQE1` provisional until G1b. Two Phase 2 areas went to expert review as non-blocking issues: streaming release of unverified plaintext ([#10](https://github.com/samkerrcode/afterq/issues/10)) and key identity across a codepoint change ([#11](https://github.com/samkerrcode/afterq/issues/11)).
 
 ### Phase 3: before the second backend is merged
 
@@ -335,19 +337,74 @@ Open items, as of 2026-12-11. Items marked **G1b** need a human expert and have 
 2. **Golden vectors before G1:** kept, provisional (decided 2026-12-11).
 3. **`cargo-fuzz`** (task 18): not added for now (decided 2026-12-11); reconsidered in Phase 8.
 4. **G1b. Error classes** (D1.8): ([#6](https://github.com/samkerrcode/afterq/issues/6)) `Malformed` and `NoRecipient` were added beyond the three public classes. Check that the public errors are the right granularity, and that errors before the first unwrap depend only on public data. G1a fixed the rule order in SPEC.md § 8 and made every error after the first unwrap `Crypto` by construction.
-5. **Sealing with `Experimental` suites** is not gated yet; every suite is `Experimental` because every KEM is. D2.1 decides the opt-in in Phase 2.
+5. **Sealing with `Experimental` suites** needs an explicit opt-in since Phase 2 (D2.1, `SealPolicy::allow_experimental`).
 6. **Registry assignments** for stanza, extension and suite IDs become fixed when G1b passes (G1a did not fix them).
 7. **G1b. AES-256-GCM limit**: ([#5](https://github.com/samkerrcode/afterq/issues/5)) 2^38 bytes per object from the single-key bound (SPEC.md § 9); confirm against the multi-key analysis.
 8. **Fuzzing depth**: mutation-based only; findings so far: none. Coverage-guided fuzzing and a committed corpus are Phase 8.
 9. **G1b. Threat model v0** ([#7](https://github.com/samkerrcode/afterq/issues/7)) (THREAT_MODEL.md): are the claims and non-goals right for an envelope format?
 10. **G1b. A second implementation** ([#8](https://github.com/samkerrcode/afterq/issues/8)) of SPEC.md, written from the spec alone in another language, that opens and refuses the golden vectors as declared. This tests the spec, not only the code.
 
-## Phase notes (beyond Phase 1)
+## Phase 2 tasks
+
+**Exit criterion:** [gate G2](#phase-2-gate-g2-before-01-is-published) passed; several recipients, the post-quantum recipient rule, `Cnsa2` and `DefaultXChaCha` work through one-shot and streaming APIs; the streaming reader keeps its memory bound; tamper and object-swap tests fail as expected; a 4 GiB file decrypts with flat RSS (checked in CI with a smaller file); the CLI (`keygen`, `seal`, `open`, `inspect`) runs the U1, U2, U3 and U11 demos.
+
+The `PQE1` format did not change in this phase: every golden vector from Phase 1 is byte-identical, and the new vectors are additions.
+
+### A. G1a follow-ups and decisions (gate G2)
+
+- [x] **1. Benchmark baseline** for one-shot `seal`/`open` before the multi-recipient work changed the header path. Done 2026-12-11: the Phase 1 numbers (`Default`, 256 bytes: seal 148.2 µs, open 186.3 µs) against Phase 2 (148.6 µs, 189.9 µs): no regression.
+- [x] **2. Bounded non-seeking reader** (G1a finding 2). Done 2026-12-11: `stream::Framer` reserves `F + T + 1` bytes once (`F` a full chunk on the wire, `T` the trailer) and hands out chunks through a callback; the wire framing is unchanged. Tests feed the same input byte by byte, in irregular pieces and as one slice, and check the outputs, the peak retained storage and that the buffer never grows.
+- [x] **3. D2.6, suites and recipients.** Done 2026-12-11: `SuiteSpec.recipient_kems` (registry data); `seal` refuses a recipient the suite does not allow; `OpenPolicy::with_required_suite` is checked at R18 and R20. Golden vectors `r18-required-suite` and `r20-required-suite`.
+- [x] **4. Key identity across a codepoint change** before D2.2 (G1a finding C). Done 2026-12-11: the registry's `key_family` field goes into the fingerprint; expert review requested in [#11](https://github.com/samkerrcode/afterq/issues/11).
+- [x] **5. D2.1–D2.5 recorded**, gate G2 passed (see the table above). Streaming output (D2.3) sent to expert review in [#10](https://github.com/samkerrcode/afterq/issues/10).
+
+### B. Envelope
+
+- [x] **6. Several recipients.** Done 2026-12-11: 1–256 recipients (`MAX_RECIPIENTS`), identical keys deduplicated, the post-quantum recipient rule, one fresh encapsulation per stanza. Golden vector `four-recipients-mixed` (X-Wing, ML-KEM-768, ML-KEM-1024, X-Wing).
+- [x] **7. Algorithm-status policy** (D2.1). Done 2026-12-11: `SealPolicy` checks the profile, the DEK-wrap KDF and AEAD and every recipient KEM; `afterq inspect` prints the status of every algorithm in a file or key.
+- [x] **8. Work budgets and key lookup.** Done 2026-12-11: `KeySet` indexes keys by (KEM, `key_id`); `open` takes one key or a key set (`&dyn Keys`), and the unwrap budget counts candidates over all of them. Limits per `key_id` wait for the keyring (Phase 4), where several keys can legitimately share one.
+- [x] **9. Streaming `Sealer` and `Opener`**, attached and detached. Done 2026-12-11: byte-identical to one-shot `seal` for the same randomness (checked in the golden generator); the `Opener` refuses everything one-shot `open` refuses, with the same error, and releases nothing before `header_mac` verifies. Its output is documented as provisional until `finish` (D2.3).
+- [x] **10. Verified output** and the `std` feature (`afterq::io`). Done 2026-12-11: `SealWriter`, `seal_stream`, `OpenReader` and `open_stream` (provisional), `open_to_vec` (verified, with a size limit) and `open_to_path` (verified: a new owner-only temporary file, synced, then renamed, or hard-linked to refuse an existing file; removed on failure); `ArmorWriter` and `ArmorReader`.
+
+### C. Keys and armor (D2.2)
+
+- [x] **11. Fingerprints, key records and armor** in SPEC.md § 5 (rules K1–K4 and A1–A4). Done 2026-12-11: `PQP1`/`PQS1` records with a key-encoding tag; RFC 7468 strict armor, std-free, with a strict decoder. The golden vectors gain each key's fingerprint and armor and 20 key-record and armor rejects, all checked by the KAT harness.
+- [x] **12. Fuzz targets** for the new parsers. Done 2026-12-11: the streaming `Opener` in irregular pieces, checked against one-shot `open` (same outcome; provisional output a prefix of the real plaintext); public and secret key records and the three armor labels, checked for canonical re-encoding. A 60-second run (seed 7) found nothing.
+
+### D. CLI
+
+- [x] **13. `afterq` CLI** (crate `afterq-cli`): `keygen`, `seal`, `open`, `inspect`, thin over the library and std-only (hand-written argument parsing, no new dependencies). Done 2026-12-11: secret key files owner-only and never overwritten without `--force`; `seal` refuses an `Experimental` suite without `--allow-experimental` and binary output to a terminal; `open -o` goes through `open_to_path`; standard output is held until verified, up to 64 MiB, unless `--provisional`; armor in and out; `--require-suite`; exit status 0, 1 or 2. Integration tests in `crates/afterq-cli/tests/cli.rs`.
+
+### E. Demos, benchmarks and docs
+
+- [x] **14. U1** `examples/archive_stream.rs` and `demos/archive.sh`. Done 2026-12-11: a 4 GiB stream sealed and opened with a peak resident set of 1.9 MB (`/usr/bin/time -l`); CI runs 256 MiB and fails if memory grows by 48 MiB or more.
+- [x] **15. U2** `demos/multi-recipient.sh` and **U3** `demos/tamper.sh`, run by `cargo xtask examples` and CI. Done 2026-12-11: every tamper case and the object swap fail and leave no output file.
+- [x] **16. U11** `examples/queue_message.rs`, with application fields length-prefixed inside the context (G1a item 6). Done 2026-12-11.
+- [x] **17. Small-message benchmark** (envelope bytes and latency for 256 bytes at 1 and 4 recipients, every suite) and bulk streaming throughput, in [docs/benchmarks.md](docs/benchmarks.md#envelopes). Done 2026-12-11.
+- [ ] **18. VHS recordings.** The `.tape` files are in [docs/demos/](docs/demos/phase-2.md) (CLI tour, U1, U2, U3). Still to do: render and commit the GIFs (`vhs docs/demos/<name>.tape`) on a machine with VHS installed; the demo pages carry captured text output until then.
+- [x] **19. Docs.** Done 2026-12-11: SPEC.md § 5 and the streaming paragraphs; DESIGN.md (D2.1, D2.3, D2.6); THREAT_MODEL.md; STANDARDS.md (RFC 7468, RFC 4648, CNSA 2.0); README quick-start for Phase 2 and "What AfterQ is not" (D2.4); a demo page per phase in [docs/demos/](docs/demos/phase-2.md); CHANGELOG; the commands in AGENTS.md.
+
+### Review and validation list (Phase 2)
+
+Open items, as of 2026-12-11.
+
+1. **Expert review: streaming output** ([#10](https://github.com/samkerrcode/afterq/issues/10), non-blocking). Is releasing chunk-authenticated plaintext before `finish` acceptable with the naming and documentation chosen in D2.3, and are the verified paths enough?
+2. **Expert review: key identity** ([#11](https://github.com/samkerrcode/afterq/issues/11), non-blocking). The `key_family` design, and whether one key may be used under a draft and a final codepoint.
+3. **G1b is still open**, so `PQE1` and its vectors stay provisional (D2.5), and 0.1 would ship marked unstable.
+4. **Owner-only files on Windows.** Key files and verified outputs get mode `0600` on Unix; on Windows they inherit the directory's ACL. Revisit with the keyring.
+5. **CLI memory on standard output.** Verified output to stdout is capped at 64 MiB; larger files need `-o` or `--provisional`. A maintainer decision if that limit proves awkward.
+
+### MVP: `afterq` 0.1 (after Phase 2; only when the maintainer asks)
+
+- [ ] Version 0.1.0 for `afterq-core`, `afterq-backend-rustcrypto`, `afterq` and `afterq-cli`; remove `publish = false` from those four; crate metadata and READMEs; "experimental, unaudited" and "`PQE1` unstable" in each.
+- [ ] Reserve the names, publish, and tag. Nothing is pushed or published without an explicit request.
+
+## Phase notes (beyond Phase 2)
 
 Expand each of these into a task list when its phase starts.
 
 - **Phase 1.** Expanded into [Phase 1 tasks](#phase-1-tasks).
-- **Phase 2.** **First tasks, from the G1a review** ([record](docs/reviews/g1a.md)): (1) rewrite the non-seeking reader (`stream::Framer`) to consume input incrementally and hand out frames through a callback or pull interface with bounded lookahead, keeping the wire framing; test the same input fed byte by byte, in irregular pieces and as one slice, checking outputs and peak retained storage; (2) decide D2.6 with the recipient rules; (3) settle the `key_id` draft-to-final question before D2.2 is recorded; (4) add fuzz targets for the new reader, `PublicKey::from_bytes`, and the key-file and armor parsers as they arrive; (5) take a `seal`/`open` benchmark baseline before multi-recipient work changes the header path; (6) examples show an unambiguous encoding of application fields inside the context (for example length-prefixed tenant and object ID), because the context's own length prefix cannot repair an ambiguous concatenation. Then: enforce the work budgets (candidates per hint, unwrap attempts) and look keys up by index. Build the U11 demo and the small-message benchmark (envelope bytes and one-shot latency for 256 bytes at 1 and 4 recipients). Add the algorithm-status policy: sealing with `Experimental` or `Deprecated` needs an explicit opt-in, and `afterq inspect` shows the status of every algorithm in a file. The CLI is the main demo tool and the first thing I'd use day to day (U1). Keep it thin, with all logic in the library. Key files use a simple armored format with a key fingerprint. Secret key files are created with owner-only permissions and are never overwritten without a flag. `open` writes to a temporary file and renames on success, so a truncated or tampered input never leaves partial plaintext at the destination. The streaming API documents that plaintext is provisional until `finish` returns. Record demos with [VHS](https://github.com/charmbracelet/vhs) `.tape` files so they can be regenerated.
+- **Phase 2.** Expanded into [Phase 2 tasks](#phase-2-tasks).
 - **Phase 3.** The conformance matrix is the deliverable. Each cell (backend, algorithm, vector set) has an expected result written down first: pass, "unsupported", or open-only. Any other difference between backends is a bug in one of them or in the traits. The `aws-lc-rs` FIPS build needs CMake, Go and Clang, so run it in a CI container image. Backends that can't do deterministic encapsulation are checked by opening the committed golden vectors and by cross-backend round-trips (seal on one, open on another), not by byte-identical sealing. Decisions D3.1–D3.5 are made here.
 - **Phase 4.** Pass gate G4 before writing keyring code. Implement the [rewrap procedure](docs/DESIGN.md#l2-keyring-and-lifecycle) exactly: verify the complete old header, enforce policy on the whole resulting recipient set, verify the new header, publish conditionally. The rotation tests include two concurrent rotations, a writer still sealing to the old public key, and a restart after a write conflict. The rotation benchmark reports objects per second, header bytes, payload bytes read, root-provider calls, retries and peak memory. Stored keys carry algorithm IDs; rotation may change algorithm; `rewrap` (header only) and `re-seal` (new DEK, full rewrite) are separate commands. The U4 demo stores headers detached from payloads and should print something like `rewrapped 10,000 objects: header bytes rewritten 18 MB, payload bytes read 0`. That number is the headline result of the project, and it is only true for detached headers; the demo should also show the attached case honestly. Also in this phase: the `Compromised` state, which routes to re-seal; atomic per-object rewrap with a crash-injection test; deletion of old headers after a rewrap commits; the hash-chained audit log; and a check that refuses a classical asymmetric root key.
 - **Phase 5.** Use `docker-compose.yml` with `vault server -dev`, LocalStack (KMS) and SoftHSM2. Integration tests are behind an `integration` feature and run in a separate CI job. Each provider implements only the capabilities it really has (`KeyStore`, `RootWrap`, `Signer`), and the tests are written per capability.
