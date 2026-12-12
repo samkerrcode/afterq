@@ -75,7 +75,8 @@ pub struct FixedHeader {
 }
 
 impl FixedHeader {
-    /// A fixed header with no flags set.
+    /// A fixed header with no flags set. `chunk_log2` is not checked here (test code builds
+    /// out-of-range headers on purpose); [`Header::parse`] enforces R4.
     pub const fn new(
         profile: ProfileId,
         chunk_log2: u8,
@@ -100,9 +101,13 @@ impl FixedHeader {
         out
     }
 
-    /// The chunk size in plaintext bytes.
-    pub const fn chunk_size(&self) -> usize {
-        1 << self.chunk_log2
+    /// The chunk size in plaintext bytes, or `None` if `chunk_log2` is outside the range
+    /// SPEC.md allows (R4: 10 ..= 20).
+    pub const fn chunk_size(&self) -> Option<usize> {
+        if self.chunk_log2 < CHUNK_LOG2_MIN || self.chunk_log2 > CHUNK_LOG2_MAX {
+            return None;
+        }
+        Some(1 << self.chunk_log2)
     }
 }
 
@@ -796,6 +801,16 @@ mod tests {
         for cut in 0..good.len() {
             assert!(Header::parse_detached(&good[..cut]).is_err(), "{cut}");
             assert!(Header::parse(&good[..cut]).is_err(), "{cut}");
+        }
+    }
+
+    #[test]
+    fn chunk_size_is_checked() {
+        let f = |log2| FixedHeader::new(ProfileId::from_u16(1), log2, [0; 24]).chunk_size();
+        assert_eq!(f(10), Some(1024));
+        assert_eq!(f(20), Some(1 << 20));
+        for bad in [0, 9, 21, 64, 255] {
+            assert_eq!(f(bad), None, "{bad}");
         }
     }
 }

@@ -19,6 +19,10 @@ rustcrypto = ["dep:afterq-backend-rustcrypto"]
 # Phase 3. Declared now so the selection rule is in place; enabling one is a build error.
 libcrux = []
 aws-lc-rs = []
+# Not a backend. Exposes HPKE key-schedule internals (`afterq::hpke::key_schedule` from a
+# shared secret, and the key, base-nonce and exporter-secret getters) for the known-answer
+# harness, which enables it. Never enable it in an application.
+test-support = []
 
 [dependencies]
 afterq-core = { workspace = true, features = ["alloc"] }

@@ -3,6 +3,10 @@
 //! > **Low level, not covered by any stability promise.** Use [`seal`](crate::seal) and
 //! > [`open`](crate::open). This module is public so that the known-answer harness can run
 //! > the published HPKE vectors against the exact code the envelope uses.
+//! >
+//! > The raw key schedule ([`key_schedule`], from a shared secret) and the getters for its
+//! > key, base nonce and exporter secret exist only with the `test-support` feature, which
+//! > the known-answer harness enables. Never enable it in an application.
 //!
 //! Implemented once, here, from the RFC: the labelled KDF functions (§4), the base-mode key
 //! schedule (§5.1), the encryption context with its sequence number (§5.2), the secret
@@ -21,7 +25,7 @@
 //!
 //! Deterministic encapsulation is not available here. The known-answer harness obtains
 //! `(enc, shared_secret)` from `afterq_core::hazmat` itself and passes the shared secret to
-//! [`key_schedule`].
+//! `key_schedule` (feature `test-support`).
 //!
 //! [RFC 9180]: https://www.rfc-editor.org/rfc/rfc9180
 
@@ -100,10 +104,15 @@ fn labeled_expand(
 /// direction only, because both share the key and nonce sequence.
 pub struct KeySchedule<'b> {
     kdf: &'b dyn DynKdf,
+    /// The longest export: `L` is a `u16` in `LabeledExpand`, and at most the KDF's
+    /// maximum output.
+    max_export_len: usize,
     aead: &'static AeadInfo,
     aead_key: Box<dyn DynAeadKey>,
+    /// A second copy of the AEAD key, kept only for the known-answer getter.
+    #[cfg(any(test, feature = "test-support"))]
     key: SecretVec,
-    base_nonce: Vec<u8>,
+    base_nonce: SecretVec,
     exporter_secret: SecretVec,
     suite_id: [u8; 10],
 }
@@ -116,13 +125,28 @@ impl fmt::Debug for KeySchedule<'_> {
     }
 }
 
-/// Runs the base-mode key schedule of RFC 9180 §5.1 (`psk` and `psk_id` empty).
+/// Runs the base-mode key schedule of RFC 9180 §5.1 (`psk` and `psk_id` empty) from a
+/// shared secret. For known-answer tests only (feature `test-support`); applications use
+/// the `Setup` functions, which encapsulate or decapsulate first.
 ///
 /// `kem_hpke_id` is the KEM's HPKE codepoint (it enters `suite_id` only); `kdf` and `aead`
 /// are registry identifiers whose HPKE codepoints come from the registry. Fails with
 /// [`Error::UnknownAlgorithm`] if either is unregistered or has no HPKE codepoint, with
 /// [`Error::Unsupported`] for a one-stage KDF or one the backend does not serve.
+#[cfg(feature = "test-support")]
 pub fn key_schedule<'b>(
+    backend: &'b dyn Backend,
+    kem_hpke_id: u16,
+    kdf: KdfId,
+    aead: AeadId,
+    shared_secret: &[u8],
+    info: &[u8],
+) -> Result<KeySchedule<'b>> {
+    run_key_schedule(backend, kem_hpke_id, kdf, aead, shared_secret, info)
+}
+
+/// The key schedule of RFC 9180 §5.1; see `key_schedule`.
+pub(crate) fn run_key_schedule<'b>(
     backend: &'b dyn Backend,
     kem_hpke_id: u16,
     kdf: KdfId,
@@ -167,14 +191,14 @@ pub fn key_schedule<'b>(
         &context,
         key.expose_secret_mut(),
     )?;
-    let mut base_nonce = vec![0; aead_info.nonce_len];
+    let mut base_nonce = SecretVec::zeroed(aead_info.nonce_len);
     labeled_expand(
         kdf_impl,
         &suite_id,
         secret.expose_secret(),
         b"base_nonce",
         &context,
-        &mut base_nonce,
+        base_nonce.expose_secret_mut(),
     )?;
     let mut exporter_secret = SecretVec::zeroed(nh);
     labeled_expand(
@@ -188,8 +212,10 @@ pub fn key_schedule<'b>(
     let aead_key = aead_impl.new_key(key.expose_secret())?;
     Ok(KeySchedule {
         kdf: kdf_impl,
+        max_export_len: kdf_info.max_output_len.min(usize::from(u16::MAX)),
         aead: aead_info,
         aead_key,
+        #[cfg(any(test, feature = "test-support"))]
         key,
         base_nonce,
         exporter_secret,
@@ -197,22 +223,25 @@ pub fn key_schedule<'b>(
     })
 }
 
-impl<'b> KeySchedule<'b> {
-    /// The AEAD key (for known-answer tests).
+#[cfg(any(test, feature = "test-support"))]
+impl KeySchedule<'_> {
+    /// The AEAD key (known-answer tests only; feature `test-support`).
     pub fn key(&self) -> &SecretVec {
         &self.key
     }
 
-    /// The base nonce (for known-answer tests).
+    /// The base nonce (known-answer tests only; feature `test-support`).
     pub fn base_nonce(&self) -> &[u8] {
-        &self.base_nonce
+        self.base_nonce.expose_secret()
     }
 
-    /// The exporter secret (for known-answer tests).
+    /// The exporter secret (known-answer tests only; feature `test-support`).
     pub fn exporter_secret(&self) -> &SecretVec {
         &self.exporter_secret
     }
+}
 
+impl<'b> KeySchedule<'b> {
     /// The sender's context.
     pub fn into_sender(self) -> SenderContext<'b> {
         SenderContext(Context::new(self))
@@ -236,11 +265,12 @@ impl<'b> Context<'b> {
     }
 
     /// `ComputeNonce(seq)`: the base nonce XOR the big-endian sequence number.
-    fn nonce(&self) -> Vec<u8> {
-        let mut nonce = self.schedule.base_nonce.clone();
+    fn nonce(&self) -> SecretVec {
+        let mut nonce = SecretVec::new(self.schedule.base_nonce.expose_secret().to_vec());
         let seq = self.seq.to_be_bytes();
-        let offset = nonce.len() - seq.len();
-        for (n, s) in nonce[offset..].iter_mut().zip(seq) {
+        let bytes = nonce.expose_secret_mut();
+        let offset = bytes.len() - seq.len();
+        for (n, s) in bytes[offset..].iter_mut().zip(seq) {
             *n ^= s;
         }
         nonce
@@ -262,6 +292,10 @@ impl<'b> Context<'b> {
 
     fn export(&self, exporter_context: &[u8], len: usize) -> Result<SecretVec> {
         let s = &self.schedule;
+        // Checked before allocating: `len` is the caller's argument.
+        if len > s.max_export_len {
+            return Err(Error::InvalidLength);
+        }
         let mut out = SecretVec::zeroed(len);
         labeled_expand(
             s.kdf,
@@ -290,12 +324,13 @@ impl SenderContext<'_> {
         self.0
             .schedule
             .aead_key
-            .seal_in_place(&nonce, aad, body, tag)?;
+            .seal_in_place(nonce.expose_secret(), aad, body, tag)?;
         self.0.increment()?;
         Ok(out)
     }
 
-    /// `Context.Export(exporter_context, L)` (§5.3).
+    /// `Context.Export(exporter_context, L)` (§5.3). `len` above the KDF's maximum output
+    /// (or 65535) is [`Error::InvalidLength`], before anything is allocated.
     pub fn export(&self, exporter_context: &[u8], len: usize) -> Result<SecretVec> {
         self.0.export(exporter_context, len)
     }
@@ -320,12 +355,13 @@ impl ReceiverContext<'_> {
         self.0
             .schedule
             .aead_key
-            .open_in_place(&nonce, aad, &mut out, tag)?;
+            .open_in_place(nonce.expose_secret(), aad, &mut out, tag)?;
         self.0.increment()?;
         Ok(out)
     }
 
-    /// `Context.Export(exporter_context, L)` (§5.3).
+    /// `Context.Export(exporter_context, L)` (§5.3). `len` above the KDF's maximum output
+    /// (or 65535) is [`Error::InvalidLength`], before anything is allocated.
     pub fn export(&self, exporter_context: &[u8], len: usize) -> Result<SecretVec> {
         self.0.export(exporter_context, len)
     }
@@ -338,7 +374,7 @@ pub(crate) fn setup_sender_with<'b>(
     shared_secret: &SharedSecret,
     info: &[u8],
 ) -> Result<SenderContext<'b>> {
-    key_schedule(
+    run_key_schedule(
         backend,
         kem_hpke_id(suite.kem)?,
         suite.kdf,
@@ -380,7 +416,7 @@ pub fn setup_base_receiver<'b>(
         return Err(Error::InvalidLength);
     }
     let shared_secret = key.decapsulate(enc)?;
-    key_schedule(
+    run_key_schedule(
         backend,
         kem_hpke_id(suite.kem)?,
         suite.kdf,
@@ -459,7 +495,7 @@ mod tests {
     fn contexts_sequence_and_export() {
         let b = backend();
         let ss = [7u8; 32];
-        let mut s = key_schedule(
+        let mut s = run_key_schedule(
             b,
             0x647A,
             KdfId::HKDF_SHA256,
@@ -469,7 +505,7 @@ mod tests {
         )
         .unwrap()
         .into_sender();
-        let mut r = key_schedule(
+        let mut r = run_key_schedule(
             b,
             0x647A,
             KdfId::HKDF_SHA256,
@@ -487,13 +523,24 @@ mod tests {
         assert_eq!(r.open(b"a", &c0).unwrap(), b"m0");
         assert_eq!(r.open(b"a", &c1).unwrap(), b"m1");
         assert_eq!(s.export(b"x", 42).unwrap(), r.export(b"x", 42).unwrap());
+        // Export lengths: HKDF-SHA256 gives at most 255 * 32 bytes; longer requests, and
+        // ones a u16 cannot encode, fail before any allocation.
+        assert_eq!(s.export(b"x", 255 * 32).unwrap().len(), 255 * 32);
+        assert_eq!(
+            s.export(b"x", 255 * 32 + 1).unwrap_err(),
+            Error::InvalidLength
+        );
+        assert_eq!(
+            s.export(b"x", usize::MAX).unwrap_err(),
+            Error::InvalidLength
+        );
     }
 
     #[test]
     fn algorithms_without_hpke_codepoints_or_two_stage_kdfs_are_refused() {
         let b = backend();
         assert_eq!(
-            key_schedule(
+            run_key_schedule(
                 b,
                 1,
                 KdfId::HKDF_SHA256,
@@ -505,7 +552,7 @@ mod tests {
             Error::UnknownAlgorithm
         );
         assert_eq!(
-            key_schedule(
+            run_key_schedule(
                 b,
                 1,
                 KdfId::from_u16(0x2A2A),

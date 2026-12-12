@@ -163,14 +163,14 @@ Full list with requirements: [ROADMAP.md › Use cases](ROADMAP.md#use-cases).
 
 ## Roadmap
 
-**Current status: Phase 1 built; waiting for the independent review of the transcript (gate G1).** The plan and task checklists are in [ROADMAP.md](ROADMAP.md).
+**Current status: Phase 1 done; the `PQE1` format is provisional.** The transcript passed an AI review (gate G1a, [record](docs/reviews/g1a.md)); expert review (G1b) is open and wanted, so the format may still change. Phase 2 is next. The plan and task checklists are in [ROADMAP.md](ROADMAP.md).
 
 Every phase ends with a demo that runs from a clean clone, with no cloud accounts or secrets. External services run as local Docker emulators.
 
 | Phase | Status | What gets built | Demo |
 |---|---|---|---|
 | **0** | ✅ Done | Workspace, primitive traits, algorithm registry, RustCrypto backend, known-answer tests | KEM round-trip example and first benchmarks |
-| **1** | 🔍 **In review** | Wire-format spec, threat model, one-shot `seal` / `open` | `hello_seal` example and golden test vectors |
+| **1** | ✅ Done (format provisional) | Wire-format spec, threat model, one-shot `seal` / `open` | `hello_seal` example and golden test vectors |
 | **2** | Planned | Streaming, multiple recipients, minimal CLI | Archive encryption (U1), team sharing (U2), tamper detection (U3), queue messages (U11) |
 | **MVP** | | **`afterq` 0.1 on crates.io: library + CLI** | |
 | **3** | Planned | libcrux, aws-lc-rs and `no_std` backends | Backend conformance matrix; embedded device under QEMU (U8) |

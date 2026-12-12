@@ -197,6 +197,25 @@ fn transcript(b: &dyn DerandBackend, v: &Json) -> Check {
         .compute(&mac_key, &[&header_bytes[..split]], &mut tag)
         .map_err(op("mac"))?;
     eq("header_mac", &tag, &header_bytes[split..])?;
+    // header_mac as a decoy DEK would give it: the same derivation from another DEK.
+    let tag_under = |other_dek: &[u8]| -> Result<Vec<u8>, String> {
+        let mut prk = vec![0; prk_len];
+        kdf.extract(&payload_nonce, &[other_dek], &mut prk)
+            .map_err(op("extract"))?;
+        let mut mac_key = vec![0; mac_info.key_len];
+        kdf.expand(
+            &prk,
+            &[&info(LABEL_HEADER_MAC_KEY, fixed, &context)?],
+            &mut mac_key,
+        )
+        .map_err(op("expand"))?;
+        let mut tag = vec![0; mac_info.tag_len];
+        b.mac(profile.mac)
+            .map_err(op("mac"))?
+            .compute(&mac_key, &[&header_bytes[..split]], &mut tag)
+            .map_err(op("mac"))?;
+        Ok(tag)
+    };
 
     // The DEK wrap: HPKE base mode, info = u8(13) ‖ "PQE1 dek wrap" ‖ fixed header,
     // aad = kem_id ‖ kdf_id ‖ aead_id ‖ key_id.
@@ -236,11 +255,22 @@ fn transcript(b: &dyn DerandBackend, v: &Json) -> Check {
         )
         .map_err(op("hpke key schedule"))?;
         let unwrapped = ks.into_receiver().open(&aad, stanza.wrapped_dek);
-        match (e.bool_field("stanza_tampered")?, unwrapped) {
-            (false, Ok(unwrapped)) => eq("unwrapped dek", &unwrapped, &dek)?,
-            (false, Err(e)) => return Err(format!("dek unwrap failed: {e}")),
-            (true, Ok(_)) => return Err("a tampered stanza unwrapped".into()),
-            (true, Err(_)) => {}
+        let decoy = match e.get("decoy_dek") {
+            Some(_) => Some(e.hex_field("decoy_dek")?),
+            None => None,
+        };
+        match (e.bool_field("stanza_tampered")?, decoy, unwrapped) {
+            (false, None, Ok(unwrapped)) => eq("unwrapped dek", &unwrapped, &dek)?,
+            // A decoy stanza unwraps to its own DEK, and header_mac must then fail.
+            (false, Some(decoy), Ok(unwrapped)) => {
+                eq("unwrapped decoy dek", &unwrapped, &decoy)?;
+                if decoy == dek || tag_under(&decoy)? == header_bytes[split..] {
+                    return Err("header_mac verifies under the decoy dek".into());
+                }
+            }
+            (false, _, Err(e)) => return Err(format!("dek unwrap failed: {e}")),
+            (true, _, Ok(_)) => return Err("a tampered stanza unwrapped".into()),
+            (true, _, Err(_)) => {}
         }
     }
 

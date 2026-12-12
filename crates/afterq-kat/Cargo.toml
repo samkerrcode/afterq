@@ -19,7 +19,7 @@ afterq-core = { workspace = true, features = ["alloc"] }
 afterq-backend-rustcrypto = { workspace = true, optional = true, features = ["alloc"] }
 # L1, for the HPKE, golden-vector and fuzz runners. Selecting its backend independently is
 # Phase 3 work; today it uses its default, the same `rustcrypto` backend.
-afterq.workspace = true
+afterq = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

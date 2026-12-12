@@ -18,7 +18,7 @@ This file does **not** repeat plans or design. Read the source document instead,
 
 ## How to work in this repo
 
-- **Find the current task:** the earliest phase in ROADMAP.md that has unticked boxes. Tick boxes as tasks are finished. Don't start later-phase work unless asked.
+- **Find the current task:** the earliest phase in ROADMAP.md that has unticked boxes, ignoring boxes marked **non-blocking** (expert sign-offs tracked as `expert-review` issues). Tick boxes as tasks are finished. Don't start later-phase work unless asked.
 - **Decisions come before the code that depends on them.** Check the phase's decisions and gate in ROADMAP.md first. If a decision is unrecorded, record the proposed answer (or ask, for ones marked Review) before writing that code. Don't decide a later phase's question early.
 - **Design changes:** edit DESIGN.md (or SPEC.md, once it exists), and the roadmap if the plan changes. If code and docs disagree, raise it; don't silently pick one.
 - **Adding or changing an algorithm:** follow the "Algorithm track" checklist in ROADMAP.md.
@@ -68,7 +68,7 @@ cargo deny check                              # advisories, licenses, sources (d
 | `cargo xtask targets` | `no_std` build for `thumbv7em-none-eabihf`, WASM build for `wasm32-unknown-unknown` |
 | `cargo xtask ci [--strict]` | Everything CI runs; missing targets/toolchains/tools are skipped unless `--strict` |
 
-Backends: `afterq` has exactly one backend feature. `rustcrypto` is the default; select another with `--no-default-features --features <name>`. `libcrux` and `aws-lc-rs` exist but deliberately fail to build until Phase 3. Never use `--all-features`.
+Backends: `afterq` has exactly one backend feature. `rustcrypto` is the default; select another with `--no-default-features --features <name>`. `libcrux` and `aws-lc-rs` exist but deliberately fail to build until Phase 3. Never use `--all-features`. `afterq`'s `test-support` feature is not a backend: it exposes HPKE key-schedule internals to `afterq-kat`, which enables it, and must never be enabled by applications.
 
 Demos: `cargo run --release --example kem_roundtrip` and `cargo run --release --example hello_seal`, or `just demo-kem-roundtrip` and `just demo-hello-seal` (`just --list` shows the aliases; `just` is optional).
 

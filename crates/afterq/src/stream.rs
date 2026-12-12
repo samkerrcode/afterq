@@ -64,6 +64,23 @@ impl ChunkCounter {
         }
     }
 
+    /// Whether `chunks` more chunks holding `bytes` plaintext bytes in all stay within the
+    /// limits. The one-shot opener asks this of the whole payload before it reserves memory.
+    fn fits(&self, chunks: usize, bytes: usize) -> bool {
+        let (Ok(chunks), Ok(bytes)) = (u64::try_from(chunks), u64::try_from(bytes)) else {
+            return false;
+        };
+        let chunks_ok = self
+            .next
+            .checked_add(chunks)
+            .is_some_and(|end| end <= MAX_CHUNKS);
+        let bytes_ok = self
+            .bytes
+            .checked_add(bytes)
+            .is_some_and(|total| self.limit.is_none_or(|limit| total <= limit));
+        chunks_ok && bytes_ok
+    }
+
     /// Accounts for one more chunk of `len` plaintext bytes and returns its counter value,
     /// or `None` if that would pass a limit.
     fn take(&mut self, len: usize) -> Option<u32> {
@@ -179,8 +196,33 @@ pub(crate) fn layout(len: usize, params: &ChunkParams) -> Result<Layout> {
     })
 }
 
+/// The checks the one-shot opener makes on the payload length alone, before it reserves
+/// any memory: the split (R23) and both limits of R25 for the whole payload. Returns the
+/// layout and the plaintext length, which is never more than the payload length.
+pub(crate) fn open_plan(
+    len: usize,
+    params: &ChunkParams,
+    counter: &ChunkCounter,
+) -> Result<(Layout, usize)> {
+    let layout = layout(len, params)?;
+    let plaintext_len = layout
+        .chunks
+        .checked_mul(params.tag_len)
+        .and_then(|tags| len.checked_sub(tags))
+        .ok_or(Error::Crypto)?;
+    if !counter.fits(layout.chunks, plaintext_len) {
+        return Err(Error::Crypto);
+    }
+    Ok((layout, plaintext_len))
+}
+
 /// Opens a complete payload. Every failure is [`Error::Crypto`] and leaves no plaintext
 /// behind (R23–R25).
+///
+/// The payload is a slice the caller already holds, so the one allocation (the plaintext)
+/// is smaller than the input. It is made only after [`open_plan`] has checked the length
+/// against R23 and R25, and fallibly: a failed reservation is [`Error::Crypto`], not an
+/// abort, which matters on `no_std` targets.
 pub(crate) fn open_payload(
     key: &dyn DynAeadKey,
     prefix: &[u8],
@@ -189,10 +231,11 @@ pub(crate) fn open_payload(
     mut counter: ChunkCounter,
     payload: &[u8],
 ) -> Result<Vec<u8>> {
-    let layout = layout(payload.len(), params)?;
+    let (layout, plaintext_len) = open_plan(payload.len(), params, &counter)?;
     let full = params.chunk_ct_len();
-    let plaintext_len = payload.len() - layout.chunks * params.tag_len;
-    let mut out = Vec::with_capacity(plaintext_len);
+    let mut out = Vec::new();
+    out.try_reserve_exact(plaintext_len)
+        .map_err(|_| Error::Crypto)?;
     let mut nonce = alloc::vec![0; params.nonce_len];
     for index in 0..layout.chunks {
         let last = index + 1 == layout.chunks;
@@ -219,8 +262,13 @@ pub(crate) fn open_payload(
 /// The reader of SPEC.md › Final-chunk framing for input that arrives in pieces and cannot
 /// be seeked: it holds back one full chunk plus the declared trailer length plus one byte,
 /// so it knows a chunk is not the last before it decrypts it, and finds the trailer at end
-/// of input. Phase 2's streaming `Opener` is built on it; in Phase 1 it demonstrates the
-/// framing decision (D1.5) in tests.
+/// of input. In Phase 1 it demonstrates the framing decision (D1.5) in tests.
+///
+/// **A test prototype: it does not keep the memory bound of SPEC.md § 4.2.** `push` copies
+/// all of its input, copies the remaining tail once per chunk it splits off (quadratic in
+/// the chunk count for one large push) and returns every frame at once. Phase 2 replaces it
+/// with an incremental reader with bounded lookahead before the streaming `Opener` is built
+/// on it (ROADMAP › Phase 2, G1a finding 2). The split it computes is the normative one.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct Framer {
     chunk_ct_len: usize,
@@ -465,6 +513,45 @@ mod tests {
             open_payload(&*k, &prefix, &FIXED, &p, over, &out).unwrap_err(),
             Error::Crypto
         );
+    }
+
+    /// The one-shot opener checks R25 for the whole payload from its length alone, before
+    /// it reserves memory. Synthetic lengths: nothing of this size is allocated.
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn open_plan_checks_limits_before_allocating() {
+        let usize_of = |n: u64| usize::try_from(n).unwrap();
+        // AES-256-GCM, 1 KiB chunks: the byte limit.
+        let p = params(10, AeadId::AES_256_GCM);
+        let fresh = ChunkCounter::new(&p);
+        let limit = usize_of(p.usage_limit_bytes.unwrap());
+        let at_limit = limit.div_ceil(1024) * 16 + limit;
+        let (layout, pt_len) = open_plan(at_limit, &p, &fresh).unwrap();
+        assert_eq!(pt_len, limit);
+        assert_eq!(layout.chunks, limit / 1024);
+        let over = at_limit + 1024 + 16;
+        assert_eq!(open_plan(over, &p, &fresh).unwrap_err(), Error::Crypto);
+        // A counter that has already used part of the budget leaves less for the rest.
+        let used = ChunkCounter::starting_at(&p, 0, 1);
+        assert_eq!(open_plan(at_limit, &p, &used).unwrap_err(), Error::Crypto);
+
+        // ChaCha20-Poly1305, 1 KiB chunks: only the 2^32 chunk counter.
+        let p = params(10, AeadId::CHACHA20_POLY1305);
+        let fresh = ChunkCounter::new(&p);
+        let max = usize_of(MAX_CHUNKS) * p.chunk_ct_len();
+        assert_eq!(
+            open_plan(max, &p, &fresh).unwrap().0.chunks,
+            usize_of(MAX_CHUNKS)
+        );
+        assert_eq!(open_plan(max + 17, &p, &fresh).unwrap_err(), Error::Crypto);
+        let late = ChunkCounter::starting_at(&p, MAX_CHUNKS - 1, 0);
+        assert_eq!(open_plan(2 * 1040, &p, &late).unwrap_err(), Error::Crypto);
+        assert!(open_plan(1040, &p, &late).is_ok());
+        // The plaintext is never longer than the payload.
+        for len in [16, 17, 1040, 1057, 5000] {
+            let (_, pt_len) = open_plan(len, &p, &fresh).unwrap();
+            assert!(pt_len < len);
+        }
     }
 
     /// The non-seeking reader reaches the same split as the length-based one, with and

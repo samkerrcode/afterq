@@ -15,7 +15,7 @@ use afterq_core::{Error, KdfId, Result, SharedSecret, StanzaType, Status, Suite}
 
 use crate::format::{
     self, CHUNK_LOG2_DEFAULT, DEK_LEN, FIXED_HEADER_LEN, FixedHeader, Header, HpkeStanza,
-    MAX_CONTEXT_LEN, MAX_HEADER_LEN, PAYLOAD_NONCE_LEN, RawExtension, RawStanza,
+    MAX_CONTEXT_LEN, MAX_HEADER_LEN, NONCE_SUFFIX_LEN, PAYLOAD_NONCE_LEN, RawExtension, RawStanza,
 };
 use crate::hpke;
 use crate::keys::{PublicKey, SecretKey};
@@ -131,8 +131,17 @@ pub(crate) fn chunk_params(profile: &PayloadProfile, chunk_log2: u8) -> Result<C
     })
 }
 
-/// R18, backend part: the profile's KDF, AEAD and MAC are all served.
+/// R18, backend part: the profile's KDF, AEAD and MAC are all served, and SPEC.md v0
+/// defines a key schedule for them: a two-stage KDF, and an AEAD nonce long enough for a
+/// prefix before the 5-byte counter and flag. Checked on public data, so nothing after the
+/// first unwrap can fail for a reason that is not secret.
 fn check_profile_served(backend: &dyn Backend, profile: &PayloadProfile) -> Result<()> {
+    let kdf = profile.kdf.info().ok_or(Error::UnknownAlgorithm)?;
+    let aead = profile.aead.info().ok_or(Error::UnknownAlgorithm)?;
+    profile.mac.info().ok_or(Error::UnknownAlgorithm)?;
+    if !matches!(kdf.shape, KdfShape::TwoStage { .. }) || aead.nonce_len <= NONCE_SUFFIX_LEN {
+        return Err(Error::Unsupported);
+    }
     backend.kdf(profile.kdf)?;
     backend.aead(profile.aead)?;
     backend.mac(profile.mac)?;
@@ -290,7 +299,10 @@ pub(crate) fn seal_into(
 /// * `recipients` must hold exactly one key in this release (several arrive in Phase 2):
 ///   none is [`Error::InvalidLength`], more than one [`Error::Unsupported`]. The stanza
 ///   uses the recipient key's own KEM and the suite's HPKE KDF and AEAD; the payload uses
-///   the suite's profile.
+///   the suite's profile. **A suite does not constrain the recipient's KEM in this
+///   release:** sealing under [`Suite::Cnsa2`] to an X-Wing key succeeds, so the object has
+///   the CNSA 2.0 profile but not an ML-KEM-1024 wrap. Whether a suite restricts its
+///   recipients is decision D2.6 (Phase 2).
 /// * `context` is application data the opener must supply byte for byte, such as a tenant,
 ///   an object ID and a purpose, at most [`MAX_CONTEXT_LEN`](crate::format::MAX_CONTEXT_LEN)
 ///   bytes. It is not stored in the envelope. The empty context is a value of its own.
@@ -458,6 +470,9 @@ fn candidate_suite(
 }
 
 /// DESIGN.md › Opening, steps 2–5, on a header that passed R1–R16.
+///
+/// The order is that of SPEC.md › Opening: R17, R18, then R19 and R21 over all the
+/// stanzas that name the key, then R20 and R22 for each candidate in stanza order.
 fn open_parsed(
     backend: &dyn Backend,
     key: &SecretKey,
@@ -470,12 +485,14 @@ fn open_parsed(
     if header.trailer().is_some() {
         return Err(Error::UnknownAlgorithm);
     }
-    // R18: the backend serves the profile, and policy allows it.
+    // R18: the backend serves the profile, v0 has a key schedule for it, and policy allows
+    // it. Everything the payload step needs from the profile is settled here, in public.
     let profile = header.profile();
     check_profile_served(backend, profile)?;
     if profile.status() > policy.minimum_status {
         return Err(Error::Policy);
     }
+    let params = chunk_params(profile, header.fixed().chunk_log2)?;
     // R19: stanzas addressed to this key, by the public key ID and KEM.
     let mut candidates = header
         .stanzas()
@@ -486,7 +503,8 @@ fn open_parsed(
     if candidates.peek().is_none() {
         return Err(Error::NoRecipient);
     }
-    // R21: the work a header may ask for is bounded before any is done.
+    // R21: the work a header may ask for is bounded before any is done, so it is checked
+    // over every candidate before R20 looks at any one of them.
     if candidates.clone().count() > policy.max_unwrap_attempts {
         return Err(Error::Policy);
     }
@@ -505,40 +523,17 @@ fn open_parsed(
             }
         };
         attempted = true;
-        // R22: unwrap the DEK, derive the subkeys, verify header_mac. A failure at any of
-        // these steps moves on to the next candidate and is never reported on its own.
-        let Ok(dek) = hpke::open_base(
-            backend,
-            suite,
-            key.handle(),
-            stanza.enc,
-            &info,
-            stanza.metadata,
-            stanza.wrapped_dek,
-        ) else {
+        // R22: a failure here moves on to the next candidate and is never reported on
+        // its own.
+        let Some(subkeys) = unwrap_and_verify(backend, key, context, header, suite, &stanza, &info)
+        else {
             continue;
         };
-        let dek = SecretVec::new(dek);
-        if dek.len() != DEK_LEN {
-            continue;
-        }
-        let subkeys = schedule::derive(backend, profile, dek.expose_secret(), fixed, context)?;
-        if schedule::verify_header_mac(
-            backend,
-            profile,
-            subkeys.mac_key.expose_secret(),
-            header.mac_input(),
-            header.mac(),
-        )
-        .is_err()
-        {
-            continue;
-        }
-        // Only now is any payload byte decrypted (R23–R25).
-        let params = chunk_params(profile, header.fixed().chunk_log2)?;
+        // Only now is any payload byte decrypted (R23–R25). Every failure is `Crypto`.
         let aead_key = backend
-            .aead(profile.aead)?
-            .new_key(subkeys.payload_key.expose_secret())?;
+            .aead(profile.aead)
+            .and_then(|aead| aead.new_key(subkeys.payload_key.expose_secret()))
+            .map_err(|_| Error::Crypto)?;
         return stream::open_payload(
             &*aead_key,
             subkeys.nonce_prefix.expose_secret(),
@@ -546,13 +541,60 @@ fn open_parsed(
             &params,
             ChunkCounter::new(&params),
             payload,
-        );
+        )
+        .map_err(|_| Error::Crypto);
     }
     if attempted {
         Err(Error::Crypto)
     } else {
         Err(public_error.unwrap_or(Error::Crypto))
     }
+}
+
+/// R22 for one candidate: unwrap the DEK, derive the subkeys, verify `header_mac`. Returns
+/// the subkeys, or `None` on any failure: no error from a step that has touched the secret
+/// key can reach the caller with its own value.
+fn unwrap_and_verify(
+    backend: &dyn Backend,
+    key: &SecretKey,
+    context: &[u8],
+    header: &Header<'_>,
+    suite: hpke::Suite,
+    stanza: &HpkeStanza<'_>,
+    info: &[u8],
+) -> Option<Subkeys> {
+    let dek = hpke::open_base(
+        backend,
+        suite,
+        key.handle(),
+        stanza.enc,
+        info,
+        stanza.metadata,
+        stanza.wrapped_dek,
+    )
+    .ok()?;
+    let dek = SecretVec::new(dek);
+    if dek.len() != DEK_LEN {
+        return None;
+    }
+    let profile = header.profile();
+    let subkeys = schedule::derive(
+        backend,
+        profile,
+        dek.expose_secret(),
+        header.fixed_bytes(),
+        context,
+    )
+    .ok()?;
+    schedule::verify_header_mac(
+        backend,
+        profile,
+        subkeys.mac_key.expose_secret(),
+        header.mac_input(),
+        header.mac(),
+    )
+    .ok()?;
+    Some(subkeys)
 }
 
 #[cfg(test)]

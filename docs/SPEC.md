@@ -1,9 +1,10 @@
 # `PQE1` wire format, v0
 
 > **Status: provisional.** This is the first version of the specification (ROADMAP Phase 1).
-> The transcript (§ 6) is our own composition of standard parts and is **awaiting
-> independent review** (decisions D1.3–D1.5, gate G1). Until that review is recorded, the
-> format and its golden vectors may change. AfterQ is experimental and unaudited: don't use
+> The transcript (§ 6) is our own composition of standard parts. It has passed an AI review
+> (gate G1a, 2026-12-11, [record](reviews/g1a.md)) and is **awaiting expert review** (G1b;
+> decisions D1.3–D1.5). Until that review is recorded, the format, its registry assignments
+> and its golden vectors may change. AfterQ is experimental and unaudited: don't use
 > it to protect real data.
 
 This document is authoritative for bytes. [DESIGN.md](DESIGN.md) explains why the format
@@ -203,6 +204,11 @@ The positive rows are golden vectors `chunks-1024/plaintext-{0,100,1024,1025,204
 row is `r23-empty-chunk-after-full`. Unit tests run the same examples through the
 non-seeking reader with trailers of 0, 1, 48 and 3309 bytes.
 
+The Phase 1 implementation of this reader is a test prototype: it reaches the split above but
+does **not** yet keep the `F + T + 1` bound (it copies its input and returns all chunks at
+once). The bounded reader is the first streaming task of Phase 2. The one-shot `open`, which
+has the whole payload, does not use it.
+
 ### 4.3 What the payload rules give
 
 Reordering, dropping, duplicating or truncating chunks changes a nonce and fails
@@ -257,8 +263,9 @@ is a non-goal ([THREAT_MODEL.md](THREAT_MODEL.md)).
 This section is meant to be read on its own by a reviewer who has not read the rest of the
 project. It fixes every input to every key derivation, MAC and HPKE call, and states what the
 composition is claimed to give. It records decisions D1.3 (transcript and commitment claim),
-D1.4 (caller context) and, with § 4.2, D1.5 (final-chunk framing). **Status: proposed,
-awaiting independent review.** Reviewer questions are in § 6.8.
+D1.4 (caller context) and, with § 4.2, D1.5 (final-chunk framing). **Status: AI-reviewed
+(G1a, 2026-12-11), which made the commitment claim of § 6.7 computational and scoped it;
+awaiting expert review (G1b).** Reviewer questions are in § 6.8.
 
 ### 6.1 Inputs
 
@@ -355,7 +362,7 @@ last flag make them unique.
 | Confidentiality of the DEK and payload | A passive adversary now, with a quantum computer later | IND-CCA security of HPKE base mode with a post-quantum or hybrid KEM; HKDF as a PRF keyed by the DEK; the AEAD with unique nonces under a fresh key |
 | Integrity of the header | Anyone without the DEK | HMAC under `mac_key`, a PRF output of the DEK; covers every header byte |
 | Integrity of the payload, order and completeness | Anyone without the DEK | STREAM (nOAE): counter and last flag in the nonce; one encoding per plaintext (§ 4.1) |
-| Identity (the object the caller asked for) | A storage adversary swapping complete objects sealed to the same key | Every subkey depends on the context; a mismatch fails `header_mac` before any plaintext. Holds only if the caller's contexts differ between the objects |
+| Identity (the object the caller asked for) | A storage adversary swapping complete objects sealed to the same key | Every subkey depends on the context; a mismatch fails `header_mac` before any plaintext. Holds only if the caller's contexts differ between the objects. It stops existing objects being swapped; it does not authenticate where an object came from: anyone can seal a fresh object to the recipient's public key for the expected context (no sender authentication, below) |
 | Key commitment | A malicious sender who picks every byte, including a different DEK per stanza | See § 6.7 |
 | Version and profile separation | Cross-version or cross-profile confusion | Magic and profile are in the fixed header, which is in every `info`, the HPKE `info_w` and the chunk AAD |
 
@@ -368,27 +375,44 @@ the payload length, and anything a recipient does with the DEK. See
 
 - **Adversary:** a malicious sender who chooses every byte of an object, including the
   profile, the stanzas and a different DEK for each recipient.
-- **Claim:** for one object there are no two different `(DEK, context)` pairs under which
-  `header_mac` verifies. So every reader who gets past `header_mac` derives the same
-  `payload_key` and `nonce_prefix` and sees the same plaintext or the same failure ("invisible
-  salamanders" on non-committing AEADs such as GCM are ruled out).
-- **Argument:** fix the object, so the fixed header and the MAC input are fixed. Two pairs
-  `(DEK₁, ctx₁) ≠ (DEK₂, ctx₂)` that both verify give `MAC(k₁, m) = MAC(k₂, m)` with
-  `kᵢ = Expand(Extract(nonce, DEKᵢ), info(label, fixed, ctxᵢ))`. Either `k₁ = k₂`, a collision of
-  HKDF from `(DEK, context)` to `mac_key` (the `info` encoding is injective), or `k₁ ≠ k₂` with
-  equal tags, a collision of HMAC as a function of its fixed-length key on a fixed message.
-  Both are assumed infeasible for SHA-256 and SHA-384 at the full output length.
+- **Claim (computational):** under the assumptions below, it is computationally infeasible
+  to construct one object for which two different `(DEK, context)` pairs both pass
+  `header_mac`. So any two readers who get past `header_mac` derive the same `payload_key` and
+  `nonce_prefix`, and see the same plaintext or the same failure ("invisible salamanders" on
+  non-committing AEADs such as GCM are ruled out).
+- **Scope: readers who pass `header_mac`.** The claim does not say every recipient can open
+  the object. A malicious sender can always give one recipient a stanza that does not unwrap,
+  or one that wraps a DEK under which `header_mac` fails; that recipient gets `Crypto` while
+  the others open. What is ruled out is two readers *opening* different plaintexts.
+- **Argument:** fix the object, so the fixed header and the MAC input `m` are fixed, and
+  suppose two pairs `(DEK₁, ctx₁) ≠ (DEK₂, ctx₂)` both verify: `MAC(k₁, m) = MAC(k₂, m)` with
+  `kᵢ = Expand(Extract(nonce, DEKᵢ), info(label, fixed, ctxᵢ))`. Either
+  - `k₁ = k₂`: a collision of the map `(DEK, context) ↦ mac_key`. The `info` encoding is
+    injective, so the collision cannot come from an ambiguous encoding; but a fixed-length
+    HKDF output is not injective, so this step needs HKDF (Extract with a salt the sender
+    chose, then Expand) to be collision resistant in `(ikm, info)` for inputs the adversary
+    chooses; or
+  - `k₁ ≠ k₂` with equal tags: a collision of HMAC as a function of its key, on a fixed
+    message the sender chose.
+- **Assumptions:** neither step follows from HKDF and HMAC being PRFs under a random secret
+  key, which is all confidentiality needs. The claim assumes in addition that both are
+  collision resistant in the sense above, for SHA-256 and SHA-384 at the full output length
+  and keys no longer than the hash block. These are assumptions, not results proved here;
+  they are reviewer question 1.
 - **Across profiles:** the profile is in the fixed header and so in the MAC input; one object
   has one profile, one MAC and one label set. The claim must hold for every registered profile,
   and for draft and final IDs of the same algorithm, because both appear in the fixed header.
 - **What it needs from the reader:** `header_mac` is verified before any plaintext is
-  released (R22 before R23–R25).
+  released (R22 before R23–R25), and a candidate whose DEK unwraps but whose `header_mac`
+  fails is skipped, never reported on its own (R22). The golden vector `decoy-dek-first`
+  exercises that branch: it checks the reader's behaviour, not the claim.
 
 ### 6.8 Questions for the reviewer
 
-1. Is the commitment argument of § 6.7 sound, in particular the step from HMAC with
-   fixed-length keys to collision resistance in the key, for HMAC-SHA256 with 32-byte keys
-   and HMAC-SHA384 with 48-byte keys?
+1. Is the commitment argument of § 6.7 sound, and are its two additional assumptions
+   reasonable: HKDF collision resistant in `(ikm, info)` with a sender-chosen salt, and HMAC
+   collision resistant in its key on a sender-chosen message, for HMAC-SHA256 with 32-byte
+   keys and HMAC-SHA384 with 48-byte keys?
 2. Is binding the context only through the key schedule (not through HPKE `info`) the right
    choice, given that a wrong context is then detected after the unwrap rather than at it?
 3. Is the 22-byte `aad_w` (algorithm IDs and `key_id`) preferable to `key_id` alone, or is
@@ -425,7 +449,20 @@ The DEK and every subkey are wiped when sealing ends.
 
 A reader is given the object, the caller's secret key, the caller's context and the
 caller's **open policy** (decision D1.8; DESIGN.md › Opening). None of these come from the
-object. It applies the rules below **in order** and stops at the first that fails.
+object. It stops at the first rule that fails, checking them in this order:
+
+1. R1–R7, in numbered order, on the fixed header and `header_len`.
+2. R8–R15 in **one pass** over the stanza and extension area, in byte order. Each count is
+   checked when it is read (R8, R11), and each stanza or extension as it is read: R9 for its
+   framing, then R10 for an HPKE stanza; R9, then R12, then R13 or R14 for an extension. So a
+   failure in an earlier item wins over one in a later item, whatever their rule numbers.
+   R15 and R16 follow the pass.
+3. R17, R18, R19, then R21, which counts every candidate before any is examined; then, for
+   each candidate in stanza order, R20 and R22.
+4. R23–R25 on the payload, for the candidate that passed R22.
+
+The golden vectors `r13-before-later-r12`, `r14-before-later-r13` and `r21-before-r20` fix this
+order where two rules fail at once.
 
 **Error classes.** R1–R21 are decided on public bytes (the header, the key's public half and
 the policy), before any secret operation, and each says why: `Malformed` (bytes this format
@@ -461,22 +498,24 @@ know), `Unsupported` (known, but not in this build), `Policy` (the caller's poli
 | Rule | Reject when | Error |
 |---|---|---|
 | R17 | A trailer is declared: v0 registers no trailer type | `UnknownAlgorithm` |
-| R18 | The build does not implement the profile's KDF, AEAD or MAC; or the profile's status is worse than the policy's minimum | `Unsupported`; `Policy` |
+| R18 | The build does not implement the profile's KDF, AEAD or MAC, or v0 defines no key schedule for them (a one-stage KDF, or an AEAD nonce of 5 bytes or fewer); or the profile's status is worse than the policy's minimum | `Unsupported`; `Policy` |
 | R19 | No HPKE stanza has the caller key's `key_id` and KEM | `NoRecipient` |
 | R20 | For a stanza that names the caller's key (a candidate): `enc_len` ≠ the KEM's ciphertext length, or `wrapped_len` ≠ `32 + Nt` → `Malformed`; the KDF or AEAD is unregistered or has no HPKE codepoint → `UnknownAlgorithm`; the KDF is not two-stage, or the build lacks the KEM, KDF or AEAD → `Unsupported`; an algorithm's status is worse than the policy's minimum → `Policy`. A candidate that fails is skipped; the first such error is returned only if no candidate gets to R22 | as listed |
-| R21 | More stanzas name the caller's key than the policy's unwrap budget (default 16) | `Policy` |
+| R21 | More stanzas name the caller's key than the policy's unwrap budget (default 16). Checked before R20 (order above) | `Policy` |
 
 ### After the first unwrap (all `Crypto`)
 
 | Rule | Reject when | Error |
 |---|---|---|
-| R22 | No candidate yields, in order: a successful HPKE open of `wrapped_dek`, a 32-byte DEK, and a `header_mac` that verifies under the subkeys from that DEK and the caller's context. Candidates are tried in stanza order; a failure moves to the next | `Crypto` |
+| R22 | No candidate yields, in order: a successful HPKE open of `wrapped_dek`, a 32-byte DEK, and a `header_mac` that verifies under the subkeys from that DEK and the caller's context. Candidates are tried in stanza order; a failure at any step, including inside the key schedule, moves to the next | `Crypto` |
 | R23 | The payload (minus any trailer) does not split into chunks (§ 4.2): shorter than `Nt`, or an empty last chunk after a full chunk | `Crypto` |
 | R24 | A chunk does not authenticate (wrong position, truncation, reordering, changed bytes, trailing bytes) | `Crypto` |
 | R25 | The payload has more than 2^32 chunks, or more plaintext than the AEAD's per-object limit (§ 9) | `Crypto` |
 
 Plaintext is returned only after every chunk has authenticated (one-shot `open`), so no
-partial plaintext is ever released. The streaming API (Phase 2) keeps the same rule order and
+partial plaintext is ever released. The one-shot opener checks R23 and R25 against the
+payload length before it reserves memory for the plaintext, which is never longer than the
+payload it was given. The streaming API (Phase 2) keeps the same rule order and
 adds explicitly provisional output.
 
 Every rule has a golden vector except: R18 `Unsupported` and R20's one-stage-KDF case (no
@@ -555,7 +594,7 @@ Stanza types: `0x0001` HPKE. Extension types: `0x0001` padding, `0x8002` trailer
 writer defaults and do not appear on the wire; their IDs (`0x0001` `Default`, `0x0002`
 `DefaultXChaCha`, `0x0003` `Cnsa2`, `0x0004` `Embedded`) are for key files (D2.2).
 
-These assignments become fixed for `PQE1` when gate G1 passes. Draft algorithms keep their
+These assignments become fixed for `PQE1` when gate G1b (expert review) passes. Draft algorithms keep their
 private-use wire IDs until their specifications are final; a final ID is a new registry
 entry, and the draft ID stays openable (DESIGN.md › Draft tracking).
 
@@ -565,9 +604,9 @@ entry, and the draft ID stays openable (DESIGN.md › Draft tracking).
 |---|---|
 | D1.1 Encoding (Q8, Q9, Q11, Q12) | Fixed-width big-endian lengths (`u16` counts, `u32` lengths); stanzas in writer order, extensions strictly increasing, no duplicates; `magic` is the only version indicator (no `ver` byte) |
 | D1.2 Limits (Q21) | § 9 |
-| D1.3 Transcript and commitment claim (Q3, Q14, Q20) | § 6.2–6.7. **Awaiting review** |
-| D1.4 Caller context (Q18) | In every subkey through `info`, with a `u16` length prefix, at most 4096 bytes; a mismatch fails at `header_mac`; rewrap supplies it. **Awaiting review** |
-| D1.5 Final-chunk framing and trailer (Q19, Q13 framing) | Declared trailer length in a critical extension; § 4.2, § 4.4. **Awaiting review** |
+| D1.3 Transcript and commitment claim (Q3, Q14, Q20) | § 6.2–6.7. AI-reviewed (G1a); **awaiting expert review** (G1b) |
+| D1.4 Caller context (Q18) | In every subkey through `info`, with a `u16` length prefix, at most 4096 bytes; a mismatch fails at `header_mac`; rewrap supplies it. AI-reviewed (G1a); **awaiting expert review** (G1b) |
+| D1.5 Final-chunk framing and trailer (Q19, Q13 framing) | Declared trailer length in a critical extension; § 4.2, § 4.4. AI-reviewed (G1a); **awaiting expert review** (G1b) |
 | D1.6 Rewriter rules (Q22) | Fail on unknown stanzas and non-critical extensions unless the caller chooses drop or keep; § 10 |
 | D1.7 Placement and padding (Q17, format part) | Attached = header ‖ payload, the concatenation of detached; one non-critical `padding` extension; § 2, § 3.4 |
 | D1.10 Q1, Q2, Q4, Q5, Q6 | Confirmed: chunks bind only the fixed header (Q1); a 24-byte `payload_nonce` in the fixed header (Q2); each stanza carries its own HPKE KEM, KDF and AEAD IDs with length-prefixed fields (Q4); `key_id` is opaque to L1 and a public-key fingerprint when standalone (Q5); `Default` and `DefaultXChaCha` are separate suites (Q6) |

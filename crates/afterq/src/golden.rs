@@ -88,6 +88,9 @@ struct Encapsulation {
     shared_secret: Vec<u8>,
     /// The stanza was changed after wrapping on purpose and must not unwrap.
     stanza_tampered: bool,
+    /// The stanza wraps this DEK instead of the object's: it unwraps, and `header_mac`
+    /// then fails under the subkeys derived from it.
+    decoy_dek: Option<Vec<u8>>,
 }
 
 /// An [`Entropy`] that draws from a [`Stream`] and records every encapsulation.
@@ -122,6 +125,7 @@ impl Entropy for Recorder {
             randomness,
             shared_secret: shared_secret.expose_secret().to_vec(),
             stanza_tampered: false,
+            decoy_dek: None,
         });
         Ok((enc, shared_secret))
     }
@@ -198,6 +202,8 @@ struct Opts<'a> {
     flags: u8,
     leading_stanzas: Vec<RawStanza>,
     recipients: Vec<(&'a PublicKey, Option<Tamper>)>,
+    /// The index in `recipients` of a stanza that wraps a different DEK.
+    decoy_dek_for: Option<usize>,
     extensions: Vec<RawExtension>,
     context: Vec<u8>,
     plaintext: Vec<u8>,
@@ -212,6 +218,7 @@ impl<'a> Opts<'a> {
             flags: 0,
             leading_stanzas: Vec::new(),
             recipients: vec![(recipient, None)],
+            decoy_dek_for: None,
             extensions: Vec::new(),
             context: context.to_vec(),
             plaintext: plaintext.to_vec(),
@@ -287,7 +294,10 @@ fn build(label: &str, o: &Opts<'_>) -> Built {
     let fixed = fixed.to_bytes();
     let subkeys = schedule::derive(backend, profile, &dek, &fixed, &o.context).unwrap();
     let mut stanzas = o.leading_stanzas.clone();
-    for (recipient, tamper) in &o.recipients {
+    for (i, (recipient, tamper)) in o.recipients.iter().enumerate() {
+        // A decoy DEK comes from its own stream, so the object's draws are unchanged.
+        let decoy = (o.decoy_dek_for == Some(i))
+            .then(|| Stream::new(&format!("{label} decoy dek {i}")).draw(DEK_LEN));
         let mut stanza = envelope::wrap_dek(
             backend,
             &entropy,
@@ -295,9 +305,17 @@ fn build(label: &str, o: &Opts<'_>) -> Built {
             recipient,
             spec.hpke_kdf,
             spec.hpke_aead,
-            &dek,
+            decoy.as_deref().unwrap_or(&dek),
         )
         .unwrap();
+        if decoy.is_some() {
+            entropy
+                .encapsulations
+                .borrow_mut()
+                .last_mut()
+                .unwrap()
+                .decoy_dek = decoy;
+        }
         if let Some(tamper) = tamper {
             let mut parts = StanzaParts::split(&stanza.body);
             tamper(&mut parts);
@@ -576,6 +594,18 @@ fn vectors(keys: &[NamedKey]) -> Vec<Vector> {
         &b,
         false,
     ));
+    let mut o = Opts::new(Suite::Default, pk(XW1), CONTEXT, PLAINTEXT);
+    o.recipients.push((pk(XW1), None));
+    o.decoy_dek_for = Some(0);
+    let b = build("decoy dek", &o);
+    v.push(positive(
+        "decoy-dek-first",
+        "Two stanzas name the key; the first wraps a different DEK, so it unwraps but \
+         header_mac fails under its subkeys, and the opener moves on to the second (R22)",
+        XW1,
+        &b,
+        false,
+    ));
 
     // -- Must reject. `env` is the default object, attached.
     let env = base.attached();
@@ -830,6 +860,32 @@ fn vectors(keys: &[NamedKey]) -> Vec<Vector> {
         CONTEXT,
         att(built("r16b", &|o| o.extensions = vec![trailer_ext(1, 64)])),
     ));
+    // Two failures in one header: the parser checks each item as it reads it, in one pass,
+    // and the first failure wins (SPEC.md › Opening).
+    v.push(reject(
+        "r13-before-later-r12",
+        "R13",
+        UnknownAlgorithm,
+        "An unknown critical extension (0x8A8A), then one out of order (0x0001): the first \
+         item read fails first",
+        XW1,
+        CONTEXT,
+        att(built("r13-r12", &|o| {
+            o.extensions = vec![ext(0x8A8A, b""), ext(0x0001, &[0; 4])];
+        })),
+    ));
+    v.push(reject(
+        "r14-before-later-r13",
+        "R14",
+        Malformed,
+        "Padding with a non-zero byte, then an unknown critical extension (0x8A8A): the \
+         first item read fails first",
+        XW1,
+        CONTEXT,
+        att(built("r14-r13", &|o| {
+            o.extensions = vec![ext(0x0001, &[0, 1]), ext(0x8A8A, b"")];
+        })),
+    ));
     v.push(reject(
         "r17-trailer",
         "R17",
@@ -936,6 +992,29 @@ fn vectors(keys: &[NamedKey]) -> Vec<Vector> {
         CONTEXT,
         att(built("r21", &|o| {
             o.recipients.push((o.recipients[0].0, None));
+        })),
+    );
+    r.policy = OpenPolicy::default().with_max_unwrap_attempts(1);
+    v.push(r);
+    let mut r = reject(
+        "r21-before-r20",
+        "R21",
+        Policy,
+        "Two stanzas name the key and the first has a short enc (R20); the budget of one \
+         is checked over all candidates first",
+        XW1,
+        CONTEXT,
+        att(built("r21-r20", &|o| {
+            let k = o.recipients[0].0;
+            o.recipients = vec![
+                (
+                    k,
+                    Some(|p| {
+                        p.enc.pop();
+                    }),
+                ),
+                (k, None),
+            ];
         })),
     );
     r.policy = OpenPolicy::default().with_max_unwrap_attempts(1);
@@ -1259,8 +1338,9 @@ fn vectors_json(keys: &[NamedKey], vectors: &[Vector]) -> String {
                seed). context, envelope, header, payload, plaintext and seal values are \
                hex. seal records the random inputs (dek, payload_nonce, encapsulation \
                randomness) and intermediates, so sealing can be reproduced byte for byte; \
-               its encapsulations are in the order of the HPKE stanzas, and \
-               stanza_tampered marks a stanza changed on purpose after wrapping.",
+               its encapsulations are in the order of the HPKE stanzas, \
+               stanza_tampered marks a stanza changed on purpose after wrapping, and \
+               decoy_dek, where present, is the different DEK a stanza wraps on purpose.",
             ),
         ),
         ("keys", J::A(keys_json)),
@@ -1286,12 +1366,17 @@ fn seal_json(b: &Built) -> J {
                 b.encapsulations
                     .iter()
                     .map(|e| {
-                        J::O(vec![
-                            ("key_id", h(&e.key_id)),
-                            ("randomness", h(&e.randomness)),
-                            ("shared_secret", h(&e.shared_secret)),
-                            ("stanza_tampered", J::B(e.stanza_tampered)),
-                        ])
+                        J::O(
+                            vec![
+                                ("key_id", h(&e.key_id)),
+                                ("randomness", h(&e.randomness)),
+                                ("shared_secret", h(&e.shared_secret)),
+                                ("stanza_tampered", J::B(e.stanza_tampered)),
+                            ]
+                            .into_iter()
+                            .chain(e.decoy_dek.as_deref().map(|d| ("decoy_dek", h(d))))
+                            .collect(),
+                        )
                     })
                     .collect(),
             ),
@@ -1452,7 +1537,7 @@ fn spec_block(keys: &[NamedKey], b: &Built) -> String {
         kdf: stanza.kdf,
         aead: stanza.aead,
     };
-    let ks = hpke::key_schedule(
+    let ks = hpke::run_key_schedule(
         backend,
         hpke::kem_hpke_id(suite.kem).unwrap(),
         suite.kdf,

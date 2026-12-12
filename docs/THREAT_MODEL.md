@@ -31,12 +31,12 @@
 |---|---|---|
 | A1 | Payloads and DEKs stay confidential | HPKE with ML-KEM or X-Wing (§ 6.4); 256-bit symmetric keys throughout |
 | A2 | Any change to an object is detected before plaintext is released: header bytes, chunk order, truncation, trailing bytes | `header_mac` over every header byte (§ 6.3); STREAM chunks with counter and last flag (§ 4); one-shot `open` returns only after every chunk verifies |
-| A2 | Two complete objects sealed to the same key cannot be swapped, **if** the caller gives them different contexts | The context is in every subkey; a mismatch fails `header_mac` (§ 6.2, D1.4) |
+| A2 | Two complete objects sealed to the same key cannot be swapped, **if** the caller gives them different contexts. This protects existing objects; it does not authenticate where an object came from (see *Sender authentication* under Non-goals) | The context is in every subkey; a mismatch fails `header_mac` (§ 6.2, D1.4) |
 | A2 | A stanza cannot be moved to another object | HPKE `info` contains the fixed header with the object's unique payload nonce (§ 6.4) |
-| A3 | Every reader who opens an object sees the same plaintext or the same failure | Key commitment through `header_mac` (§ 6.7). Matters fully once several recipients exist (Phase 2) |
-| A4 | No crash; memory bounded by limits checked before allocation; work bounded by the stanza count and the caller's unwrap budget | Rules R1–R21 (§ 8); limits (§ 9); fuzzing |
+| A3 | Every reader who gets past `header_mac` sees the same plaintext or the same failure. A malicious sender can still make some recipients fail outright | Key commitment through `header_mac` (§ 6.7): a computational claim, under collision-resistance assumptions on HKDF and HMAC beyond their PRF security. Matters fully once several recipients exist (Phase 2) |
+| A4 | No crash; memory bounded by the input length (one-shot `open` holds the input and a plaintext no longer than it), with every length in the header checked against a limit before allocation; work bounded by the stanza count and the caller's unwrap budget | Rules R1–R21 (§ 8); limits (§ 9); R23 and R25 checked from the payload length before the plaintext is reserved; fuzzing |
 | A4 | Errors reveal nothing secret | Errors before the first unwrap depend only on the header, the caller key's public half and the policy; everything after is one opaque `Crypto` error (§ 8) |
-| A6 | No secret-dependent timing in AfterQ's own code | Constant-time MAC comparison; secret bytes are not branched on. Primitives inherit the backend's claims |
+| A6 | AfterQ's own code does not branch on, or index by, secret key material or the DEK | Constant-time MAC comparison. Timing does show how far `open` got, which depends on the caller's context (see below). Primitives inherit the backend's claims |
 
 ## Non-goals
 
@@ -66,9 +66,10 @@ These are outside what layer 1 gives. The README states them (decision D2.4 in P
 
 - The backend's random number generator is a CSPRNG. A repeated DEK or payload nonce breaks
   the object's confidentiality.
-- ML-KEM and X-Wing are IND-CCA secure; HKDF is a PRF and HMAC is a PRF and collision
-  resistant in its key at full output length; the AEADs are secure within their limits; HPKE
-  base mode is IND-CCA secure with these KEMs. X-Wing and the HPKE-PQ codepoints are drafts
+- ML-KEM and X-Wing are IND-CCA secure; HKDF and HMAC are PRFs; the AEADs are secure within
+  their limits; HPKE base mode is IND-CCA secure with these KEMs. **For key commitment only
+  (A3):** HKDF is collision resistant in its inputs and HMAC in its key, at full output
+  length, when the adversary chooses the inputs (SPEC.md § 6.7). X-Wing and the HPKE-PQ codepoints are drafts
   (STANDARDS.md).
 - **The caller chooses contexts that identify objects.** If two objects share a context (for
   example the empty context everywhere), A2 can swap them. Contexts hold stable identity only
@@ -80,23 +81,35 @@ These are outside what layer 1 gives. The README states them (decision D2.4 in P
 
 - **What a caller learns from errors.** `Malformed`, `UnknownAlgorithm`, `Unsupported`,
   `Policy` and `NoRecipient` are decided on public data. `NoRecipient` says that no stanza
-  names the caller's key, which anyone can see by reading the header (SPEC.md reviewer
-  question 7).
+  names the caller's key, which anyone can see by reading the header if they know the key
+  (SPEC.md reviewer question 7). Locally that is harmless. A service that passes it on to
+  remote callers tells them whether an object was sealed to the key the service uses, which
+  can reveal that key to a caller who did not already know it; such a service should report
+  `NoRecipient` and `Crypto` the same way.
+- **Contexts are identifiers, not secrets.** Anyone can seal to a public key, so an adversary
+  who can submit objects to a service and see whether they open already learns whether a
+  guessed context is the one the service supplies: the plain result of `open` is a
+  context-equality oracle. Never put a secret in a context.
 - **Where a `Crypto` failure happened** can show in timing: a failed unwrap or `header_mac`
   returns before any chunk is processed, and a failed chunk after the earlier chunks. That
-  shows how far processing got on bytes the adversary itself changed; it does not depend on
-  secret data. ML-KEM and X-Wing decapsulation never fail on a malformed ciphertext (implicit
-  rejection); the HPKE open of `wrapped_dek` fails instead.
+  depends on bytes the adversary chose and on whether the caller's context matches, both
+  already visible in the result of `open`; it does not depend on the bits of the secret key
+  or the DEK beyond that. AfterQ adds no dummy work to hide it. ML-KEM and X-Wing
+  decapsulation never fail on a malformed ciphertext (implicit rejection); the HPKE open of
+  `wrapped_dek` fails instead.
 - **Work per open** is at most one parse of a header of at most 1 MiB, at most `max_unwrap_attempts`
   (default 16) decapsulations, and one pass over the payload.
 
 ## Residual risks to review
 
-1. The transcript (SPEC.md § 6) is our own composition and has not been reviewed
-   independently (gate G1).
+1. The transcript (SPEC.md § 6) is our own composition. It has had an AI review (gate G1a,
+   2026-12-11; [record](reviews/g1a.md)) but no expert review (G1b), so `PQE1` stays
+   provisional.
 2. X-Wing and the HPKE codepoints for ML-KEM are drafts; their wire IDs are private use.
 3. Fuzzing in Phase 1 is mutation-based and not coverage-guided (ROADMAP task 18).
 4. There is no automated constant-time testing yet (Phase 8).
+5. The non-seeking reader for streaming does not yet keep its memory bound (SPEC.md § 4.2);
+   Phase 2 replaces it before any streaming API uses it.
 
 ## What later phases add
 

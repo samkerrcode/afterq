@@ -298,7 +298,7 @@
     },
     {
       "path": "pqe1/vectors.json",
-      "sha256": "7029657fc9b6460c4088affd79395b554dd3c39aac221bb4da005e10a8cbeca0",
+      "sha256": "0a077b6dbfd7b1e3025917c51096fddd62e29327877f05238d12fe09d4abac57",
       "source": "afterq-golden",
       "url": "crates/afterq/src/golden.rs",
       "schema": "pqe1",

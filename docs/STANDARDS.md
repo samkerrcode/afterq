@@ -44,7 +44,8 @@ documents below; their revisions were checked on the IETF Datatracker on 2026-12
 ## Registry assignments (fixed for PQE1 at gate G1)
 
 The identifiers below are what `afterq_core::registry` contains. They become fixed for `PQE1`
-when gate G1 passes (Phase 1); until then they are provisional, like the golden vectors.
+when gate G1 passes in full, that is at G1b, the expert review; the AI review (G1a,
+2026-12-11) did not fix them. Until then they are provisional, like the golden vectors.
 Draft algorithms keep their private-use IDs until their specifications are final. `0x0000` is
 never assigned; `0xFE00`–`0xFEFF` is private use (drafts, and algorithms with no IANA
 codepoint); the 16 GREASE values `0x?A?A` of every kind are never assigned.
