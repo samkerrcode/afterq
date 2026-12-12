@@ -35,7 +35,7 @@ Everything here is **experimental and unaudited**.
   armor.
 - Demos: `examples/archive_stream.rs` and `demos/archive.sh` (U1), `demos/multi-recipient.sh`
   (U2), `demos/tamper.sh` (U3), `examples/queue_message.rs` (U11); a page per phase in
-  `docs/demos/` with VHS tapes. The envelope benchmark (`crates/afterq/benches/envelope.rs`)
+  `docs/demos/` with VHS tapes and the GIFs rendered from them. The envelope benchmark (`crates/afterq/benches/envelope.rs`)
   adds small-message and bulk tables to `docs/benchmarks.md`.
 
 - Phase 1 (provisional: the transcript passed an AI review, gate G1a, and awaits expert

@@ -381,7 +381,7 @@ The `PQE1` format did not change in this phase: every golden vector from Phase 1
 - [x] **15. U2** `demos/multi-recipient.sh` and **U3** `demos/tamper.sh`, run by `cargo xtask examples` and CI. Done 2026-12-11: every tamper case and the object swap fail and leave no output file.
 - [x] **16. U11** `examples/queue_message.rs`, with application fields length-prefixed inside the context (G1a item 6). Done 2026-12-11.
 - [x] **17. Small-message benchmark** (envelope bytes and latency for 256 bytes at 1 and 4 recipients, every suite) and bulk streaming throughput, in [docs/benchmarks.md](docs/benchmarks.md#envelopes). Done 2026-12-11.
-- [ ] **18. VHS recordings.** The `.tape` files are in [docs/demos/](docs/demos/phase-2.md) (CLI tour, U1, U2, U3). Still to do: render and commit the GIFs (`vhs docs/demos/<name>.tape`) on a machine with VHS installed; the demo pages carry captured text output until then.
+- [x] **18. VHS recordings.** Done 2026-12-11: GIFs of the CLI tour, U1, U2 and U3 rendered from the `.tape` files in [docs/demos/](docs/demos/phase-2.md) and shown on the Phase 2 demo page.
 - [x] **19. Docs.** Done 2026-12-11: SPEC.md § 5 and the streaming paragraphs; DESIGN.md (D2.1, D2.3, D2.6); THREAT_MODEL.md; STANDARDS.md (RFC 7468, RFC 4648, CNSA 2.0); README quick-start for Phase 2 and "What AfterQ is not" (D2.4); a demo page per phase in [docs/demos/](docs/demos/phase-2.md); CHANGELOG; the commands in AGENTS.md.
 
 ### Review and validation list (Phase 2)

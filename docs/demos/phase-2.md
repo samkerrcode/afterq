@@ -10,21 +10,18 @@ an algorithm-status policy on both sides, and armored key files
 ([ROADMAP.md › Phase 2](../../ROADMAP.md)). Four demos cover use cases U1, U2, U3 and U11.
 Everything runs from a clean clone with no accounts or secrets.
 
-| Demo | Use case | Run | Recording |
+| Demo | Use case | Run | Recording (tape) |
 |---|---|---|---|
-| [CLI quick tour](#cli-quick-tour) | — | the commands below | [`phase-2-cli.tape`](phase-2-cli.tape) |
-| [Archive stream](#u1-archives-and-backups) | U1 | `demos/archive.sh`, `cargo run --release --example archive_stream` | [`phase-2-archive.tape`](phase-2-archive.tape) |
-| [Team sharing](#u2-team-file-sharing) | U2 | `demos/multi-recipient.sh` | [`phase-2-multi-recipient.tape`](phase-2-multi-recipient.tape) |
-| [Tamper evidence](#u3-tamper-evidence) | U3 | `demos/tamper.sh` | [`phase-2-tamper.tape`](phase-2-tamper.tape) |
+| [CLI quick tour](#cli-quick-tour) | — | the commands below | [GIF](phase-2-cli.gif) ([tape](phase-2-cli.tape)) |
+| [Archive stream](#u1-archives-and-backups) | U1 | `demos/archive.sh`, `cargo run --release --example archive_stream` | [GIF](phase-2-archive.gif) ([tape](phase-2-archive.tape)) |
+| [Team sharing](#u2-team-file-sharing) | U2 | `demos/multi-recipient.sh` | [GIF](phase-2-multi-recipient.gif) ([tape](phase-2-multi-recipient.tape)) |
+| [Tamper evidence](#u3-tamper-evidence) | U3 | `demos/tamper.sh` | [GIF](phase-2-tamper.gif) ([tape](phase-2-tamper.tape)) |
 | [Queue messages](#u11-store-and-forward-messages) | U11 | `cargo run --release --example queue_message` | — |
 
 `cargo xtask examples` runs all of them (CI does too, with a 256 MiB archive). The shell
 demos need `bash` and build the CLI if the `AFTERQ` variable does not name a binary.
 
-**Recordings.** The `.tape` files are [VHS](https://github.com/charmbracelet/vhs) scripts;
-`vhs docs/demos/<name>.tape` renders `docs/demos/<name>.gif` after
-`cargo build --release -p afterq-cli`. The GIFs are not committed yet: VHS was not available
-where Phase 2 was built, so the transcripts below are captured text output instead.
+**Recordings.** The GIFs are rendered from the [VHS](https://github.com/charmbracelet/vhs) `.tape` files beside them: after `cargo build --release -p afterq-cli`, `vhs docs/demos/<name>.tape` regenerates `docs/demos/<name>.gif` (VHS needs `ttyd` and ffmpeg 4.0 or newer). Key fingerprints differ on every run. The archive recording uses 256 MiB; the 4 GiB figures below are from a separate run.
 
 ## Install the CLI
 
@@ -34,6 +31,8 @@ cargo install --path crates/afterq-cli      # installs `afterq` into ~/.cargo/bi
 ```
 
 ## CLI quick tour
+
+![The CLI quick tour: keygen, the Experimental opt-in, seal, open, a wrong context, inspect](phase-2-cli.gif)
 
 ```text
 $ afterq keygen -o alice.key
@@ -80,6 +79,8 @@ Things to know:
 
 ## U1: archives and backups
 
+![demos/archive.sh: a 256 MiB file sealed and opened with 1 MiB of peak memory](phase-2-archive.gif)
+
 A large file sealed and opened in constant memory. Two forms:
 
 ```sh
@@ -114,6 +115,8 @@ here includes writing and reading the files; the bulk table in the benchmarks ha
 in-memory streaming rate.
 
 ## U2: team file sharing
+
+![demos/multi-recipient.sh: one file, three recipients with three KEMs](phase-2-multi-recipient.gif)
 
 ```sh
 demos/multi-recipient.sh
@@ -161,6 +164,8 @@ PASS
 ```
 
 ## U3: tamper evidence
+
+![demos/tamper.sh: every change, truncation and swap fails and leaves no output](phase-2-tamper.gif)
 
 ```sh
 demos/tamper.sh

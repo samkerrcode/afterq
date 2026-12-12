@@ -12,4 +12,6 @@ Hide
 Type "export AFTERQ=$PWD/target/release/afterq && clear" Enter
 Show
 Type "demos/tamper.sh" Enter
-Sleep 15s
+# Wait until the demo ends, then hold the last screen.
+Wait+Screen@180s /PASS|FAIL/
+Sleep 4s

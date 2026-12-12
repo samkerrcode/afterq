@@ -5,7 +5,7 @@ Require target/release/afterq
 
 Set Shell "bash"
 Set FontSize 16
-Set Width 1200
+Set Width 1300
 Set Height 720
 Set TypingSpeed 40ms
 

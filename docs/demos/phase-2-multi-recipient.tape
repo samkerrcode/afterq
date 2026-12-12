@@ -5,11 +5,11 @@ Require bash
 
 Set Shell "bash"
 Set FontSize 14
-Set Width 1300
+Set Width 1400
 Set Height 900
 
 Hide
 Type "export AFTERQ=$PWD/target/release/afterq && clear" Enter
 Show
 Type "demos/multi-recipient.sh" Enter
-Sleep 12s
+Sleep 15s
