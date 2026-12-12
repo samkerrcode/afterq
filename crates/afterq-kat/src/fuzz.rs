@@ -65,7 +65,10 @@ pub struct Seed {
     pub policy: OpenPolicy,
     /// The attached form.
     pub envelope: Vec<u8>,
-    /// The plaintext, if the unchanged seed opens.
+    /// The plaintext, if the unchanged seed is a genuinely sealed object for this key and
+    /// context. It may still be refused by [`Seed::policy`]: a must-reject vector that only
+    /// a policy refuses (R18, R20, R21) is a real object, and a mutation that combines it
+    /// with another seed's policy can open it legitimately.
     pub plaintext: Option<Vec<u8>>,
     /// Offsets of the length, count and identifier fields, for targeted mutation.
     fields: Vec<(usize, usize)>,
@@ -368,7 +371,26 @@ impl Corpus {
             let budget =
                 usize::try_from(p.u64_field("max_unwrap_attempts")?).map_err(|e| e.to_string())?;
             // A detached vector's header and payload, concatenated, are its attached form.
-            let opens = v.str_field("expected")? == "ok";
+            let expected = v.str_field("expected")?;
+            let plaintext = if expected == "ok" {
+                Some(v.hex_field("plaintext")?)
+            } else if expected == "Policy" {
+                // Refused only by its policy: if it opens under a policy that allows the lowest
+                // status, any budget and any suite, it is a real object (the KAT harness
+                // checks every golden vector independently of this).
+                let anything = OpenPolicy::default()
+                    .with_minimum_status(Status::Forbidden)
+                    .with_max_unwrap_attempts(afterq::MAX_RECIPIENTS);
+                afterq::open(
+                    &self.keys[key].1,
+                    &v.hex_field("context")?,
+                    &anything,
+                    &envelope,
+                )
+                .ok()
+            } else {
+                None
+            };
             self.push(Seed {
                 name: format!("golden {}", v.str_field("name")?),
                 kind: SeedKind::Envelope,
@@ -384,11 +406,7 @@ impl Corpus {
                     }
                 },
                 envelope,
-                plaintext: if opens {
-                    Some(v.hex_field("plaintext")?)
-                } else {
-                    None
-                },
+                plaintext,
                 fields: Vec::new(),
             });
         }
@@ -714,6 +732,32 @@ mod tests {
         assert!(stats.outcomes.keys().any(|k| k.ends_with(": Ok")));
         assert!(stats.outcomes.keys().any(|k| k.ends_with(": Crypto")));
         assert!(stats.outcomes.keys().any(|k| k.ends_with(": Malformed")));
+    }
+
+    /// A CI finding (run 48935962988): a mutation of the `r21-unwrap-budget` seed became the
+    /// `r20-required-suite` object, cut short. That object is real; only a policy that
+    /// requires `Cnsa2` refuses it, so under r21's policy the streaming `Opener` rightly
+    /// released a prefix of its plaintext. The oracle must count it as a known object.
+    #[test]
+    fn a_policy_reject_is_still_a_known_object() {
+        let corpus = corpus();
+        let seed = |name: &str| {
+            corpus
+                .seeds
+                .iter()
+                .find(|s| s.name == format!("golden {name}"))
+                .unwrap()
+        };
+        let (r21, r20) = (seed("r21-unwrap-budget"), seed("r20-required-suite"));
+        assert!(
+            r20.plaintext.is_some(),
+            "a real object, refused only by policy"
+        );
+        let split = Header::parse(&r20.envelope).unwrap().0.len();
+        for input in [&r20.envelope[..], &r20.envelope[..r20.envelope.len() - 1]] {
+            let mut stats = Stats::default();
+            default_targets(&corpus, r21, input, split, &mut stats).unwrap();
+        }
     }
 
     #[test]

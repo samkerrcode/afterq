@@ -86,7 +86,7 @@ crates/
   afterq-cli/              binary `afterq` (Ph 2)
   afterq-ffi/  afterq-wasm/  afterq-py/  (Ph 7)
 examples/                  one directory or file per use case (U1–U11); package `afterq-examples`
-demos/                     shell scripts + VHS .tape files; output goes to docs/demos/
+demos/                     shell demos (U1, U2, U3); their VHS .tape files and GIFs are in docs/demos/
 web/                       static WASM demo page (U7)
 interop/                   cross-implementation tests (U9)
 fuzz/                      cargo-fuzz targets + seed corpus
