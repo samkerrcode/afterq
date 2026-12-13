@@ -79,7 +79,7 @@ crates/
   afterq-backend-rustcrypto/
   afterq-kat/              KAT harness driven by registry IDs (not published)
   afterq-backend-libcrux/  (Ph 3)
-  afterq-backend-awslc/    (Ph 3)
+  afterq-backend-aws-lc-rs/ (Ph 3; a backend crate is named after its feature)
   afterq/                  public crate: L1 envelope (+ L2 behind the `keyring` feature)
   afterq-keyring/          L2 (Ph 4), if it outgrows a feature
   afterq-stores/           Vault / KMS / PKCS#11 (Ph 5)
@@ -160,9 +160,9 @@ G1b, expert sign-off (non-blocking: R&D continues; `PQE1` stays provisional unti
 | [x] | D2.5 | Provisional vectors become normative | Decided 2026-12-11: G1b has not taken place, so the vectors stay provisional and 0.1, when it is published, ships with `PQE1` marked unstable (README, crate docs, CHANGELOG). Revisited when G1b closes | CHANGELOG.md |
 | [x] | D2.6 | Does a suite constrain the recipient's KEM? Today `seal(Suite::Cnsa2, …)` to an X-Wing key succeeds, and `OpenPolicy` cannot require a KEM (G1a finding A) | Decided 2026-12-11 as proposed: a suite names the recipient KEMs it seals to (`Cnsa2`: ML-KEM-1024 only; `Default`, `DefaultXChaCha`, `Embedded`: any post-quantum or hybrid KEM) and `seal` refuses others with `Policy`. `OpenPolicy` gains `required_suite`: the profile must be the suite's (R18) and the candidate stanza's KEM, KDF and AEAD the suite's (R20), else `Policy`. A general set of acceptable algorithms can join the non-exhaustive policy later | DESIGN.md › Suites |
 
-| [ ] | D2.7 | Algorithm status is one linear order (`Recommended` < `Experimental` < `Deprecated` < `Forbidden`), so the default `OpenPolicy` (least acceptable `Deprecated`) accepts drafts, and no policy can accept `Deprecated` while refusing `Experimental` (Phase 2 PR review). Decide before 0.1 is published; Phase 3 does not depend on it | Proposed 2026-12-12: keep the linear minimum for 0.1, since opening drafts by default is what reading today's files needs (every suite is `Experimental`), and add a separate switch to both non-exhaustive policies (for example `refuse_experimental`) when a caller needs to refuse drafts while still reading `Deprecated` files; adding a field later breaks no caller | DESIGN.md › Algorithm status |
+| [x] | D2.7 | Algorithm status is one linear order (`Recommended` < `Experimental` < `Deprecated` < `Forbidden`), so the default `OpenPolicy` (least acceptable `Deprecated`) accepts drafts, and no policy can accept `Deprecated` while refusing `Experimental` (Phase 2 PR review). Decide before 0.1 is published; Phase 3 does not depend on it | Decided 2026-12-12 as proposed: keep the linear minimum for 0.1, since opening drafts by default is what reading today's files needs (every suite is `Experimental`), and add a separate switch to both non-exhaustive policies (for example `refuse_experimental`) when a caller needs to refuse drafts while still reading `Deprecated` files; adding a field later breaks no caller | DESIGN.md › Algorithm status |
 
-**G2 status: passed 2026-12-11** (no D2 decision is marked Review). D2.7 was added on 2026-12-12 from the PR review; it gates only publishing 0.1. D2.5 leaves `PQE1` provisional until G1b. Two Phase 2 areas went to expert review as non-blocking issues: streaming release of unverified plaintext ([#10](https://github.com/samkerrcode/afterq/issues/10)) and key identity across a codepoint change ([#11](https://github.com/samkerrcode/afterq/issues/11)).
+**G2 status: passed 2026-12-11** (no D2 decision is marked Review). D2.7 was added on 2026-12-12 from the PR review, gated only publishing 0.1, and was decided the same day as proposed. D2.5 leaves `PQE1` provisional until G1b. Two Phase 2 areas went to expert review as non-blocking issues: streaming release of unverified plaintext ([#10](https://github.com/samkerrcode/afterq/issues/10)) and key identity across a codepoint change ([#11](https://github.com/samkerrcode/afterq/issues/11)).
 
 ### Phase 3: before the second backend is merged
 
@@ -409,12 +409,28 @@ Open items, as of 2026-12-12.
 3. **G1b is still open**, so `PQE1` and its vectors stay provisional (D2.5), and 0.1 would ship marked unstable.
 4. **Owner-only files on Windows.** Key files and verified outputs get mode `0600` on Unix; on Windows they inherit the directory's ACL. Revisit with the keyring.
 5. **CLI memory on standard output.** Verified output to stdout is capped at 64 MiB; larger files need `-o` or `--provisional`. A maintainer decision if that limit proves awkward.
-6. **D2.7, status ordering in policies,** before 0.1 is published (proposed answer in the table above).
+6. ~~**D2.7, status ordering in policies,** before 0.1 is published.~~ Decided 2026-12-12 as proposed (table above).
 
 ### MVP: `afterq` 0.1 (after Phase 2; only when the maintainer asks)
 
-- [ ] Version 0.1.0 for `afterq-core`, `afterq-backend-rustcrypto`, `afterq` and `afterq-cli`; remove `publish = false` from those four; crate metadata and READMEs; "experimental, unaudited" and "`PQE1` unstable" in each.
-- [ ] Reserve the names, publish, and tag. Nothing is pushed or published without an explicit request.
+- [x] Version 0.1.0 for `afterq-core`, `afterq-backend-rustcrypto`, `afterq` and `afterq-cli`; remove `publish = false` from those four; crate metadata and READMEs; "experimental, unaudited" and "`PQE1` unstable" in each. Done 2026-12-12: `repository` set; the license files are linked into each crate so they ship in the package; `afterq-core` and `afterq-backend-rustcrypto` have READMEs that call them internal; `test-support` is `#[doc(hidden)]` and outside semver; D2.7 decided. `cargo package` of the four crates builds each from its packaged sources.
+- [ ] Publish, and tag. Nothing is pushed or published without an explicit request. Steps: [docs/RELEASING.md](docs/RELEASING.md).
+
+**Release names** (D0.3, refined 2026-12-12). One name, `afterq`, on every registry:
+
+| Registry | Name | Published from |
+|---|---|---|
+| crates.io | `afterq` (the library; the only crate applications depend on) | `crates/afterq` |
+| crates.io | `afterq-cli` (installs the binary `afterq`) | `crates/afterq-cli` |
+| crates.io | `afterq-core`, `afterq-backend-rustcrypto` (internal, published because `afterq` depends on them) | their crates |
+| crates.io, later | `afterq-backend-libcrux`, `afterq-backend-aws-lc-rs` (Ph 3), `afterq-keyring`, `afterq-stores` (only if split out), `afterq-ffi` (Ph 7) | their crates |
+| PyPI (Ph 7) | `afterq` (`import afterq`) | `crates/afterq-py` with maturin; the crate itself is not published |
+| npm (Ph 7) | `afterq`; a free npm organization `afterq` holds the `@afterq` scope for later packages | `crates/afterq-wasm` with wasm-pack |
+| C (Ph 7) | `libafterq` and `afterq.h`, as GitHub release artifacts with a pkg-config file | `crates/afterq-ffi` |
+
+crates.io and PyPI treat a release with no working code as name squatting, so a name is claimed by publishing something real, never a placeholder.
+
+**Versions across registries.** The four crates move together at one version (exact internal pins). Each binding has its own version but follows the Rust minor while the project is `0.x`: Python `afterq` 0.1.x wraps `afterq` 0.1.x, so the Python package starts at 0.1.0 whenever it is first published. Patch versions are independent. Each binding reports the Rust crate version it wraps and the wire-format versions it reads and writes (`PQE1`); interoperability depends on the format version, not on matching package versions.
 
 ## Phase notes (beyond Phase 2)
 

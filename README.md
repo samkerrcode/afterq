@@ -10,7 +10,7 @@
 [![CI](https://github.com/samkerrcode/afterq/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/samkerrcode/afterq/actions/workflows/ci.yml)
 [![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-red)](ROADMAP.md)
 [![Phase 2 of 8](https://img.shields.io/badge/roadmap-phase%202%20of%208-orange)](#roadmap)
-[![Version 0.0.0](https://img.shields.io/badge/version-0.0.0-lightgrey)](CHANGELOG.md)
+[![Version 0.1.0](https://img.shields.io/badge/version-0.1.0-lightgrey)](CHANGELOG.md)
 [![Security: unaudited](https://img.shields.io/badge/security-unaudited-critical)](SECURITY.md)
 [![MSRV 1.88](https://img.shields.io/badge/MSRV-1.88-blue?logo=rust)](rust-toolchain.toml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
@@ -18,7 +18,7 @@
 AfterQ is an experimental Rust project working toward post-quantum encryption for files and messages. Today the `afterq` command-line tool and the library seal and open files and messages of any size for one or more recipients, in constant memory; key rotation, more backends and bindings are planned.
 
 > [!WARNING]
-> **Experimental, unaudited.** AfterQ is an R&D project in early development. The two lowest layers and a minimal CLI exist so far (primitives, algorithm registry and one backend; the envelope with streaming and several recipients; `keygen`, `seal`, `open`, `inspect`), and nothing here has had a security review. The wire format is provisional until its key schedule has been reviewed independently. Don't use it to protect real data. Releases will stay `0.x` until an external audit.
+> **Experimental, unaudited.** AfterQ is an R&D project in early development. The two lowest layers and a minimal CLI exist so far (primitives, algorithm registry and one backend; the envelope with streaming and several recipients; `keygen`, `seal`, `open`, `inspect`), and nothing here has had a security review. The wire format (`PQE1`) is provisional and **unstable** until its key schedule has been reviewed independently: a later 0.x release may not open files written by 0.1. Don't use it to protect real data. Releases will stay `0.x` until an external audit.
 
 The goal: encrypt files, objects and messages so that data recorded today stays confidential after large quantum computers arrive, and manage the keys too, so you can rotate keys, move to new algorithms and retire old ones without re-encrypting your data.
 
@@ -36,11 +36,10 @@ What the design aims for. See the [roadmap](#roadmap) for what exists today.
 
 ## Try it (Phase 2)
 
-Phase 2 adds the `afterq` command-line tool, streaming in constant memory and several recipients per file. With Rust installed (`rustup` fetches the pinned toolchain):
+Phase 2 adds the `afterq` command-line tool, streaming in constant memory and several recipients per file. With Rust 1.88 or later installed:
 
 ```sh
-git clone https://github.com/samkerrcode/afterq && cd afterq
-cargo install --path crates/afterq-cli        # installs `afterq` into ~/.cargo/bin
+cargo install afterq-cli                      # installs `afterq` into ~/.cargo/bin
 
 afterq keygen -o alice.key                    # alice.key (secret, owner-only) and alice.key.pub
 echo "the quarterly numbers" > report.txt
@@ -53,7 +52,7 @@ afterq inspect report.pqe                     # recipients, algorithms and their
 
 ![The afterq CLI: keygen, seal, open, inspect](docs/demos/phase-2-cli.gif)
 
-The demos (each runs from a clean clone; `cargo xtask examples` runs them all):
+The demos run from a clone (`git clone https://github.com/samkerrcode/afterq && cd afterq`; `rustup` fetches the pinned toolchain, `cargo install --path crates/afterq-cli` installs the tool from the clone, and `cargo xtask examples` runs every demo):
 
 ```sh
 demos/multi-recipient.sh                       # U2: one file, three people, three KEMs
@@ -62,7 +61,7 @@ demos/archive.sh                               # U1: a 256 MiB file in constant 
 cargo run --release --example queue_message    # U11: small events through a directory queue
 ```
 
-In Rust:
+In Rust (`cargo add afterq`):
 
 ```rust
 use afterq::{OpenPolicy, SealPolicy, SecretKey, Suite};
@@ -240,6 +239,7 @@ The full scope is in [docs/DESIGN.md › Security scope](docs/DESIGN.md#security
 | [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) *(v0; completed in Phase 8)* | Assets, adversaries and non-goals |
 | [docs/demos/](docs/demos/phase-2.md) | How to run each phase's demos, with captured output and VHS tapes |
 | [docs/benchmarks.md](docs/benchmarks.md) | Primitive and envelope timings on one machine |
+| [docs/RELEASING.md](docs/RELEASING.md) | How the crates are published, and the names used on each registry |
 
 ## AI Development
 

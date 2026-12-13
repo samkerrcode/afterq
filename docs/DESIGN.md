@@ -296,6 +296,8 @@ Every registry entry and every suite has a status:
 
 Callers and `RotationPolicy` can set a minimum status. This mirrors the key lifecycle: algorithms age the same way keys do.
 
+The statuses form one linear order (`Recommended` < `Experimental` < `Deprecated` < `Forbidden`) and a policy sets the least acceptable one, so the default `OpenPolicy` (least acceptable `Deprecated`) opens drafts, which reading today's files needs, and no policy can accept `Deprecated` while refusing `Experimental` (decision D2.7). When a caller needs that, a separate switch (for example `refuse_experimental`) joins `SealPolicy` and `OpenPolicy`; both are non-exhaustive, so adding it breaks no caller.
+
 A suite's status is the worst status of the algorithms it uses. Every KEM is `Experimental` (X-Wing is a draft, and ML-KEM's HPKE binding is the HPKE-PQ draft), so every suite is too. XChaCha20-Poly1305 is `Experimental` only because its specification is an expired draft. Current statuses are in [STANDARDS.md](STANDARDS.md).
 
 **Sealing checks status (decision D2.1).** `seal` takes a `SealPolicy` whose least acceptable status defaults to `Recommended`, and checks the profile, the DEK-wrap KDF and AEAD and every recipient's KEM against it. So today every seal needs `SealPolicy::allow_experimental()` (CLI: `--allow-experimental`): the opt-in is the honest signal that the post-quantum parts are not final. `Deprecated` needs a policy that names it, and `Forbidden` never seals. `Default` keeps X-Wing: an ML-KEM-768 default would not avoid the opt-in, because ML-KEM's HPKE binding is a draft too, and it would give up the classical half of the hybrid. `afterq inspect` shows the status of every algorithm in a file or key.
