@@ -106,6 +106,21 @@ Before a release, answer these from `git diff vLAST..HEAD`:
      `afterq --version` reports X.Y.Z.
    - A new project with `cargo add afterq` builds the README example.
 
+## Hotfix releases
+
+Normally a fix lands on `main` and ships with the next release. When a security fix can't
+wait and `main` holds changes that aren't ready to release (or that need a minor bump):
+
+1. Branch from the affected release's tag: `git switch -c hotfix/X.Y.Z+1 vX.Y.Z`.
+2. Apply only the fix there (cherry-pick it from `main`, or make it on the branch and then on
+   `main`), bump the patch version and the `=` pins, and add a CHANGELOG section.
+3. Check, publish and tag as in [Steps](#steps) 2, 4 and 5, from the hotfix branch instead
+   of `main`. The compatibility rules apply unchanged: a patch release never breaks a caller.
+4. Merge the CHANGELOG entry back to `main` so its history stays complete.
+
+Only the latest minor series gets patch releases while the project is `0.x`
+([SECURITY.md › Supported versions](../SECURITY.md#supported-versions)).
+
 ## If something goes wrong
 
 - A broken release: `cargo yank --version X.Y.Z <crate>` for each affected crate, then
