@@ -74,7 +74,8 @@ Before a release, answer these from `git diff vLAST..HEAD`:
      `[workspace.dependencies]` of the root `Cargo.toml`.
    - Move the `[Unreleased]` notes in `CHANGELOG.md` to `## [X.Y.Z] - <date>` and update the
      links at the bottom.
-   - Update the version badge in `README.md`.
+   - The README's crates.io and docs.rs badges update themselves; check that the README's
+     status text (roadmap line, phase badge) still matches.
 2. Check everything locally:
 
    ```sh
@@ -98,7 +99,14 @@ Before a release, answer these from `git diff vLAST..HEAD`:
    Cargo publishes them in dependency order and waits for each to appear in the index. If
    it stops part-way, fix the cause and re-run for the crates not yet published.
 5. Tag and push: `git tag -a vX.Y.Z -m "AfterQ X.Y.Z"` and `git push origin vX.Y.Z`. Create a
-   GitHub release from the tag with the CHANGELOG section as its notes.
+   GitHub release from the tag (`gh release create vX.Y.Z --notes-file notes.md`). Write the
+   notes for someone seeing the project for the first time rather than pasting the CHANGELOG
+   section: GitHub renders every line break in release notes, so hard-wrapped CHANGELOG text
+   reads badly there. Use one line per paragraph and this outline: a one-line summary; the
+   "experimental, unaudited" warning with the format status; install; highlights; what is not
+   done yet; help wanted and how to report vulnerabilities; a link to the full CHANGELOG. Link
+   to files at the tag (`blob/vX.Y.Z/...`), not `main`. The v0.1.0 release is the model. Notes
+   can be edited after publishing (`gh release edit vX.Y.Z --notes-file notes.md`).
 6. Verify:
    - docs.rs builds `afterq` (features `rustcrypto` and `std`, from
      `[package.metadata.docs.rs]`).
