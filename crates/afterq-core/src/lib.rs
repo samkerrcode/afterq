@@ -5,8 +5,9 @@
 //! > protect real data. The `PQE1` wire format is provisional and **unstable**: a later 0.x
 //! > release may replace it with a new format version and stop opening it.
 //! >
-//! > **Internal crate.** Published only because `afterq` depends on it; it has no stable API
-//! > of its own. Depend on `afterq` instead.
+//! > **Internal crate.** Published only because `afterq` depends on it. Depend on `afterq`
+//! > instead: the items applications need are re-exported there and covered by `afterq`'s
+//! > semver rules. Items reached only through this crate have no stability promise.
 //!
 //! This crate contains no cryptography. Backend crates (one per build, chosen by a
 //! feature of the `afterq` crate) implement the traits defined here, and the upper

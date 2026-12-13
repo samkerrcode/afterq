@@ -39,7 +39,7 @@ What the design aims for. See the [roadmap](#roadmap) for what exists today.
 Phase 2 adds the `afterq` command-line tool, streaming in constant memory and several recipients per file. With Rust 1.88 or later installed:
 
 ```sh
-cargo install afterq-cli                      # installs `afterq` into ~/.cargo/bin
+cargo install --locked afterq-cli             # installs `afterq` into ~/.cargo/bin
 
 afterq keygen -o alice.key                    # alice.key (secret, owner-only) and alice.key.pub
 echo "the quarterly numbers" > report.txt

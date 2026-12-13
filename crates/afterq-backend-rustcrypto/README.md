@@ -3,6 +3,9 @@
 The `rustcrypto` backend of [AfterQ](https://github.com/samkerrcode/afterq): the layer 0
 traits of [`afterq-core`](https://crates.io/crates/afterq-core) implemented with the
 pure-Rust RustCrypto crates, pinned to exact versions. `no_std`; builds for WASM.
+Randomness comes from `getrandom`: on `wasm32-unknown-unknown` and on targets without an
+operating system, the final application must select a `getrandom` backend (for example its
+`wasm_js` or `custom` backend; see the `getrandom` documentation), or the build fails.
 
 **This is an internal crate.** It is published only because [`afterq`](https://crates.io/crates/afterq)
 depends on it, as its default backend (feature `rustcrypto`). It has no stable API of its

@@ -72,7 +72,7 @@ So that other projects can depend on this crate early without it breaking under 
 **Rules from 0.1 on** (decided 2026-12-12, amending D2.5):
 
 - **A released format never changes in place.** Once a release writes `PQE1` (or the key records `PQP1`/`PQS1`), those bytes mean the same thing forever. Any change an existing reader would misread, including one from the G1b expert review, gets a new magic (`PQE2`), as SPEC.md § 4 already requires. Files are never silently reinterpreted.
-- **Reading old formats may end in a minor release.** A later 0.x may stop opening `PQE1`; it must then still recognize the magic, refuse with `Unsupported` (not a generic failure), and say so under **Breaking** in the CHANGELOG. Released versions stay on crates.io, so `afterq-cli` 0.1 can always open 0.1 files.
+- **Reading old formats may end in a minor release.** A later 0.x may stop opening `PQE1`, but only after an earlier release could both open `PQE1` and write its successor, so every file can be moved by opening and sealing it again (re-seal automates this from Phase 4). The release that stops must still recognize the magic, refuse with `Unsupported` (not a generic failure), and say so under **Breaking** in the CHANGELOG. Released versions stay on crates.io, so `afterq-cli` 0.1 can always open 0.1 files.
 - **Breaking API changes go in minor releases only,** each listed under **Breaking** with what to do instead. Patch releases may add API but never break it.
 - **Wire IDs that appear in a release are never reused** ([compatibility policy](docs/DESIGN.md#draft-tracking)); G1b can add assignments or retire them, not reassign them.
 
@@ -119,7 +119,7 @@ Every major decision has a phase, a proposed answer and a place where the result
 |---|---|---|---|---|
 | [x] | D0.1 | First backend | Decided 2026-12-10: RustCrypto, with exact pins chosen after reading each changelog (`ml-kem` 0.3.7 for its timing fixes; `getrandom` held at 0.4.3). Versions and reasons in [STANDARDS.md](docs/STANDARDS.md#crates-the-rustcrypto-backend) | Task 1 |
 | [x] | D0.2 | Default backend feature | Decided 2026-12-10: `rustcrypto` is the default; others need `default-features = false`. No backend, or two, is a `compile_error!`; `libcrux` and `aws-lc-rs` exist as features that fail with "planned for Phase 3". `cargo xtask features` checks both failure cases | Task 2 |
-| [x] | D0.3 | Crate name | Decided 2026-12-10: brand **AfterQ** ("post-quantum encryption for files and messages"); crate, CLI and package names `afterq` (`afterq-core`, `afterq-cli`, …). Availability on crates.io, PyPI and npm confirmed by a maintainer in Task 3 | Task 3 |
+| [x] | D0.3 | Crate name | Decided 2026-12-10: brand **AfterQ** ("post-quantum encryption for files and messages"); crate, CLI and package names `afterq` (`afterq-core`, `afterq-cli`, …). Availability on crates.io, PyPI and npm confirmed by a maintainer in Task 3. Refined 2026-12-12 for crates.io: `afterq` (library), `afterq-cli` (binary `afterq`), and the internal `afterq-core` and `afterq-backend-rustcrypto`, all published ([MVP › Release names](#mvp-afterq-01-after-phase-2-only-when-the-maintainer-asks)). Binding names and versions are D7.2 | Task 3 |
 | [x] | D0.4 | Toolchain and MSRV | Decided 2026-12-10: toolchain pinned to 1.100.0; MSRV **1.88** (needed by `sha2` 0.11.1+), checked in CI. The MSRV-aware resolver keeps `aes` at 0.9.2 (0.9.3+ needs 1.89 and has no security fix) | Task 7 |
 | [x] | D0.5 | X-Wing revision | Decided 2026-12-10: revision 11. The crate implements draft 06, whose construction and Appendix C vectors are identical to revision 11; all three revision-11 vectors pass. Decapsulation accepts an all-zero X25519 output, as revision 11 specifies; on the watch list in STANDARDS.md | Tasks 1, 1a |
 | [x] | D0.6 | L0 trait shape | Decided 2026-12-10, after the [paper check](docs/backend-api-check.md): backend-owned RNG; typed traits with caller-provided output buffers sized from the registry, plus `dyn` traits for run-time choice; deterministic encapsulation only in `afterq_core::hazmat`, not reachable from `afterq`; `Kdf` with extract/expand and a one-stage `derive`; private keys tagged `Seed` or `Expanded` | Tasks 9a–11 |
@@ -204,6 +204,7 @@ G4 also needs these tests: rewrap of a header with an altered unrelated stanza o
 | [ ] | D6.2 | 6 | Expected-signer policy | Supplied by the caller in the open policy; an unsigned file fails when a signer is required | DESIGN.md |
 | [ ] | D6.3 | 6 | COSE recipients (Q10) | COSE stays a separate encoding of the same model | SPEC.md |
 | [ ] | D7.1 | 7 | Adapter surface | Suites, context and policy only; no primitive-level or deterministic operations | DESIGN.md |
+| [ ] | D7.2 | 7 | Binding package names, build tools and versions | The rows marked D7.2 in [MVP › Release names](#mvp-afterq-01-after-phase-2-only-when-the-maintainer-asks) and the binding half of "Versions across registries" there | ROADMAP.md |
 | [ ] | D8.1 | 8 | Draft wire IDs at 1.0 (Q25) | Recognized forever; opening moves behind a legacy feature after the migration tools have shipped | DESIGN.md |
 | [ ] | D8.2 | 8 | External audit | Required for 1.0, if funded | README.md |
 
@@ -413,17 +414,18 @@ Open items, as of 2026-12-12.
 
 1. **Expert review: streaming output** ([#10](https://github.com/samkerrcode/afterq/issues/10), non-blocking). Is releasing chunk-authenticated plaintext before `finish` acceptable with the naming and documentation chosen in D2.3, and are the verified paths enough?
 2. **Expert review: key identity** ([#11](https://github.com/samkerrcode/afterq/issues/11), non-blocking). The `key_family` design, and whether one key may be used under a draft and a final codepoint.
-3. **G1b is still open**, so `PQE1` and its vectors stay provisional (D2.5), and 0.1 would ship marked unstable.
+3. **G1b is still open**, so `PQE1` stays provisional (D2.5) and 0.1 ships marked unstable: its bytes and vectors are frozen, but G1b may lead to a successor format (`PQE2`).
 4. **Owner-only files on Windows.** Key files and verified outputs get mode `0600` on Unix; on Windows they inherit the directory's ACL. Revisit with the keyring.
 5. **CLI memory on standard output.** Verified output to stdout is capped at 64 MiB; larger files need `-o` or `--provisional`. A maintainer decision if that limit proves awkward.
 6. ~~**D2.7, status ordering in policies,** before 0.1 is published.~~ Decided 2026-12-12 as proposed (table above).
 
 ### MVP: `afterq` 0.1 (after Phase 2; only when the maintainer asks)
 
-- [x] Version 0.1.0 for `afterq-core`, `afterq-backend-rustcrypto`, `afterq` and `afterq-cli`; remove `publish = false` from those four; crate metadata and READMEs; "experimental, unaudited" and "`PQE1` unstable" in each. Done 2026-12-12: `repository` set; the license files are linked into each crate so they ship in the package; `afterq-core` and `afterq-backend-rustcrypto` have READMEs that call them internal; `test-support` is `#[doc(hidden)]` and outside semver; D2.7 decided. `cargo package` of the four crates builds each from its packaged sources.
+- [x] Version 0.1.0 for `afterq-core`, `afterq-backend-rustcrypto`, `afterq` and `afterq-cli`; remove `publish = false` from those four; crate metadata and READMEs; "experimental, unaudited" and "`PQE1` unstable" in each. Done 2026-12-12: `repository` set; each crate carries copies of the license files so they ship in the package (copies, not symlinks, which a checkout without symlink support would turn into one-line path files; RELEASING.md checks they match the root); `afterq-core` and `afterq-backend-rustcrypto` have READMEs that call them internal; `test-support` is `#[doc(hidden)]` and outside semver; D2.7 decided. `cargo package` of the four crates builds each from its packaged sources.
 - [ ] Publish, and tag. Nothing is pushed or published without an explicit request. Steps: [docs/RELEASING.md](docs/RELEASING.md).
+- [ ] With the release, a maintainer creates the free npm organization `afterq`, which holds the `@afterq` scope and keeps the npm name for Phase 7 (D7.2). PyPI cannot be reserved without a real package, so the PyPI name stays unclaimed until the Python binding is published; if it is taken by then, D7.2 picks another.
 
-**Release names** (D0.3, refined 2026-12-12). One name, `afterq`, on every registry:
+**Release names** (D0.3, refined 2026-12-12, for crates.io; the binding rows are proposals, decided in Phase 7 as D7.2). One name, `afterq`, on every registry:
 
 | Registry | Name | Published from |
 |---|---|---|
@@ -431,13 +433,13 @@ Open items, as of 2026-12-12.
 | crates.io | `afterq-cli` (installs the binary `afterq`) | `crates/afterq-cli` |
 | crates.io | `afterq-core`, `afterq-backend-rustcrypto` (internal, published because `afterq` depends on them) | their crates |
 | crates.io, later | `afterq-backend-libcrux`, `afterq-backend-aws-lc-rs` (Ph 3), `afterq-keyring`, `afterq-stores` (only if split out), `afterq-ffi` (Ph 7) | their crates |
-| PyPI (Ph 7) | `afterq` (`import afterq`) | `crates/afterq-py` with maturin; the crate itself is not published |
-| npm (Ph 7) | `afterq`; a free npm organization `afterq` holds the `@afterq` scope for later packages | `crates/afterq-wasm` with wasm-pack |
-| C (Ph 7) | `libafterq` and `afterq.h`, as GitHub release artifacts with a pkg-config file | `crates/afterq-ffi` |
+| PyPI (Ph 7, proposed in D7.2) | `afterq` (`import afterq`) | `crates/afterq-py` with maturin; the crate itself is not published |
+| npm (Ph 7, proposed in D7.2) | `afterq`; a free npm organization `afterq` holds the `@afterq` scope for later packages | `crates/afterq-wasm` with wasm-pack |
+| C (Ph 7, proposed in D7.2) | `libafterq` and `afterq.h`, as GitHub release artifacts with a pkg-config file | `crates/afterq-ffi` |
 
 crates.io and PyPI treat a release with no working code as name squatting, so a name is claimed by publishing something real, never a placeholder.
 
-**Versions across registries.** The four crates move together at one version (exact internal pins). Each binding has its own version but follows the Rust minor while the project is `0.x`: Python `afterq` 0.1.x wraps `afterq` 0.1.x, so the Python package starts at 0.1.0 whenever it is first published. Patch versions are independent. Each binding reports the Rust crate version it wraps and the wire-format versions it reads and writes (`PQE1`); interoperability depends on the format version, not on matching package versions.
+**Versions across registries.** The four crates move together at one version (exact internal pins). Proposed for the bindings (D7.2, decided in Phase 7): each binding has its own version but follows the Rust minor while the project is `0.x`: Python `afterq` 0.1.x wraps `afterq` 0.1.x, so the Python package starts at 0.1.0 whenever it is first published. Patch versions are independent. Each binding reports the Rust crate version it wraps and the wire-format versions it reads and writes (`PQE1`); interoperability depends on the format version, not on matching package versions.
 
 ## Phase notes (beyond Phase 2)
 

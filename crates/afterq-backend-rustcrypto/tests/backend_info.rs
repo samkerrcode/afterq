@@ -4,9 +4,22 @@
 use afterq_core::Backend;
 use afterq_core::hazmat::DerandBackend;
 
+const MANIFEST_DIR: &str = env!("CARGO_MANIFEST_DIR");
+
+/// Whether this crate is being built inside the AfterQ repository, where the workspace
+/// `Cargo.lock` is two directories up. False for the published package unpacked on its own
+/// (for example by a distribution packager running `cargo test`).
+fn in_repository() -> bool {
+    let here = std::path::Path::new(MANIFEST_DIR).canonicalize();
+    let in_repo = std::path::Path::new(MANIFEST_DIR)
+        .join("../../crates/afterq-backend-rustcrypto")
+        .canonicalize();
+    matches!((here, in_repo), (Ok(a), Ok(b)) if a == b)
+}
+
 /// Versions of `name` recorded in the workspace `Cargo.lock`.
 fn locked_versions(name: &str) -> Vec<String> {
-    let lock = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock"))
+    let lock = std::fs::read_to_string(format!("{MANIFEST_DIR}/../../Cargo.lock"))
         .expect("Cargo.lock is committed at the workspace root");
     let mut versions = Vec::new();
     let mut lines = lock.lines();
@@ -22,6 +35,10 @@ fn locked_versions(name: &str) -> Vec<String> {
 
 #[test]
 fn component_versions_match_cargo_lock() {
+    if !in_repository() {
+        eprintln!("not in the AfterQ repository: no workspace Cargo.lock to compare with");
+        return;
+    }
     let info = afterq_backend_rustcrypto::backend().info();
     for component in info.components {
         let locked = locked_versions(component.name);

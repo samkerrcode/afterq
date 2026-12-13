@@ -26,16 +26,27 @@ bullet that starts with `**Breaking:**`, under Changed or Removed. The reasons a
 
 | Change since the last release | Version bump | CHANGELOG |
 |---|---|---|
-| Bug fixes, docs, new API that breaks no caller, new registry entries | patch (0.1.0 → 0.1.1) | **Added** / **Fixed** |
-| Any public API change that can break a caller (a signature, a removed or renamed item, a new required argument, a changed default that refuses what used to work) | minor (0.1 → 0.2) | **Breaking**, with what to do instead |
-| A build stops opening a format it used to open (for example `PQE1` after `PQE2` arrives) | minor | **Breaking**; the old magic is still recognized and refused with `Unsupported` |
+| Bug fixes, docs, new API that breaks no caller, new registry entries that add no variant to an exhaustive enum | patch (0.1.0 → 0.1.1) | **Added** / **Fixed** |
+| Any public API change that can break a caller (a signature, a removed or renamed item, a new required argument, a new variant in an exhaustive public enum such as `Status`, a changed default that refuses what used to work) | minor (0.1 → 0.2) | **Breaking**, with what to do instead |
+| A build stops opening a format it used to open (for example `PQE1` after `PQE2` arrives); allowed only once an earlier release could open the old format and write its successor | minor | **Breaking**; the old magic is still recognized and refused with `Unsupported` |
 | A change to what any released format's bytes mean | **never**: define a new format with a new magic (`PQE2`, `PQP2`, …) through SPEC.md first | |
 | Reusing a wire ID that has appeared in a release | **never** | |
 
 All four crates share one version, so a breaking change in any of them is a minor bump for
 all four. "Breaking" includes `afterq-core` and `afterq-backend-rustcrypto`, even though
-they are internal: `afterq`'s exact pins keep them in step, so callers of `afterq` only see
-`afterq`'s own changes.
+they are internal. `afterq` re-exports much of `afterq-core` (`Error`, `Status`, `Suite`,
+the identifier types, `registry`, `Backend`, the `primitives` and `secret` modules), so a
+change to any re-exported `afterq-core` item is a change to `afterq`'s public API and is
+judged by the table above.
+
+What the public API covers: every public item of the four crates, including `afterq::format`,
+`afterq::armor` and `afterq::registry`, except
+
+- `afterq::hpke`, which is public only for the known-answer harness and whose module docs
+  say it is not covered by any stability promise, and
+- anything behind `afterq`'s `test-support` feature (hidden from the docs).
+
+A breaking change to an exempt item still goes in the CHANGELOG, under Changed.
 
 Before a release, answer these from `git diff vLAST..HEAD`:
 
@@ -70,6 +81,9 @@ Before a release, answer these from `git diff vLAST..HEAD`:
    cargo xtask ci --strict
    cargo package -p afterq-core -p afterq-backend-rustcrypto -p afterq -p afterq-cli
    cargo package --list -p afterq       # repeat per crate: LICENSE-* and README.md present
+   for c in afterq-core afterq-backend-rustcrypto afterq afterq-cli; do
+     cmp LICENSE-APACHE crates/$c/LICENSE-APACHE && cmp LICENSE-MIT crates/$c/LICENSE-MIT
+   done                                 # the crates carry copies, not links: keep them identical
    ```
 
    `cargo package` builds each crate from its packaged sources, as crates.io will.
@@ -88,7 +102,7 @@ Before a release, answer these from `git diff vLAST..HEAD`:
 6. Verify:
    - docs.rs builds `afterq` (features `rustcrypto` and `std`, from
      `[package.metadata.docs.rs]`).
-   - In an empty directory, `cargo install afterq-cli` installs a working `afterq`, and
+   - In an empty directory, `cargo install --locked afterq-cli` installs a working `afterq`, and
      `afterq --version` reports X.Y.Z.
    - A new project with `cargo add afterq` builds the README example.
 
