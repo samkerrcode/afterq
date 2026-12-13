@@ -21,7 +21,7 @@ unless they ask not to be.
 
 ## Scope
 
-In scope: this repository's code, its wire format once `docs/SPEC.md` exists, its
+In scope: this repository's code, its wire formats as specified in `docs/SPEC.md`, its
 documentation where it could lead users to an unsafe configuration, and how AfterQ uses its
 cryptography libraries (for example a missing key validation or a misused API).
 
@@ -31,4 +31,14 @@ Out of scope, but please report them upstream: vulnerabilities inside a dependen
 
 ## Supported versions
 
-Only the latest commit on `main` is supported until the first release.
+| Version | Supported |
+|---|---|
+| Latest release on crates.io (today 0.1.x) | Yes |
+| `main` | Yes: security fixes land here first |
+| Older releases | No: upgrade to the latest release |
+
+Security fixes are made on `main` and ship in the next release. If a fix is urgent and `main`
+has changes that can't go out yet, we branch from the affected release's tag (for example
+`v0.1.0`), apply the fix there, and tag a patch release (`v0.1.1`); the fix is also made on
+`main`. While AfterQ is `0.x`, only the latest minor series gets patch releases. If a fix needs a
+breaking change, it comes in a new minor release, and the advisory says how to upgrade.

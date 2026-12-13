@@ -1,7 +1,12 @@
 //! The `rustcrypto` backend for AfterQ: the L0 traits implemented with the pure-Rust
 //! RustCrypto crates.
 //!
-//! > **Experimental, unaudited.** Don't use it to protect real data.
+//! > **Experimental, unaudited.** Don't use it to protect real data. The `PQE1` wire format
+//! > is provisional and **unstable**: a later 0.x release may replace it with a new format
+//! > version and stop opening it.
+//! >
+//! > **Internal crate.** Published only because `afterq` depends on it (feature
+//! > `rustcrypto`, the default); it has no stable API of its own. Depend on `afterq` instead.
 //!
 //! This is the only kind of crate in AfterQ that imports cryptography libraries. It
 //! implements the typed traits of [`afterq_core::traits`] for each algorithm it serves,

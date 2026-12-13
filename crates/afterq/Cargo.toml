@@ -5,7 +5,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
 readme = "../../README.md"
 categories = ["cryptography", "no-std"]
 keywords = ["post-quantum", "ml-kem", "x-wing", "envelope", "encryption"]
@@ -25,7 +25,8 @@ aws-lc-rs = []
 std = []
 # Not a backend. Exposes HPKE key-schedule internals (`afterq::hpke::key_schedule` from a
 # shared secret, and the key, base-nonce and exporter-secret getters) for the known-answer
-# harness, which enables it. Never enable it in an application.
+# harness, which enables it. Never enable it in an application. Hidden from the docs and
+# outside semver: what it exposes may change or go away in any release.
 test-support = []
 
 [dependencies]

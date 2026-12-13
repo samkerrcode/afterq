@@ -6,7 +6,8 @@
 //! >
 //! > The raw key schedule (`key_schedule`, from a shared secret) and the getters for its
 //! > key, base nonce and exporter secret exist only with the `test-support` feature, which
-//! > the known-answer harness enables. Never enable it in an application.
+//! > the known-answer harness enables. Never enable it in an application. They are hidden
+//! > from these docs and outside semver: any release may change or remove them.
 //!
 //! Implemented once, here, from the RFC: the labelled KDF functions (§4), the base-mode key
 //! schedule (§5.1), the encryption context with its sequence number (§5.2), the secret
@@ -134,6 +135,7 @@ impl fmt::Debug for KeySchedule<'_> {
 /// [`Error::UnknownAlgorithm`] if either is unregistered or has no HPKE codepoint, with
 /// [`Error::Unsupported`] for a one-stage KDF or one the backend does not serve.
 #[cfg(feature = "test-support")]
+#[doc(hidden)]
 pub fn key_schedule<'b>(
     backend: &'b dyn Backend,
     kem_hpke_id: u16,
@@ -224,6 +226,7 @@ pub(crate) fn run_key_schedule<'b>(
 }
 
 #[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
 impl KeySchedule<'_> {
     /// The AEAD key (known-answer tests only; feature `test-support`).
     pub fn key(&self) -> &SecretVec {

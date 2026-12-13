@@ -7,7 +7,28 @@ Everything here is **experimental and unaudited**.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-12
+
+The first release on crates.io: `afterq` (the library) and `afterq-cli` (the `afterq` tool),
+with the internal crates `afterq-core` and `afterq-backend-rustcrypto`. **Experimental,
+unaudited.** The `PQE1` wire format is provisional and **unstable** until the transcript has
+been reviewed by an expert (gate G1b; decision D2.5): its bytes never change, but a later
+0.x release may replace it with a new format (`PQE2`) and eventually stop opening files
+written by this one. The `PQE1` golden vectors are frozen: they record what 0.1.0 writes.
+
 ### Added
+
+- Release metadata: `repository`, copies of the license files in every published crate,
+  READMEs for the two internal crates, keywords and categories for `afterq-cli`.
+- Compatibility rules from this release on (ROADMAP.md › Stability promises): a released
+  format's bytes never change in place (a change gives a new magic, `PQE2`); a later 0.x may
+  stop opening `PQE1`, but only after an earlier release could open it and write its
+  successor, and it still refuses `PQE1` with `Unsupported`; breaking API changes come only
+  in minor releases, under **Breaking**.
+- Tests that compare against repository files (`docs/SPEC.md`, the golden vectors, the
+  workspace `Cargo.lock`) skip themselves when a published crate is tested on its own.
+- Decision D2.7: algorithm status stays one linear order in `SealPolicy` and `OpenPolicy`;
+  a separate switch to refuse `Experimental` can be added later without breaking callers.
 
 - Phase 2. The `PQE1` format is unchanged and still provisional (decision D2.5): every
   earlier golden vector is byte-identical.
@@ -96,7 +117,7 @@ Everything here is **experimental and unaudited**.
   DEK, fails `header_mac`, and the next candidate opens) and the mixed-failure vectors
   `r13-before-later-r12`, `r14-before-later-r13` and `r21-before-r20`.
 - `afterq` feature `test-support` (not a backend): HPKE key-schedule internals for the KAT
-  harness only.
+  harness only. Hidden from the docs and outside semver: never enable it in an application.
 
 - Phase 0: Cargo workspace with `afterq-core` (L0 traits, algorithm registry, secret
   types, opaque error; `no_std`), `afterq-backend-rustcrypto` (the first backend), `afterq`
@@ -130,3 +151,6 @@ Everything here is **experimental and unaudited**.
   `Option`. SPEC.md states the rule order (one pass over the header; R21 before R20) and makes
   the key-commitment claim computational; THREAT_MODEL.md narrows the timing, identity and
   memory claims.
+
+[Unreleased]: https://github.com/samkerrcode/afterq/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/samkerrcode/afterq/releases/tag/v0.1.0

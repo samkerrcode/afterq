@@ -61,15 +61,22 @@ Total to a feature-complete 0.x: about **6–9 months full-time**.
 
 ### Stability promises for embedding
 
-So that other projects can depend on this crate early without it breaking under them:
+So that other projects can depend on this crate early without it breaking under them. The rules that apply to every release from 0.1 on are below the table; the release checklist is in [docs/RELEASING.md](docs/RELEASING.md#compatibility-rules).
 
 | From | Stable | May still change |
 |---|---|---|
-| 0.1 (MVP) | `seal`/`open`/`Sealer`/`Opener` signatures (including the context and open-policy parameters), `Suite` names | Wire format (bumped with the `ver` byte, never silently), error details |
+| 0.1 (MVP) | Semver: a patch release (0.1.x) never breaks a caller. The bytes of every released format (`PQE1`, `PQP1`, `PQS1`). We aim to keep the `seal`/`open`/`Sealer`/`Opener` signatures and the `Suite` names, but before Phase 4 they are a goal, not a promise | In a minor release (0.2, 0.3, …): any public API, listed under **Breaking** in the CHANGELOG; error details; which formats a build can open (a new format gets a new magic, `PQE2`) |
 | Phase 4 | `PQE1` structure frozen. New algorithms, stanza types and extensions keep arriving without a version bump; only structural changes mean `PQE2`, and old files stay recognized ([compatibility policy](docs/DESIGN.md#draft-tracking)) | Keyring API, set of registered algorithms |
 | Phase 6 | Keyring API and the `KeyStore`, `RootWrap` and `Signer` traits | Adapter APIs; `Experimental` algorithms (may be removed before 1.0) |
 
-Every wire-format version that ships keeps its golden vectors in `tests/vectors/pqe*/` permanently, and CI checks that they still decrypt. Vectors committed during Phases 1–2 are **provisional**: they pin behaviour for development and may be regenerated when a gate decision changes. They become normative when 0.1 ships.
+**Rules from 0.1 on** (decided 2026-12-12, amending D2.5):
+
+- **A released format never changes in place.** Once a release writes `PQE1` (or the key records `PQP1`/`PQS1`), those bytes mean the same thing forever. Any change an existing reader would misread, including one from the G1b expert review, gets a new magic (`PQE2`), as SPEC.md § 4 already requires. Files are never silently reinterpreted.
+- **Reading old formats may end in a minor release.** A later 0.x may stop opening `PQE1`, but only after an earlier release could both open `PQE1` and write its successor, so every file can be moved by opening and sealing it again (re-seal automates this from Phase 4). The release that stops must still recognize the magic, refuse with `Unsupported` (not a generic failure), and say so under **Breaking** in the CHANGELOG. Released versions stay on crates.io, so `afterq-cli` 0.1 can always open 0.1 files.
+- **Breaking API changes go in minor releases only,** each listed under **Breaking** with what to do instead. Patch releases may add API but never break it.
+- **Wire IDs that appear in a release are never reused** ([compatibility policy](docs/DESIGN.md#draft-tracking)); G1b can add assignments or retire them, not reassign them.
+
+Every wire-format version that ships keeps its golden vectors in `tests/vectors/pqe*/` permanently, and CI checks that they still decrypt. Vectors committed during Phases 1–2 were provisional: they pinned behaviour for development and were regenerated when a gate decision changed. **From 0.1 the `PQE1` vectors are frozen**: they record what 0.1 writes, and `cargo xtask vectors --check` fails if the code stops producing them. "Provisional" (D2.5) now means that `PQE1` may be superseded by `PQE2` after G1b, not that its bytes may change.
 
 ## Repository layout (target)
 
@@ -79,7 +86,7 @@ crates/
   afterq-backend-rustcrypto/
   afterq-kat/              KAT harness driven by registry IDs (not published)
   afterq-backend-libcrux/  (Ph 3)
-  afterq-backend-awslc/    (Ph 3)
+  afterq-backend-aws-lc-rs/ (Ph 3; a backend crate is named after its feature)
   afterq/                  public crate: L1 envelope (+ L2 behind the `keyring` feature)
   afterq-keyring/          L2 (Ph 4), if it outgrows a feature
   afterq-stores/           Vault / KMS / PKCS#11 (Ph 5)
@@ -112,7 +119,7 @@ Every major decision has a phase, a proposed answer and a place where the result
 |---|---|---|---|---|
 | [x] | D0.1 | First backend | Decided 2026-12-10: RustCrypto, with exact pins chosen after reading each changelog (`ml-kem` 0.3.7 for its timing fixes; `getrandom` held at 0.4.3). Versions and reasons in [STANDARDS.md](docs/STANDARDS.md#crates-the-rustcrypto-backend) | Task 1 |
 | [x] | D0.2 | Default backend feature | Decided 2026-12-10: `rustcrypto` is the default; others need `default-features = false`. No backend, or two, is a `compile_error!`; `libcrux` and `aws-lc-rs` exist as features that fail with "planned for Phase 3". `cargo xtask features` checks both failure cases | Task 2 |
-| [x] | D0.3 | Crate name | Decided 2026-12-10: brand **AfterQ** ("post-quantum encryption for files and messages"); crate, CLI and package names `afterq` (`afterq-core`, `afterq-cli`, …). Availability on crates.io, PyPI and npm confirmed by a maintainer in Task 3 | Task 3 |
+| [x] | D0.3 | Crate name | Decided 2026-12-10: brand **AfterQ** ("post-quantum encryption for files and messages"); crate, CLI and package names `afterq` (`afterq-core`, `afterq-cli`, …). Availability on crates.io, PyPI and npm confirmed by a maintainer in Task 3. Refined 2026-12-12 for crates.io: `afterq` (library), `afterq-cli` (binary `afterq`), and the internal `afterq-core` and `afterq-backend-rustcrypto`, all published ([MVP › Release names](#mvp-afterq-01-after-phase-2-only-when-the-maintainer-asks)). Binding names and versions are D7.2 | Task 3 |
 | [x] | D0.4 | Toolchain and MSRV | Decided 2026-12-10: toolchain pinned to 1.100.0; MSRV **1.88** (needed by `sha2` 0.11.1+), checked in CI. The MSRV-aware resolver keeps `aes` at 0.9.2 (0.9.3+ needs 1.89 and has no security fix) | Task 7 |
 | [x] | D0.5 | X-Wing revision | Decided 2026-12-10: revision 11. The crate implements draft 06, whose construction and Appendix C vectors are identical to revision 11; all three revision-11 vectors pass. Decapsulation accepts an all-zero X25519 output, as revision 11 specifies; on the watch list in STANDARDS.md | Tasks 1, 1a |
 | [x] | D0.6 | L0 trait shape | Decided 2026-12-10, after the [paper check](docs/backend-api-check.md): backend-owned RNG; typed traits with caller-provided output buffers sized from the registry, plus `dyn` traits for run-time choice; deterministic encapsulation only in `afterq_core::hazmat`, not reachable from `afterq`; `Kdf` with extract/expand and a one-stage `derive`; private keys tagged `Seed` or `Expanded` | Tasks 9a–11 |
@@ -157,12 +164,12 @@ G1b, expert sign-off (non-blocking: R&D continues; `PQE1` stays provisional unti
 | [x] | D2.2 | Key-file and armor formats. **First decide** how a fingerprint survives a draft-to-final codepoint change (G1a finding C) | Decided 2026-12-11. Fingerprint `SHA-256(u16(key family) ‖ public key)`, `key_id` its first 16 bytes. The key family is a registry field equal to the wire ID for every KEM registered now, so no byte changes; a final codepoint whose keys are byte-identical to a draft's inherits the draft's family, so fingerprints and `key_id`s survive the change ([#11](https://github.com/samkerrcode/afterq/issues/11) asks about using one key under both IDs). Key records `PQP1` (public) and `PQS1` (secret, with a key-encoding tag) in RFC 7468 strict armor with labels `AFTERQ PUBLIC KEY` and `AFTERQ SECRET KEY`; envelopes armor as `AFTERQ ENCRYPTED FILE`; one canonical encoding, no comments or headers. Key files carry no suite. Secret key files are not encrypted at rest (owner-only permissions, as age identity files) | SPEC.md § 5 |
 | [x] | D2.3 | Streaming API: provisional versus verified output | Decided 2026-12-11: both exist. `Opener`, `io::OpenReader` and `io::open_stream` release chunk-authenticated plaintext, documented as provisional until `finish`; the verified paths are one-shot `open` (in memory) and `io::open_to_path` (a temporary file, renamed only after `finish`). The CLI writes files through the verified path, holds stdout output in memory (up to 64 MiB) until the object is authenticated, and streams provisional plaintext only with `--provisional` ([#10](https://github.com/samkerrcode/afterq/issues/10)) | DESIGN.md › Opening |
 | [x] | D2.4 | README scope and non-goals | Decided 2026-12-11: README › What AfterQ is not, from DESIGN.md › Security scope: not a session protocol, no freshness, no recipient anonymity, length visible, no sender authentication yet, rewrap is not revocation, secret key files not encrypted at rest | README.md |
-| [x] | D2.5 | Provisional vectors become normative | Decided 2026-12-11: G1b has not taken place, so the vectors stay provisional and 0.1, when it is published, ships with `PQE1` marked unstable (README, crate docs, CHANGELOG). Revisited when G1b closes | CHANGELOG.md |
+| [x] | D2.5 | Provisional vectors become normative | Decided 2026-12-11: G1b has not taken place, so the vectors stay provisional and 0.1, when it is published, ships with `PQE1` marked unstable (README, crate docs, CHANGELOG). Revisited when G1b closes. **Amended 2026-12-12:** once 0.1 is published, `PQE1`'s bytes never change in place; a G1b change gives a new magic (`PQE2`), and "unstable" means `PQE1` may be superseded and later 0.x releases may stop opening it ([rules from 0.1 on](#stability-promises-for-embedding)) | CHANGELOG.md |
 | [x] | D2.6 | Does a suite constrain the recipient's KEM? Today `seal(Suite::Cnsa2, …)` to an X-Wing key succeeds, and `OpenPolicy` cannot require a KEM (G1a finding A) | Decided 2026-12-11 as proposed: a suite names the recipient KEMs it seals to (`Cnsa2`: ML-KEM-1024 only; `Default`, `DefaultXChaCha`, `Embedded`: any post-quantum or hybrid KEM) and `seal` refuses others with `Policy`. `OpenPolicy` gains `required_suite`: the profile must be the suite's (R18) and the candidate stanza's KEM, KDF and AEAD the suite's (R20), else `Policy`. A general set of acceptable algorithms can join the non-exhaustive policy later | DESIGN.md › Suites |
 
-| [ ] | D2.7 | Algorithm status is one linear order (`Recommended` < `Experimental` < `Deprecated` < `Forbidden`), so the default `OpenPolicy` (least acceptable `Deprecated`) accepts drafts, and no policy can accept `Deprecated` while refusing `Experimental` (Phase 2 PR review). Decide before 0.1 is published; Phase 3 does not depend on it | Proposed 2026-12-12: keep the linear minimum for 0.1, since opening drafts by default is what reading today's files needs (every suite is `Experimental`), and add a separate switch to both non-exhaustive policies (for example `refuse_experimental`) when a caller needs to refuse drafts while still reading `Deprecated` files; adding a field later breaks no caller | DESIGN.md › Algorithm status |
+| [x] | D2.7 | Algorithm status is one linear order (`Recommended` < `Experimental` < `Deprecated` < `Forbidden`), so the default `OpenPolicy` (least acceptable `Deprecated`) accepts drafts, and no policy can accept `Deprecated` while refusing `Experimental` (Phase 2 PR review). Decide before 0.1 is published; Phase 3 does not depend on it | Decided 2026-12-12 as proposed: keep the linear minimum for 0.1, since opening drafts by default is what reading today's files needs (every suite is `Experimental`), and add a separate switch to both non-exhaustive policies (for example `refuse_experimental`) when a caller needs to refuse drafts while still reading `Deprecated` files; adding a field later breaks no caller | DESIGN.md › Algorithm status |
 
-**G2 status: passed 2026-12-11** (no D2 decision is marked Review). D2.7 was added on 2026-12-12 from the PR review; it gates only publishing 0.1. D2.5 leaves `PQE1` provisional until G1b. Two Phase 2 areas went to expert review as non-blocking issues: streaming release of unverified plaintext ([#10](https://github.com/samkerrcode/afterq/issues/10)) and key identity across a codepoint change ([#11](https://github.com/samkerrcode/afterq/issues/11)).
+**G2 status: passed 2026-12-11** (no D2 decision is marked Review). D2.7 was added on 2026-12-12 from the PR review, gated only publishing 0.1, and was decided the same day as proposed. D2.5 leaves `PQE1` provisional until G1b. Two Phase 2 areas went to expert review as non-blocking issues: streaming release of unverified plaintext ([#10](https://github.com/samkerrcode/afterq/issues/10)) and key identity across a codepoint change ([#11](https://github.com/samkerrcode/afterq/issues/11)).
 
 ### Phase 3: before the second backend is merged
 
@@ -197,6 +204,7 @@ G4 also needs these tests: rewrap of a header with an altered unrelated stanza o
 | [ ] | D6.2 | 6 | Expected-signer policy | Supplied by the caller in the open policy; an unsigned file fails when a signer is required | DESIGN.md |
 | [ ] | D6.3 | 6 | COSE recipients (Q10) | COSE stays a separate encoding of the same model | SPEC.md |
 | [ ] | D7.1 | 7 | Adapter surface | Suites, context and policy only; no primitive-level or deterministic operations | DESIGN.md |
+| [ ] | D7.2 | 7 | Binding package names, build tools and versions | The rows marked D7.2 in [MVP › Release names](#mvp-afterq-01-after-phase-2-only-when-the-maintainer-asks) and the binding half of "Versions across registries" there | ROADMAP.md |
 | [ ] | D8.1 | 8 | Draft wire IDs at 1.0 (Q25) | Recognized forever; opening moves behind a legacy feature after the migration tools have shipped | DESIGN.md |
 | [ ] | D8.2 | 8 | External audit | Required for 1.0, if funded | README.md |
 
@@ -406,15 +414,32 @@ Open items, as of 2026-12-12.
 
 1. **Expert review: streaming output** ([#10](https://github.com/samkerrcode/afterq/issues/10), non-blocking). Is releasing chunk-authenticated plaintext before `finish` acceptable with the naming and documentation chosen in D2.3, and are the verified paths enough?
 2. **Expert review: key identity** ([#11](https://github.com/samkerrcode/afterq/issues/11), non-blocking). The `key_family` design, and whether one key may be used under a draft and a final codepoint.
-3. **G1b is still open**, so `PQE1` and its vectors stay provisional (D2.5), and 0.1 would ship marked unstable.
+3. **G1b is still open**, so `PQE1` stays provisional (D2.5) and 0.1 ships marked unstable: its bytes and vectors are frozen, but G1b may lead to a successor format (`PQE2`).
 4. **Owner-only files on Windows.** Key files and verified outputs get mode `0600` on Unix; on Windows they inherit the directory's ACL. Revisit with the keyring.
 5. **CLI memory on standard output.** Verified output to stdout is capped at 64 MiB; larger files need `-o` or `--provisional`. A maintainer decision if that limit proves awkward.
-6. **D2.7, status ordering in policies,** before 0.1 is published (proposed answer in the table above).
+6. ~~**D2.7, status ordering in policies,** before 0.1 is published.~~ Decided 2026-12-12 as proposed (table above).
 
 ### MVP: `afterq` 0.1 (after Phase 2; only when the maintainer asks)
 
-- [ ] Version 0.1.0 for `afterq-core`, `afterq-backend-rustcrypto`, `afterq` and `afterq-cli`; remove `publish = false` from those four; crate metadata and READMEs; "experimental, unaudited" and "`PQE1` unstable" in each.
-- [ ] Reserve the names, publish, and tag. Nothing is pushed or published without an explicit request.
+- [x] Version 0.1.0 for `afterq-core`, `afterq-backend-rustcrypto`, `afterq` and `afterq-cli`; remove `publish = false` from those four; crate metadata and READMEs; "experimental, unaudited" and "`PQE1` unstable" in each. Done 2026-12-12: `repository` set; each crate carries copies of the license files so they ship in the package (copies, not symlinks, which a checkout without symlink support would turn into one-line path files; RELEASING.md checks they match the root); `afterq-core` and `afterq-backend-rustcrypto` have READMEs that call them internal; `test-support` is `#[doc(hidden)]` and outside semver; D2.7 decided. `cargo package` of the four crates builds each from its packaged sources.
+- [ ] Publish, and tag. Nothing is pushed or published without an explicit request. Steps: [docs/RELEASING.md](docs/RELEASING.md).
+- [ ] With the release, a maintainer creates the free npm organization `afterq`, which holds the `@afterq` scope and keeps the npm name for Phase 7 (D7.2). PyPI cannot be reserved without a real package, so the PyPI name stays unclaimed until the Python binding is published; if it is taken by then, D7.2 picks another.
+
+**Release names** (D0.3, refined 2026-12-12, for crates.io; the binding rows are proposals, decided in Phase 7 as D7.2). One name, `afterq`, on every registry:
+
+| Registry | Name | Published from |
+|---|---|---|
+| crates.io | `afterq` (the library; the only crate applications depend on) | `crates/afterq` |
+| crates.io | `afterq-cli` (installs the binary `afterq`) | `crates/afterq-cli` |
+| crates.io | `afterq-core`, `afterq-backend-rustcrypto` (internal, published because `afterq` depends on them) | their crates |
+| crates.io, later | `afterq-backend-libcrux`, `afterq-backend-aws-lc-rs` (Ph 3), `afterq-keyring`, `afterq-stores` (only if split out), `afterq-ffi` (Ph 7) | their crates |
+| PyPI (Ph 7, proposed in D7.2) | `afterq` (`import afterq`) | `crates/afterq-py` with maturin; the crate itself is not published |
+| npm (Ph 7, proposed in D7.2) | `afterq`; a free npm organization `afterq` holds the `@afterq` scope for later packages | `crates/afterq-wasm` with wasm-pack |
+| C (Ph 7, proposed in D7.2) | `libafterq` and `afterq.h`, as GitHub release artifacts with a pkg-config file | `crates/afterq-ffi` |
+
+crates.io and PyPI treat a release with no working code as name squatting, so a name is claimed by publishing something real, never a placeholder.
+
+**Versions across registries.** The four crates move together at one version (exact internal pins). Proposed for the bindings (D7.2, decided in Phase 7): each binding has its own version but follows the Rust minor while the project is `0.x`: Python `afterq` 0.1.x wraps `afterq` 0.1.x, so the Python package starts at 0.1.0 whenever it is first published. Patch versions are independent. Each binding reports the Rust crate version it wraps and the wire-format versions it reads and writes (`PQE1`); interoperability depends on the format version, not on matching package versions.
 
 ## Phase notes (beyond Phase 2)
 

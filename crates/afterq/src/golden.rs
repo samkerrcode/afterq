@@ -1930,6 +1930,15 @@ fn repo_path(relative: &str) -> std::path::PathBuf {
         .join(relative)
 }
 
+/// Whether this crate is being built inside the AfterQ repository, where `docs/SPEC.md`
+/// and `tests/vectors/` exist. False for the published package unpacked on its own (for
+/// example by a distribution packager running `cargo test`), which ships neither.
+fn in_repository() -> bool {
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).canonicalize();
+    let in_repo = repo_path("crates/afterq").canonicalize();
+    matches!((here, in_repo), (Ok(a), Ok(b)) if a == b)
+}
+
 /// The text between the markers of the generated SPEC.md block, and its byte range.
 fn find_block(spec: &str) -> (usize, usize) {
     let begin = spec
@@ -1949,6 +1958,10 @@ fn block_text(inner: &str) -> String {
 
 #[test]
 fn golden_files_are_current() {
+    if !in_repository() {
+        eprintln!("not in the AfterQ repository: {SPEC_PATH} and {VECTORS_PATH} not compared");
+        return;
+    }
     let spec = std::fs::read_to_string(repo_path(SPEC_PATH))
         .expect("read docs/SPEC.md")
         .replace("\r\n", "\n");
