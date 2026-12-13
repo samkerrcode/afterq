@@ -3,7 +3,7 @@
 //!
 //! > **Experimental, unaudited.** Nothing here has had a security review. Don't use it to
 //! > protect real data. The `PQE1` wire format is provisional and **unstable**: a later 0.x
-//! > release may change it.
+//! > release may replace it with a new format version and stop opening it.
 //! >
 //! > **Internal crate.** Published only because `afterq` depends on it; it has no stable API
 //! > of its own. Depend on `afterq` instead.

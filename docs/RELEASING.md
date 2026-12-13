@@ -18,6 +18,35 @@ dependencies are exact `=` pins), in this order:
 
 Every other package (`afterq-kat`, `afterq-examples`, `xtask`) has `publish = false`.
 
+## Compatibility rules
+
+These apply to every release from 0.1.0 on. A **Breaking** entry in the CHANGELOG is a
+bullet that starts with `**Breaking:**`, under Changed or Removed. The reasons are in
+[ROADMAP.md › Stability promises](../ROADMAP.md#stability-promises-for-embedding).
+
+| Change since the last release | Version bump | CHANGELOG |
+|---|---|---|
+| Bug fixes, docs, new API that breaks no caller, new registry entries | patch (0.1.0 → 0.1.1) | **Added** / **Fixed** |
+| Any public API change that can break a caller (a signature, a removed or renamed item, a new required argument, a changed default that refuses what used to work) | minor (0.1 → 0.2) | **Breaking**, with what to do instead |
+| A build stops opening a format it used to open (for example `PQE1` after `PQE2` arrives) | minor | **Breaking**; the old magic is still recognized and refused with `Unsupported` |
+| A change to what any released format's bytes mean | **never**: define a new format with a new magic (`PQE2`, `PQP2`, …) through SPEC.md first | |
+| Reusing a wire ID that has appeared in a release | **never** | |
+
+All four crates share one version, so a breaking change in any of them is a minor bump for
+all four. "Breaking" includes `afterq-core` and `afterq-backend-rustcrypto`, even though
+they are internal: `afterq`'s exact pins keep them in step, so callers of `afterq` only see
+`afterq`'s own changes.
+
+Before a release, answer these from `git diff vLAST..HEAD`:
+
+1. Do the committed golden vectors for every released format still pass, byte for byte
+   (`cargo xtask vectors --check`), with no file in `tests/vectors/pqe1/` edited or deleted?
+   If a vector had to change, stop: that is a format change and needs a new magic.
+2. Does anything under **Breaking** exist? Then the release is a minor bump, never a patch.
+3. Is every public item that was removed or changed listed, with its replacement?
+4. Do the README and crate docs still describe the format's status correctly
+   ("provisional and unstable" until G1b closes)?
+
 ## One-time setup
 
 1. Sign in to crates.io with GitHub and verify the account's email address.
@@ -29,7 +58,7 @@ Every other package (`afterq-kat`, `afterq-examples`, `xtask`) has `publish = fa
 
 ## Steps
 
-1. On a branch `release/X.Y.Z`:
+1. On a branch `release/X.Y.Z`, after checking the [compatibility rules](#compatibility-rules):
    - Set `version` in `[workspace.package]` and the three `=X.Y.Z` pins in
      `[workspace.dependencies]` of the root `Cargo.toml`.
    - Move the `[Unreleased]` notes in `CHANGELOG.md` to `## [X.Y.Z] - <date>` and update the

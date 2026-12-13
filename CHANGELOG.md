@@ -19,6 +19,10 @@ release may not open files written by this one.
 
 - Release metadata: `repository`, the license files in every published crate, READMEs for
   the two internal crates, keywords and categories for `afterq-cli`.
+- Compatibility rules from this release on (ROADMAP.md › Stability promises): a released
+  format's bytes never change in place (a change gives a new magic, `PQE2`); a later 0.x may
+  stop opening `PQE1` but refuses it with `Unsupported`; breaking API changes come only in
+  minor releases, under **Breaking**. The `PQE1` golden vectors are frozen from 0.1.0.
 - Decision D2.7: algorithm status stays one linear order in `SealPolicy` and `OpenPolicy`;
   a separate switch to refuse `Experimental` can be added later without breaking callers.
 
