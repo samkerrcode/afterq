@@ -39,3 +39,16 @@
 ## Baseline
 
 `cargo xtask kat --verbose` before (`5f67e97`) and after: every file's pass, fail and skip counts and every skip reason are identical, except `hpke-pq/test-vectors.json`, which goes from 8 to 10 passes with the two new published-API checks. Totals: 2983 → 2985 passed, 0 failed, 328 skipped. `cargo xtask vectors --check` passes: the golden vectors and the SPEC.md hexdump are byte-identical. No algorithm, registry entry, codepoint, wire byte or dependency changed.
+
+## Second review: PR #26
+
+A read-only AI review of PR #26 at `498ced3`. It found no security or correctness defect. It confirmed that the exposure is gone in every build, that derivation cannot be reached outside `afterq::hpke`, that the raw key is dropped and zeroized (also on the error path), that the feature is inert and that the cryptography was moved, not rewritten. All nine CI jobs passed on that commit, including Windows (the relative `#[path]` and `include_str!` paths) and MSRV. Follow-ups made in the same PR:
+
+| Finding | Disposition |
+|---|---|
+| "Opens the vectors through the public API" overstated the coverage in DESIGN.md, ROADMAP R1 and the `afterq::hpke` docs: only vectors whose KEM AfterQ serves can be opened that way (2 today), and the RFC 9180 classical-KEM vectors cannot | **Reworded** in those places and in `afterq-kat`'s module comment |
+| The no-build-switch test is a string scan, not a proof. It missed `debug_assert!`, `env!` and macros | **Widened and described as a heuristic.** It now also rejects `debug_assert!`, `env!`, the `include` macros and `macro_rules!`; tried with an injected `debug_assert!`. Its comment and the file header say what it is |
+| `cargo test --doc RemovedTestSupport` passes when the filter matches nothing | **Fixed.** `cargo xtask features` counts the passing `RemovedTestSupport` doctests and fails unless there are 7; tried with an expected count of 8 |
+| An item added to `rfc9180.rs` that `afterq-kat` does not call will fail `dead_code` under `clippy -D warnings` in the harness | **Documented** in the file header, with what to do |
+| The test name `derived_secrets_become_a_context_without_a_key_copy` claimed more than it asserted | **Renamed** to `derived_secrets_become_a_working_context`; the struct definition is what guarantees there is no copy |
+| #24's "Done when" could not be met as written | **#24 amended**: ROADMAP history, CHANGELOG and `docs/reviews/` are exempt, and the harness test and xtask comment that name the feature are added to its tasks. Decide #25 first, because #24's handling of the doctests depends on it |

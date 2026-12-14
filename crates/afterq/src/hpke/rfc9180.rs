@@ -11,11 +11,17 @@
 //!
 //! * the only imports are `alloc`, `core` and `afterq_core`; nothing names the enclosing
 //!   crate or module;
-//! * nothing is conditional: no `cfg` attribute and no `cfg!` (an `afterq-kat` test checks
-//!   this);
+//! * nothing is conditional: no `cfg` attribute, `cfg!`, `debug_assert!` or `env!`. An
+//!   `afterq-kat` test scans for these. The scan is a string search, not a proof, so keep
+//!   the file plain: no macros of its own and no `include!`;
 //! * nothing is public that leaks a secret. The derivation step, [`derive_key_schedule`],
 //!   is crate-private in both builds; the harness reads its output, `afterq` never exposes
 //!   it.
+//!
+//! Both builds run `clippy -D warnings`, and `afterq-kat` calls only part of this file. An
+//! item added here that `afterq-kat` does not use therefore fails as `dead_code` in the
+//! harness. Before allowing it in `afterq-kat`'s `mod` declaration, either use the item in
+//! the harness (better: test it there) or put it in `hpke.rs` instead.
 //!
 //! [RFC 9180]: https://www.rfc-editor.org/rfc/rfc9180
 

@@ -214,7 +214,7 @@ Decisions that come from maintaining a published release and belong to no phase.
 
 | | ID | Release | Decision | Proposed answer | Recorded in |
 |---|---|---|---|---|---|
-| [x] | R1 | 0.1.1 | How the known-answer harness reaches HPKE intermediate values once the `test-support` feature has to go ([#19](https://github.com/samkerrcode/afterq/issues/19)) | Decided 2026-12-13 after an AI review that compared four options ([docs/reviews/issue-19.md](docs/reviews/issue-19.md)): `afterq-kat` compiles `afterq`'s HPKE key-schedule source privately (`#[path]`). The file has no build switches. Derivation is separated from context construction, so no context keeps a raw AEAD key. The harness also opens the vectors through the public API. In 0.1.1 `test-support` stays declared but does nothing; it is removed in 0.2.0. Not chosen: a custom `--cfg`, which leaves a secret-exposing switch in the published source and changes `cargo test --workspace`; public outputs only, which loses the intermediate checks; and moving the KATs into `afterq` unit tests, which is still possible if testing the exact compiled crate becomes a requirement | DESIGN.md › Assurance requirements |
+| [x] | R1 | 0.1.1 | How the known-answer harness reaches HPKE intermediate values once the `test-support` feature has to go ([#19](https://github.com/samkerrcode/afterq/issues/19)) | Decided 2026-12-13 after an AI review that compared four options ([docs/reviews/issue-19.md](docs/reviews/issue-19.md)): `afterq-kat` compiles `afterq`'s HPKE key-schedule source privately (`#[path]`). The file has no build switches. Derivation is separated from context construction, so no context keeps a raw AEAD key. The harness also opens, through the public API, the HPKE vectors whose KEM AfterQ serves (2 today), and the `PQE1` vectors open through `afterq::open`. In 0.1.1 `test-support` stays declared but does nothing; it is removed in 0.2.0. Not chosen: a custom `--cfg`, which leaves a secret-exposing switch in the published source and changes `cargo test --workspace`; public outputs only, which loses the intermediate checks; and moving the KATs into `afterq` unit tests, which is still possible if testing the exact compiled crate becomes a requirement | DESIGN.md › Assurance requirements |
 | [ ] | R2 | 0.2.0 | Does `afterq::hpke` stay public? Its stated reason, the KAT harness, no longer applies after R1 ([#25](https://github.com/samkerrcode/afterq/issues/25)) | Make it crate-private in 0.2.0 unless someone names a standalone-HPKE use. Move the harness's published-API check to an `afterq` unit test, or rely on the `PQE1` vectors | DESIGN.md, RELEASING.md |
 
 ## Standards
@@ -475,8 +475,8 @@ Patch releases carry fixes that break no caller. Breaking cleanups wait for the 
 
 **0.2.0 (minor).**
 
+- [ ] Decide R2, whether `afterq::hpke` stays public, and carry it out ([#25](https://github.com/samkerrcode/afterq/issues/25)). Do this first: #24's handling of the `RemovedTestSupport` doctests depends on it.
 - [ ] Remove the inert `test-support` feature ([#24](https://github.com/samkerrcode/afterq/issues/24)).
-- [ ] Decide R2, whether `afterq::hpke` stays public, and carry it out ([#25](https://github.com/samkerrcode/afterq/issues/25)).
 
 ## Phase notes (beyond Phase 2)
 

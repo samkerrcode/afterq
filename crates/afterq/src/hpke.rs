@@ -27,8 +27,11 @@
 //! **How it is tested.** The key schedule and contexts live in `hpke/rfc9180.rs`. The
 //! known-answer harness (`afterq-kat`, unpublished) compiles that same file privately to
 //! compare every intermediate value with the published vectors, starting from the vectors'
-//! shared secrets; it also opens those vectors through this module's public
-//! [`setup_base_receiver`], so the compiled code that the envelope uses is checked too.
+//! shared secrets. The compiled code is checked directly in two ways. HPKE vectors whose KEM
+//! AfterQ serves (today 2, from the HPKE-PQ draft) are also opened through this module's
+//! public [`setup_base_receiver`]. The `PQE1` golden vectors open through
+//! [`open`](crate::open), which calls [`open_base`]. The RFC 9180 vectors use classical
+//! KEMs, so they cannot be opened this way.
 //! Deterministic encapsulation is not available here: the harness obtains
 //! `(enc, shared_secret)` from `afterq_core::hazmat` itself.
 //!
@@ -280,7 +283,7 @@ mod tests {
     }
 
     #[test]
-    fn derived_secrets_become_a_context_without_a_key_copy() {
+    fn derived_secrets_become_a_working_context() {
         let b = backend();
         let ss = [7u8; 32];
         let secrets = derive_key_schedule(

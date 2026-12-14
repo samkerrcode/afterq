@@ -262,12 +262,28 @@ mod tests {
     /// The source that `afterq` and this harness both compile (`crate::hpke_rfc9180`).
     const SHARED_SOURCE: &str = include_str!("../../afterq/src/hpke/rfc9180.rs");
 
-    /// Both builds of the shared HPKE source must be one implementation: no build switch can
-    /// make the harness's copy behave differently from `afterq`'s, and nothing in it can
-    /// resolve to an item of whichever crate includes it.
+    /// Both builds of the shared HPKE source must be one implementation. This catches the
+    /// usual ways for the harness's copy to differ from `afterq`'s (conditional compilation,
+    /// build-dependent macros, paths that resolve in whichever crate includes the file). It is
+    /// a string search, not a proof. The compiled `afterq` is also checked directly
+    /// (`published_api_checks`, and the `PQE1` vectors through `afterq::open`).
     #[test]
     fn shared_hpke_source_has_no_build_switches() {
-        for forbidden in ["#[cfg", "#![cfg", "cfg!(", "crate::", "super::", "self::"] {
+        for forbidden in [
+            "#[cfg",
+            "#![cfg",
+            "cfg!(",
+            "debug_assert!(",
+            "debug_assert_",
+            "env!(",
+            "include!(",
+            "include_bytes!(",
+            "include_str!(",
+            "macro_rules!",
+            "crate::",
+            "super::",
+            "self::",
+        ] {
             assert!(
                 !SHARED_SOURCE.contains(forbidden),
                 "crates/afterq/src/hpke/rfc9180.rs must not contain `{forbidden}`"
