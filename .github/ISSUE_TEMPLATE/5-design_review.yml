@@ -1,0 +1,58 @@
+name: Design or spec review
+description: A question, gap or problem in the design, SPEC.md or the threat model that isn't an exploitable vulnerability.
+labels: ["design"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reviews of the design and the cryptographic decisions are the most useful contribution right now. Issues labeled [`expert-review`](https://github.com/samkerrcode/afterq/labels/expert-review) track the sign-offs that are wanted.
+
+        If what you found can be exploited (plaintext or key disclosure, a forgery, a tampered file that opens), report it [privately](https://github.com/samkerrcode/afterq/security/advisories/new) instead.
+
+  - type: dropdown
+    id: document
+    attributes:
+      label: Document
+      multiple: true
+      options:
+        - docs/SPEC.md (wire format, key schedule)
+        - docs/DESIGN.md
+        - docs/THREAT_MODEL.md
+        - docs/STANDARDS.md
+        - ROADMAP.md (a decision)
+    validations:
+      required: true
+
+  - type: input
+    id: section
+    attributes:
+      label: Section
+      description: The section or decision ID, with a link if you can.
+      placeholder: SPEC.md § 5.3, or decision D2.3
+    validations:
+      required: true
+
+  - type: textarea
+    id: finding
+    attributes:
+      label: Finding
+      description: What is unclear, inconsistent, underspecified or weaker than it should be, and why.
+    validations:
+      required: true
+
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested change
+      description: What you would change, with references to standards, papers or other implementations.
+
+  - type: dropdown
+    id: background
+    attributes:
+      label: Your background (optional)
+      description: Helps weigh the review; no credentials needed.
+      options:
+        - Cryptography researcher or protocol designer
+        - Security engineer or auditor
+        - Implementer of a related standard or library
+        - Other

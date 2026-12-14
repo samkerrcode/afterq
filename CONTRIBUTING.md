@@ -18,6 +18,57 @@ cryptographic decisions, test vectors, and careful bug reports.
 A change to the design starts as an edit to DESIGN.md (or, from Phase 1, `docs/SPEC.md`),
 not as code. Decisions marked **Review** in the roadmap need a second reader.
 
+## Issues
+
+Pick the form that fits on the [new issue](https://github.com/samkerrcode/afterq/issues/new/choose)
+page:
+
+| Form | For |
+|---|---|
+| Bug report | Something broken, or behavior that differs from the docs or SPEC.md |
+| Feature request | A new capability the roadmap doesn't plan |
+| Enhancement request | A better version of something that exists: speed, ergonomics, docs, hardening |
+| Algorithm or standard update | A new algorithm, draft revision, codepoint, status or crate update |
+| Design or spec review | A gap or problem in SPEC.md, DESIGN.md, the threat model or a decision |
+
+Questions and open-ended ideas go to [Discussions](https://github.com/samkerrcode/afterq/discussions).
+A maintainer triages each issue and adds the `approved` label when the work should go ahead.
+Never post real secret keys or plaintext; throwaway keys made for a report are fine.
+
+## Branches and pull requests
+
+- Branch off `main` and open a pull request back to `main`. There is no long-lived
+  development branch. Unless you have write access, work in a fork.
+- Name branches `<type>/<slug>`, in lowercase with hyphens, for example
+  `fix/zero-chunk-size` or `feat/libcrux-backend`. The types:
+
+  | Type | For |
+  |---|---|
+  | `feat` | New capability, including a new algorithm (the Algorithm track) |
+  | `fix` | Bug fix |
+  | `perf` | Performance, with numbers in the PR |
+  | `refactor` | Code change that changes no behavior |
+  | `test` | Tests, fuzzing, known-answer or third-party vectors |
+  | `docs` | Documentation, examples and demos |
+  | `ci` | CI workflows and `xtask` |
+  | `chore` | Dependencies, tooling, repository housekeeping |
+  | `design` | DESIGN.md or ROADMAP.md decisions, with no code |
+  | `spec` | Any change to SPEC.md or the wire format, with its regenerated golden vectors |
+
+  Maintainers also use `release/X.Y.Z` and `hotfix/X.Y.Z` as described in
+  [docs/RELEASING.md](docs/RELEASING.md).
+- Write the PR title as `<type>: summary`, with the branch's type
+  (`fix: reject a zero chunk size`). Pull requests are squash-merged, and the title becomes
+  the commit message.
+- One branch, one pull request, one issue. Open a draft PR early for longer work so CI
+  runs on it. Branches are deleted on merge; start a fresh one from `main` for the next change.
+- A wire-format change goes on its own `spec/` branch, never mixed into a feature branch, so
+  it gets its own review.
+- Security fixes use `fix/` with a neutral slug: don't name a branch, commit or PR in a way
+  that discloses a vulnerability before the fix is released.
+- Don't bump versions in a feature PR; releases are cut by a maintainer
+  ([docs/RELEASING.md](docs/RELEASING.md)).
+
 ## Building and testing
 
 The toolchain is pinned in `rust-toolchain.toml`; `rustup` installs it on first use. The
@@ -30,8 +81,9 @@ cargo run --release --example kem_roundtrip
 cargo xtask ci                  # everything CI checks
 ```
 
-Pull requests must pass `cargo xtask ci` (CI runs the same steps). `just` recipes in the
-`justfile` are optional shortcuts for the same commands.
+Pull requests must pass `cargo xtask ci` (CI runs the same steps) and fill in the checklist
+in the pull request template. `just` recipes in the `justfile` are optional shortcuts for the
+same commands.
 
 ## Rules for code
 

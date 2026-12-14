@@ -1,0 +1,78 @@
+name: Feature request
+description: Propose a new capability that AfterQ doesn't have and the roadmap doesn't plan.
+labels: ["feature request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [roadmap](https://github.com/samkerrcode/afterq/blob/main/ROADMAP.md) and [What AfterQ is not](https://github.com/samkerrcode/afterq#what-afterq-is-not) first: your idea may be planned, or deliberately out of scope. Improving something that exists → **Enhancement request**. A new or changed algorithm → **Algorithm or standard update**. Open-ended ideas → [Discussions](https://github.com/samkerrcode/afterq/discussions).
+
+        AfterQ doesn't invent cryptography: new features build on published standards and constructions. Work starts once a maintainer adds the `approved` label; see [CONTRIBUTING.md](https://github.com/samkerrcode/afterq/blob/main/CONTRIBUTING.md).
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before you file
+      options:
+        - label: I checked the roadmap and searched [existing issues](https://github.com/samkerrcode/afterq/issues?q=is%3Aissue); this isn't already planned or requested.
+          required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options:
+        - CLI
+        - Envelope (seal, open, streaming)
+        - Wire format
+        - Keyring and key lifecycle
+        - Key stores (Vault, KMS, HSM)
+        - Backends, no_std, WASM
+        - Bindings (C, Python, JavaScript)
+        - Not sure
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to do that AfterQ can't do today? If it extends a use case in the README (U1–U11), name it.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: What should AfterQ do? The API or CLI shape, edge cases, and what is out of scope.
+    validations:
+      required: true
+
+  - type: textarea
+    id: standards
+    attributes:
+      label: Standards and prior art
+      description: Which standard, RFC, draft or well-reviewed construction this would use, with links. Write "None" if it needs no cryptography.
+    validations:
+      required: true
+
+  - type: textarea
+    id: security
+    attributes:
+      label: Security considerations
+      description: What could go wrong? For example, new data visible in the clear, a new way to misuse a key, a change to what `open` verifies before releasing plaintext, or a wire-format change.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds, other tools, or why this belongs in AfterQ rather than in the application.
+
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contributing
+      options:
+        - label: I'd like to implement this once it's approved.

@@ -1,0 +1,56 @@
+name: Algorithm or standard update
+description: A new algorithm, a new draft revision or final codepoint, a status change, or an upstream crate update for one.
+labels: ["algorithm"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Algorithms are registry data, and every change follows the [Algorithm track checklist](https://github.com/samkerrcode/afterq/blob/main/ROADMAP.md#algorithm-track-adding-or-changing-an-algorithm). The standards and versions in use are in [docs/STANDARDS.md](https://github.com/samkerrcode/afterq/blob/main/docs/STANDARDS.md).
+
+        A break in an algorithm AfterQ uses, or a flaw in how AfterQ uses it, is a vulnerability: report it [privately](https://github.com/samkerrcode/afterq/security/advisories/new).
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of change
+      options:
+        - New algorithm (KEM, AEAD, KDF, MAC, signature, combiner)
+        - New draft revision or final codepoint for an algorithm in use
+        - Status change (for example Experimental to Recommended, or deprecation)
+        - Upstream implementation (crate) update
+    validations:
+      required: true
+
+  - type: input
+    id: algorithm
+    attributes:
+      label: Algorithm
+      placeholder: ML-KEM-1024, X-Wing, HQC, ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: source
+    attributes:
+      label: Standard or draft
+      description: Links to the standard or draft, with its exact version or revision and date, and what changed since the version in STANDARDS.md.
+    validations:
+      required: true
+
+  - type: textarea
+    id: vectors
+    attributes:
+      label: Test vectors
+      description: Where official known-answer vectors are published (URL plus commit or date), if they exist yet.
+
+  - type: textarea
+    id: implementation
+    attributes:
+      label: Implementations
+      description: Which crates or backends (rustcrypto, libcrux, aws-lc-rs) implement it, at which versions, and whether they have been reviewed or audited.
+
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact on AfterQ
+      description: Suites, wire IDs or existing files affected. A draft-to-final change adds a new ID and makes the old one decrypt-only; it never changes what an existing ID means.

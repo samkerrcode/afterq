@@ -1,0 +1,66 @@
+name: Enhancement request
+description: Improve something that already exists, such as performance, API or CLI ergonomics, docs, portability, or hardening.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this for changes to **existing** behavior. Something new → **Feature request**. Something broken → **Bug report**. A vulnerability → report it [privately](https://github.com/samkerrcode/afterq/security/advisories/new), never here.
+
+        Work starts once a maintainer adds the `approved` label; see [CONTRIBUTING.md](https://github.com/samkerrcode/afterq/blob/main/CONTRIBUTING.md).
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before you file
+      options:
+        - label: I searched [existing issues](https://github.com/samkerrcode/afterq/issues?q=is%3Aissue) and this hasn't been requested.
+          required: true
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of improvement
+      multiple: true
+      options:
+        - Performance
+        - Library API ergonomics
+        - CLI usability
+        - Documentation, examples or demos
+        - Hardening (validation, limits, constant time, zeroization)
+        - Portability (platforms, no_std, WASM)
+        - Tests, fuzzing or vectors
+        - Developer tooling and CI
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: current
+    attributes:
+      label: What exists today
+      description: Which feature or behavior should improve, and how does it work now?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed improvement
+      description: What should change, and why isn't the current behavior good enough?
+    validations:
+      required: true
+
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact and evidence
+      description: Who benefits and how much? For performance, include measurements and how you took them (`cargo xtask bench` writes docs/benchmarks.md).
+
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: Compatibility and security
+      description: Does this change a public API, the CLI, the wire format, or what is checked before plaintext is released? Write "None" if not.
+    validations:
+      required: true
