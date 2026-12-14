@@ -16,6 +16,9 @@
 
 #![forbid(unsafe_code)]
 
+// The shared HPKE source below uses `alloc` paths, as it must in `no_std` `afterq`.
+extern crate alloc;
+
 pub mod fuzz;
 pub mod hex;
 pub mod json;
@@ -23,6 +26,14 @@ pub mod negative;
 pub mod rsp;
 
 mod hpke;
+/// `afterq`'s HPKE key schedule and contexts, compiled again from the same source file so
+/// that the HPKE and `PQE1` runners can check the key schedule's intermediate values (the
+/// AEAD key, base nonce and exporter secret) from a vector's shared secret. No build of the
+/// published `afterq` exposes these (issue #19; DESIGN.md › Assurance requirements). The
+/// copy is private to this crate. The HPKE runner also opens every vector it can through
+/// the public `afterq::hpke` API, so the compiled `afterq` is checked as well.
+#[path = "../../afterq/src/hpke/rfc9180.rs"]
+mod hpke_rfc9180;
 mod manifest;
 mod pqe1;
 mod runners;

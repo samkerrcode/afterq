@@ -37,7 +37,7 @@ These are invariants, not plans. The rationale is in DESIGN.md.
 - **Hostile input:** parsers check every length against a limit before allocating, and reject anything the spec doesn't define. `open` verifies `header_mac` before it releases any plaintext.
 - **A rewriter authenticates the complete input header before it publishes a replacement.** Unwrapping the DEK is not enough.
 - **Rewrap is not revocation.** It keeps the DEK. Never describe or use rewrap as the response to a compromised key or a broken KEM; that is re-seal.
-- **Secrets:** use zeroizing types, redacted `Debug`, constant-time comparisons. Errors are opaque and must not reveal why decryption failed. `afterq-core` is `#![forbid(unsafe_code)]`.
+- **Secrets:** use zeroizing types, redacted `Debug`, constant-time comparisons. Errors are opaque and must not reveal why decryption failed. `afterq-core` is `#![forbid(unsafe_code)]`. A published crate never exposes intermediate secrets for tests, whether through a feature, a `--cfg` or a public item. Tests that need them run in `cfg(test)` or in an unpublished crate (DESIGN.md › Assurance requirements).
 - **Test vectors record where they came from** (URL plus commit or date).
 - Releases stay `0.x` and are marked "experimental, unaudited" until an external audit.
 
@@ -64,11 +64,11 @@ cargo deny check                              # advisories, licenses, sources (d
 | `cargo xtask fuzz [--seconds N] [--seed S]` | Std-only mutation fuzzer on the header parser and `open` (default 60 s); findings go to `target/fuzz-findings/` |
 | `cargo xtask examples` | Runs every example in release mode, then the shell demos in `demos/` with the release CLI (skipped without bash) |
 | `cargo xtask bench` | Runs `crates/afterq/benches/primitives.rs` and `envelope.rs`, rewrites `docs/benchmarks.md` |
-| `cargo xtask features` | Checks that no backend, or two backends, fails to build |
+| `cargo xtask features` | Checks that no backend, or two backends, fails to build, and that the inert `test-support` feature builds and exposes none of the removed HPKE internals |
 | `cargo xtask targets` | `no_std` build for `thumbv7em-none-eabihf`, WASM build for `wasm32-unknown-unknown` |
 | `cargo xtask ci [--strict]` | Everything CI runs; missing targets/toolchains/tools are skipped unless `--strict` |
 
-Backends: `afterq` has exactly one backend feature. `rustcrypto` is the default; select another with `--no-default-features --features <name>`. `libcrux` and `aws-lc-rs` exist but deliberately fail to build until Phase 3. Never use `--all-features`. `afterq`'s `test-support` feature is not a backend: it exposes HPKE key-schedule internals to `afterq-kat`, which enables it, and must never be enabled by applications. `afterq`'s `std` feature is not a backend either: it adds `afterq::io` (readers, writers, verified file output) and is off by default so the crate stays `no_std`; `afterq-cli` and the examples enable it, so workspace builds see it through feature unification (`cargo test -p afterq --features std` tests it alone).
+Backends: `afterq` has exactly one backend feature. `rustcrypto` is the default; select another with `--no-default-features --features <name>`. `libcrux` and `aws-lc-rs` exist but deliberately fail to build until Phase 3. Never use `--all-features`. `afterq`'s `test-support` feature has had no effect since 0.1.1. It is declared only so that manifests naming it still resolve, and goes away in 0.2.0 (#24): never use it or make code depend on it. `afterq-kat` compiles `crates/afterq/src/hpke/rfc9180.rs` privately (`#[path]`) to check HPKE intermediate values, so that file must stay free of `cfg` and of `crate::`/`super::` paths (`cargo test -p afterq-kat --lib hpke` checks this). `afterq`'s `std` feature is not a backend either: it adds `afterq::io` (readers, writers, verified file output) and is off by default so the crate stays `no_std`; `afterq-cli` and the examples enable it, so workspace builds see it through feature unification (`cargo test -p afterq --features std` tests it alone).
 
 CLI: `cargo run --release -p afterq-cli -- <keygen|seal|open|inspect> ...` (`--help` lists the options), or `cargo install --path crates/afterq-cli`. Its tests: `cargo test -p afterq-cli`.
 

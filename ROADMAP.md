@@ -208,6 +208,15 @@ G4 also needs these tests: rewrap of a header with an altered unrelated stanza o
 | [ ] | D8.1 | 8 | Draft wire IDs at 1.0 (Q25) | Recognized forever; opening moves behind a legacy feature after the migration tools have shipped | DESIGN.md |
 | [ ] | D8.2 | 8 | External audit | Required for 1.0, if funded | README.md |
 
+### Releases after 0.1: before the release that needs them
+
+Decisions that come from maintaining a published release and belong to no phase. "R*n*" IDs.
+
+| | ID | Release | Decision | Proposed answer | Recorded in |
+|---|---|---|---|---|---|
+| [x] | R1 | 0.1.1 | How the known-answer harness reaches HPKE intermediate values once the `test-support` feature has to go ([#19](https://github.com/samkerrcode/afterq/issues/19)) | Decided 2026-12-13 after an AI review that compared four options ([docs/reviews/issue-19.md](docs/reviews/issue-19.md)): `afterq-kat` compiles `afterq`'s HPKE key-schedule source privately (`#[path]`). The file has no build switches. Derivation is separated from context construction, so no context keeps a raw AEAD key. The harness also opens the vectors through the public API. In 0.1.1 `test-support` stays declared but does nothing; it is removed in 0.2.0. Not chosen: a custom `--cfg`, which leaves a secret-exposing switch in the published source and changes `cargo test --workspace`; public outputs only, which loses the intermediate checks; and moving the KATs into `afterq` unit tests, which is still possible if testing the exact compiled crate becomes a requirement | DESIGN.md › Assurance requirements |
+| [ ] | R2 | 0.2.0 | Does `afterq::hpke` stay public? Its stated reason, the KAT harness, no longer applies after R1 ([#25](https://github.com/samkerrcode/afterq/issues/25)) | Make it crate-private in 0.2.0 unless someone names a standalone-HPKE use. Move the harness's published-API check to an `afterq` unit test, or rely on the `PQE1` vectors | DESIGN.md, RELEASING.md |
+
 ## Standards
 
 The state of every standard, draft, codepoint and crate version the project depends on is kept in [docs/STANDARDS.md](docs/STANDARDS.md), the only copy. It replaced the snapshot that was here (Phase 0 task 1a).
@@ -453,6 +462,21 @@ crates.io and PyPI treat a release with no working code as name squatting, so a 
 - [x] The workflow, [`.github/workflows/release.yml`](.github/workflows/release.yml), with `ci.yml` callable from it; RELEASING.md updated.
 - [ ] One-time setup by a maintainer, in the order in [RELEASING.md › One-time setup](docs/RELEASING.md#one-time-setup): the `release` environment with required reviewers, a tag ruleset for `v*`, and a Trusted Publisher on crates.io for each of the four crates.
 - [ ] The next release goes through the workflow; then revoke the API token used for 0.1.0.
+
+### Releases after 0.1
+
+Patch releases carry fixes that break no caller. Breaking cleanups wait for the next minor release ([Stability promises](#stability-promises-for-embedding)). Each release has a GitHub milestone.
+
+**0.1.1 (patch).**
+
+- [x] **Replace `test-support` (R1, [#19](https://github.com/samkerrcode/afterq/issues/19)).** Done 2026-12-13. The HPKE key schedule and contexts moved to `crates/afterq/src/hpke/rfc9180.rs`, which `afterq-kat` compiles privately. The raw `key_schedule` and the key, base-nonce and exporter-secret getters are removed from every build, and the second AEAD key copy is gone. `test-support` is an inert declaration. The HPKE, `PQE1` and golden-vector checks are unchanged: every per-file KAT count is the same, plus 2 new published-API checks. New tests: the shared file has no build switches, a wrong expected intermediate value is caught, and `compile_fail` doctests (also run with the feature on, `cargo xtask features`) keep the removed API unavailable. The developer commands are unchanged.
+- [ ] Warn about hidden staged files left by a killed process ([#13](https://github.com/samkerrcode/afterq/issues/13)).
+- [ ] Stretch: the Windows same-file check for hard links ([#14](https://github.com/samkerrcode/afterq/issues/14)), only if a std-only fix passes Windows CI.
+
+**0.2.0 (minor).**
+
+- [ ] Remove the inert `test-support` feature ([#24](https://github.com/samkerrcode/afterq/issues/24)).
+- [ ] Decide R2, whether `afterq::hpke` stays public, and carry it out ([#25](https://github.com/samkerrcode/afterq/issues/25)).
 
 ## Phase notes (beyond Phase 2)
 
