@@ -441,6 +441,19 @@ crates.io and PyPI treat a release with no working code as name squatting, so a 
 
 **Versions across registries.** The four crates move together at one version (exact internal pins). Proposed for the bindings (D7.2, decided in Phase 7): each binding has its own version but follows the Rust minor while the project is `0.x`: Python `afterq` 0.1.x wraps `afterq` 0.1.x, so the Python package starts at 0.1.0 whenever it is first published. Patch versions are independent. Each binding reports the Rust crate version it wraps and the wire-format versions it reads and writes (`PQE1`); interoperability depends on the format version, not on matching package versions.
 
+### Release automation (after the MVP)
+
+**Decided 2026-12-13.** Releases after 0.1.0 go through a GitHub Actions workflow started by a pushed `vX.Y.Z` tag ([docs/RELEASING.md › How a release runs](docs/RELEASING.md#how-a-release-runs)):
+
+- **Checks first.** The workflow runs every CI check on the tagged commit, and checks that the tag matches the crates' version, is on `main` or a `hotfix/` branch, and has a CHANGELOG section, and that the four crates pass `cargo publish --dry-run`.
+- **Draft GitHub release.** It creates a draft with an outline of the notes and the CHANGELOG section; the maintainer rewrites the notes and publishes it by hand.
+- **Publishing needs approval and stores no token.** The publish job runs in a protected `release` environment that waits for a maintainer's approval, and gets a short-lived token through crates.io Trusted Publishing (OIDC). No crates.io API token is kept in the repository. A re-run skips crates already published. Publishing by hand with a scoped, short-lived token stays documented as the fallback.
+- **No binaries on the GitHub release.** The CLI is installed from crates.io (`cargo install afterq-cli`), which builds it from the published sources. Prebuilt binaries would add per-platform builds, checksums and provenance to maintain, and would make an unaudited tool easier to adopt by accident. Revisit with the bindings in Phase 7 (D7.2 already plans GitHub release artifacts for the C library).
+
+- [x] The workflow, [`.github/workflows/release.yml`](.github/workflows/release.yml), with `ci.yml` callable from it; RELEASING.md updated.
+- [ ] One-time setup by a maintainer, in the order in [RELEASING.md › One-time setup](docs/RELEASING.md#one-time-setup): the `release` environment with required reviewers, a tag ruleset for `v*`, and a Trusted Publisher on crates.io for each of the four crates.
+- [ ] The next release goes through the workflow; then revoke the API token used for 0.1.0.
+
 ## Phase notes (beyond Phase 2)
 
 Expand each of these into a task list when its phase starts.

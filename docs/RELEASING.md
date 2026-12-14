@@ -3,8 +3,9 @@
 How to publish the Rust crates. Bindings (PyPI, npm, C) get their own sections when they
 exist (Phase 7); their naming and version rules are in [ROADMAP.md › MVP](../ROADMAP.md#mvp-afterq-01-after-phase-2-only-when-the-maintainer-asks).
 
-Nothing is published without the maintainer's explicit go-ahead. A published version can
-never be deleted or re-used, only yanked.
+Nothing is published without the maintainer's explicit go-ahead: a maintainer pushes the
+tag and approves the publish job. A published version can never be deleted or re-used, only
+yanked.
 
 ## What is published
 
@@ -58,14 +59,45 @@ Before a release, answer these from `git diff vLAST..HEAD`:
 4. Do the README and crate docs still describe the format's status correctly
    ("provisional and unstable" until G1b closes)?
 
+## How a release runs
+
+A release is a pushed tag. Pushing `vX.Y.Z` starts the
+[release workflow](../.github/workflows/release.yml), which:
+
+1. Runs every CI check on the tagged commit (it calls `ci.yml`).
+2. Checks that the tag matches the version of all four crates, that the tagged commit is on
+   `main` or a `hotfix/` branch, that `CHANGELOG.md` has a section for the version, and that
+   the crates pass `cargo publish --dry-run`.
+3. Creates a **draft** GitHub release with an outline of the notes, the install commands and
+   the CHANGELOG section in a comment. Nobody else sees a draft.
+4. Waits for a maintainer to approve the `release` environment, then publishes the crates
+   that are not yet on crates.io, in order. It authenticates with crates.io
+   [Trusted Publishing](https://crates.io/docs/trusted-publishing): GitHub vouches for the
+   workflow run and crates.io issues a token that expires after the run, so no crates.io API
+   token is stored in the repository.
+
+The release carries no binaries: the CLI is installed from crates.io with `cargo install
+afterq-cli`, which builds it from the published sources (decision in
+[ROADMAP.md › Release automation](../ROADMAP.md#release-automation-after-the-mvp)).
+
 ## One-time setup
 
-1. Sign in to crates.io with GitHub and verify the account's email address.
-2. Create an API token with the scopes `publish-new` and `publish-update`, limited to the
-   crate pattern `afterq*`, with an expiry. Run `cargo login` and paste it.
-3. After the first release, consider crates.io Trusted Publishing from a GitHub Actions
-   workflow, so later releases need no long-lived token, and add a second owner
-   (`cargo owner --add`) so the crates can't be orphaned.
+Do these in this order, so the workflow can never publish without an approval.
+
+1. **The `release` environment** (repository Settings → Environments → New environment,
+   named `release`): add the maintainers as **required reviewers**, and under deployment
+   branches and tags allow only tags matching `v*`. GitHub creates a missing environment
+   without protection the first time a job names it, so create this one first.
+2. **A tag ruleset** (Settings → Rules → Rulesets → New tag ruleset): target tags matching
+   `v*`, restrict creations, updates and deletions, and allow only the maintainers to bypass.
+   Only a maintainer can then start a release, and a pushed tag can't be moved.
+3. **Trusted Publishing on crates.io:** for each of the four crates, in its Settings → Trusted
+   Publishing, add a GitHub publisher with repository owner `samkerrcode`, repository
+   `afterq`, workflow `release.yml` and environment `release`.
+4. Add a second crates.io owner (`cargo owner --add`) so the crates can't be orphaned.
+5. Once a release has gone through the workflow, revoke the API token used for 0.1.0 by hand.
+   Keep the steps in [Publishing by hand](#publishing-by-hand) for when the workflow can't be
+   used.
 
 ## Steps
 
@@ -89,30 +121,52 @@ Before a release, answer these from `git diff vLAST..HEAD`:
 
    `cargo package` builds each crate from its packaged sources, as crates.io will.
 3. Open a PR, let CI pass, and merge it to `main`.
-4. From an up-to-date, clean `main`:
+4. From an up-to-date, clean `main`, tag the merge commit and push the tag:
+
+   ```sh
+   git switch main && git pull --ff-only
+   git tag -a vX.Y.Z -m "AfterQ X.Y.Z"
+   git push origin vX.Y.Z
+   ```
+
+5. Watch the **Release** run in the Actions tab. When CI and the checks pass, it creates the
+   draft release and asks for a review of the `release` environment. Approve it (**Review
+   deployments**) to publish the crates. Cargo publishes them in dependency order and waits
+   for each to appear in the index.
+6. Rewrite the draft's notes, then publish the GitHub release, after the crates are on
+   crates.io so its install commands work. Write the notes for someone seeing the project
+   for the first time rather than pasting the CHANGELOG section: GitHub renders every line
+   break in release notes, so hard-wrapped CHANGELOG text reads badly there. Use one line per
+   paragraph and this outline (the draft has it): a one-line summary; the "experimental,
+   unaudited" warning with the format status; install; highlights; what is not done yet;
+   help wanted and how to report vulnerabilities; a link to the full CHANGELOG. Link to files
+   at the tag (`blob/vX.Y.Z/...`), not `main`. The v0.1.0 release is the model. Notes can be
+   edited after publishing.
+7. Verify:
+   - docs.rs builds `afterq` (features `rustcrypto` and `std`, from
+     `[package.metadata.docs.rs]`).
+   - In an empty directory, `cargo install --locked afterq-cli` installs a working `afterq`, and
+     `afterq --version` reports X.Y.Z.
+   - A new project with `cargo add afterq` builds the README example.
+
+## Publishing by hand
+
+For when the workflow can't be used (GitHub Actions or crates.io Trusted Publishing is
+down, or a crate must be published that the workflow doesn't know about):
+
+1. On crates.io, create an API token with the scopes `publish-new` and `publish-update`,
+   limited to the crate pattern `afterq*`, with a short expiry. Run `cargo login` and paste
+   it.
+2. From the tagged commit, with steps 1–3 done:
 
    ```sh
    cargo publish --dry-run -p afterq-core -p afterq-backend-rustcrypto -p afterq -p afterq-cli
    cargo publish           -p afterq-core -p afterq-backend-rustcrypto -p afterq -p afterq-cli
    ```
 
-   Cargo publishes them in dependency order and waits for each to appear in the index. If
-   it stops part-way, fix the cause and re-run for the crates not yet published.
-5. Tag and push: `git tag -a vX.Y.Z -m "AfterQ X.Y.Z"` and `git push origin vX.Y.Z`. Create a
-   GitHub release from the tag (`gh release create vX.Y.Z --notes-file notes.md`). Write the
-   notes for someone seeing the project for the first time rather than pasting the CHANGELOG
-   section: GitHub renders every line break in release notes, so hard-wrapped CHANGELOG text
-   reads badly there. Use one line per paragraph and this outline: a one-line summary; the
-   "experimental, unaudited" warning with the format status; install; highlights; what is not
-   done yet; help wanted and how to report vulnerabilities; a link to the full CHANGELOG. Link
-   to files at the tag (`blob/vX.Y.Z/...`), not `main`. The v0.1.0 release is the model. Notes
-   can be edited after publishing (`gh release edit vX.Y.Z --notes-file notes.md`).
-6. Verify:
-   - docs.rs builds `afterq` (features `rustcrypto` and `std`, from
-     `[package.metadata.docs.rs]`).
-   - In an empty directory, `cargo install --locked afterq-cli` installs a working `afterq`, and
-     `afterq --version` reports X.Y.Z.
-   - A new project with `cargo add afterq` builds the README example.
+   If it stops part-way, fix the cause and re-run for the crates not yet published.
+3. Create the GitHub release yourself (`gh release create vX.Y.Z --draft --verify-tag
+   --notes-file notes.md`), finish the notes as in step 6 and publish it. Revoke the token.
 
 ## Hotfix releases
 
@@ -122,8 +176,10 @@ wait and `main` holds changes that aren't ready to release (or that need a minor
 1. Branch from the affected release's tag: `git switch -c hotfix/X.Y.Z+1 vX.Y.Z`.
 2. Apply only the fix there (cherry-pick it from `main`, or make it on the branch and then on
    `main`), bump the patch version and the `=` pins, and add a CHANGELOG section.
-3. Check, publish and tag as in [Steps](#steps) 2, 4 and 5, from the hotfix branch instead
-   of `main`. The compatibility rules apply unchanged: a patch release never breaks a caller.
+3. Check as in [Steps](#steps) 2, push the hotfix branch, then tag its last commit and push
+   the tag as in step 4 (from the hotfix branch instead of `main`). The workflow accepts a
+   tag on a pushed `hotfix/` branch; finish with steps 5 to 7. The compatibility rules apply
+   unchanged: a patch release never breaks a caller.
 4. Merge the CHANGELOG entry back to `main` so its history stays complete.
 
 Only the latest minor series gets patch releases while the project is `0.x`
@@ -131,6 +187,14 @@ Only the latest minor series gets patch releases while the project is `0.x`
 
 ## If something goes wrong
 
+- **The workflow fails before publishing** (CI, a check, the dry run): nothing is on
+  crates.io yet. Delete the tag and any draft (`gh release delete vX.Y.Z`;
+  `git push origin :refs/tags/vX.Y.Z`; `git tag -d vX.Y.Z`; the tag ruleset needs a
+  maintainer's bypass), fix the cause through a PR, and tag again.
+- **Publishing fails part-way:** the crates already published can't be taken back. Fix the
+  cause (often a crates.io outage or the Trusted Publishing setup) and re-run the failed
+  jobs: the publish job skips the crates already on crates.io. If the fix needs a code
+  change, the version is used up: yank what was published and release the next patch.
 - A broken release: `cargo yank --version X.Y.Z <crate>` for each affected crate, then
   publish a fixed patch release. Yanking stops new lockfiles from choosing the version; it
   does not delete it.
