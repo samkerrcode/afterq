@@ -53,18 +53,6 @@ afterq open -k alice.key -c reports/q4 -o report.txt.out report.pqe
 
 ![The afterq CLI: keygen, seal, inspect, open](docs/demos/phase-2-cli.gif)
 
-The demo scripts are in the repository; they run against the `afterq` you installed from crates.io. Clone the release they match, then point them at the installed binary:
-
-```sh
-git clone --branch v0.1.0 https://github.com/samkerrcode/afterq && cd afterq
-export AFTERQ="$(command -v afterq)"           # the crates.io CLI; unset, the scripts build it from the clone
-
-demos/multi-recipient.sh                       # U2: one file, three people, three KEMs
-demos/tamper.sh                                # U3: every kind of tampering is detected
-demos/archive.sh                               # U1: a 256 MiB file in constant memory (SIZE_MIB=4096 for 4 GiB)
-cargo run --release --example queue_message    # U11: small events through a directory queue (a library example, built from the clone)
-```
-
 In Rust (`cargo add afterq`):
 
 ```rust
@@ -176,6 +164,19 @@ More detail: [docs/DESIGN.md › Layered architecture](docs/DESIGN.md#layered-ar
 ## Use cases
 
 The use cases the design targets, each with the demo that shows it or the roadmap phase that will add one.
+
+The demo scripts aren't part of the crates.io package, so take them from the source of the matching release tag and run them against the `afterq` you installed from crates.io:
+
+```sh
+curl -fsSL https://github.com/samkerrcode/afterq/archive/refs/tags/v0.1.0.tar.gz | tar xz
+cd afterq-0.1.0
+export AFTERQ="$(command -v afterq)"           # the crates.io CLI; unset, the scripts build it from the source
+
+demos/multi-recipient.sh                       # U2: one file, three people, three KEMs
+demos/tamper.sh                                # U3: every kind of tampering is detected
+demos/archive.sh                               # U1: a 256 MiB file in constant memory (SIZE_MIB=4096 for 4 GiB)
+cargo run --release --example queue_message    # U11: small events through a directory queue (a library example, built from the source)
+```
 
 | | Use case | What it looks like | Demo |
 |---|---|---|---|
