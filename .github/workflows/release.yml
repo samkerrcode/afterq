@@ -1,0 +1,177 @@
+# Release: runs when a maintainer pushes a version tag (vX.Y.Z). The procedure, and the
+# one-time setup this workflow relies on, are in docs/RELEASING.md.
+#
+# 1. ci       every CI check, on the tagged commit (ci.yml)
+# 2. verify   the tag matches the workspace version and is on main or a hotfix/ branch;
+#             the four crates package and pass `cargo publish --dry-run`
+# 3. draft    a draft GitHub release with a notes outline and the CHANGELOG section; the
+#             maintainer rewrites the notes and publishes it by hand
+# 4. publish  waits for a maintainer's approval in the `release` environment, then publishes
+#             the crates with crates.io Trusted Publishing: a short-lived token from GitHub's
+#             OIDC identity, so no crates.io API token is stored in the repository
+#
+# No binaries are attached: the CLI is installed from crates.io (cargo install afterq-cli).
+# Third-party actions are pinned by commit SHA (the tag is in the comment).
+
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-crates-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # In publish order: each depends only on those before it.
+  CRATES: afterq-core afterq-backend-rustcrypto afterq afterq-cli
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  verify:
+    name: tag, version and packages
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: The tag matches the version of every published crate
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          for crate in $CRATES; do
+            found=$(cargo metadata --no-deps --format-version 1 --locked |
+              jq -r --arg c "$crate" '.packages[] | select(.name == $c) | .version')
+            if [ "$found" != "$version" ]; then
+              echo "::error::$crate is at version '$found', but the tag is $GITHUB_REF_NAME"
+              exit 1
+            fi
+          done
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: The tagged commit is on main or a hotfix branch
+        run: |
+          for branch in $(git for-each-ref --format='%(refname)' refs/remotes/origin/main 'refs/remotes/origin/hotfix/*'); do
+            if git merge-base --is-ancestor "$GITHUB_SHA" "$branch"; then
+              echo "$GITHUB_REF_NAME is on ${branch#refs/remotes/origin/}"
+              exit 0
+            fi
+          done
+          echo "::error::$GITHUB_REF_NAME is not on main or a hotfix/ branch: merge the release PR first"
+          exit 1
+      - name: The CHANGELOG has a section for this version
+        run: grep -q "^## \[${{ steps.version.outputs.version }}\] - " CHANGELOG.md
+      - name: The crates package and pass a publish dry run
+        run: |
+          args=""
+          for crate in $CRATES; do args="$args -p $crate"; done
+          cargo publish --dry-run --locked $args
+
+  draft:
+    name: draft the GitHub release
+    needs: [ci, verify]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Create the draft, unless the release exists
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "A release for $GITHUB_REF_NAME exists; leaving it as it is."
+            exit 0
+          fi
+          {
+            echo "<!-- Draft from release.yml. Rewrite these notes for a first-time reader, following"
+            echo "     docs/RELEASING.md (one line per paragraph, links to blob/$GITHUB_REF_NAME/...),"
+            echo "     and publish the release only after the crates are on crates.io. -->"
+            echo
+            echo "One-line summary."
+            echo
+            echo "> [!WARNING]"
+            echo "> **Experimental, unaudited.** Format status."
+            echo
+            echo '## Install'
+            echo
+            echo '```sh'
+            echo "cargo install --locked afterq-cli@$VERSION"
+            echo "cargo add afterq@$VERSION"
+            echo '```'
+            echo
+            echo '## Highlights'
+            echo
+            echo '## Not done yet'
+            echo
+            echo '## Help wanted and security reports'
+            echo
+            echo "Full changes: [CHANGELOG.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md)"
+            echo
+            echo "<!-- The CHANGELOG section for $VERSION, to draw from and then delete:"
+            awk -v v="$VERSION" '
+              index($0, "## [" v "] - ") == 1 { on = 1; next }
+              on && (/^## \[/ || /^\[[^]]+\]: /) { exit }
+              on { print }
+            ' CHANGELOG.md | sed 's/-->/-- >/g'
+            echo "-->"
+          } > notes.md
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "AfterQ $VERSION" --notes-file notes.md
+
+  publish:
+    name: publish to crates.io
+    needs: [ci, verify]
+    runs-on: ubuntu-latest
+    # Required reviewers on this environment make the job wait for a maintainer's approval.
+    # The crates.io Trusted Publishing configuration names it, so no other job can publish.
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Which crates still need publishing
+        id: pending
+        # A re-run after a partial failure skips the crates already on crates.io.
+        run: |
+          pending=""
+          for crate in $CRATES; do
+            path="${crate:0:2}/${crate:2:2}/$crate"
+            if curl -fsS "https://index.crates.io/$path" 2>/dev/null |
+                jq -e --arg v "$VERSION" 'select(.vers == $v)' >/dev/null; then
+              echo "$crate $VERSION is already on crates.io"
+            else
+              pending="$pending -p $crate"
+            fi
+          done
+          echo "args=$pending" >> "$GITHUB_OUTPUT"
+      - name: Get a short-lived crates.io token
+        if: steps.pending.outputs.args != ''
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - name: Publish
+        if: steps.pending.outputs.args != ''
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish --locked ${{ steps.pending.outputs.args }}

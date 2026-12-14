@@ -16,6 +16,8 @@ on:
   pull_request:
     paths: ["**", "!**.md", "docs/SPEC.md"]
   workflow_dispatch:
+  # The release workflow (release.yml) runs every check here on the tagged commit.
+  workflow_call:
 
 permissions:
   contents: read
