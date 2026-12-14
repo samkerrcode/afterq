@@ -175,21 +175,21 @@ More detail: [docs/DESIGN.md › Layered architecture](docs/DESIGN.md#layered-ar
 
 ## Use cases
 
-The use cases the design targets; each is tied to a roadmap phase and demo.
+The use cases the design targets, each with the demo that shows it or the roadmap phase that will add one.
 
-| | Use case | What it looks like |
-|---|---|---|
-| **U1** | Quantum-safe backups and archives | `afterq seal` a multi-GB tarball to a PQ key, in constant memory |
-| **U2** | Team file sharing | One file sealed to several people at once |
-| **U3** | Tamper evidence | Flipped bytes, truncation and reordered chunks are all detected |
-| **U4** | Multi-tenant SaaS data at rest | A key per tenant, a DEK per object, rotation without touching payloads |
-| **U5** | Root key in a KMS or HSM | The same keyring backed by Vault, AWS KMS or a PKCS#11 token |
-| **U6** | Secrets in git | Per-environment config files you can rotate without re-sharing |
-| **U7** | Browser end-to-end encryption | Encrypt in the browser, decrypt with the CLI, and back |
-| **U8** | Constrained devices | A `no_std` device seals telemetry to a server key |
-| **U9** | Cross-language interop | COSE messages made in Rust and opened in Python |
-| **U10** | Algorithm migration | Move a tenant from X-Wing to ML-KEM-1024 (or HQC later) by rotating, without rewriting payloads |
-| **U11** | Store-and-forward messages | Seal a small event, pass it through a queue, open it only for the right tenant |
+| | Use case | What it looks like | Demo |
+|---|---|---|---|
+| **U1** | Quantum-safe backups and archives | `afterq seal` a multi-GB tarball to a PQ key, in constant memory | [`demos/archive.sh`](docs/demos/phase-2.md#u1-archives-and-backups) |
+| **U2** | Team file sharing | One file sealed to several people at once | [`demos/multi-recipient.sh`](docs/demos/phase-2.md#u2-team-file-sharing) |
+| **U3** | Tamper evidence | Flipped bytes, truncation and reordered chunks are all detected | [`demos/tamper.sh`](docs/demos/phase-2.md#u3-tamper-evidence) |
+| **U4** | Multi-tenant SaaS data at rest | A key per tenant, a DEK per object, rotation without touching payloads | Planned, [Phase 4](#roadmap) |
+| **U5** | Root key in a KMS or HSM | The same keyring backed by Vault, AWS KMS or a PKCS#11 token | Planned, [Phase 5](#roadmap) |
+| **U6** | Secrets in git | Per-environment config files you can rotate without re-sharing | Planned, [Phase 4](#roadmap) |
+| **U7** | Browser end-to-end encryption | Encrypt in the browser, decrypt with the CLI, and back | Planned, [Phase 7](#roadmap) |
+| **U8** | Constrained devices | A `no_std` device seals telemetry to a server key | Planned, [Phase 3](#roadmap) |
+| **U9** | Cross-language interop | COSE messages made in Rust and opened in Python | Planned, [Phase 6](#roadmap) |
+| **U10** | Algorithm migration | Move a tenant from X-Wing to ML-KEM-1024 (or HQC later) by rotating, without rewriting payloads | Planned, [Phase 4](#roadmap) |
+| **U11** | Store-and-forward messages | Seal a small event, pass it through a queue, open it only for the right tenant | [`queue_message` example](docs/demos/phase-2.md#u11-store-and-forward-messages) |
 
 Full list with requirements: [ROADMAP.md › Use cases](ROADMAP.md#use-cases).
 
