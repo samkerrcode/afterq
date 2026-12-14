@@ -195,7 +195,7 @@ Full list with requirements: [ROADMAP.md › Use cases](ROADMAP.md#use-cases).
 
 ## Roadmap
 
-**Current status: Phase 2 done; the `PQE1` format is provisional.** The transcript passed an AI review (gate G1a, [record](docs/reviews/g1a.md)); expert review (G1b) is open and wanted, so the format may still change. Next is the MVP release (`afterq` 0.1, still marked unstable), then Phase 3. The plan and task checklists are in [ROADMAP.md](ROADMAP.md).
+**Current status: Phase 2 and the MVP release (0.1) done; the `PQE1` format is provisional.** The transcript passed an AI review (gate G1a, [record](docs/reviews/g1a.md)); expert review (G1b) is open and wanted, so the format may still change. [`afterq`](https://crates.io/crates/afterq) and [`afterq-cli`](https://crates.io/crates/afterq-cli) 0.1 are on crates.io, still marked unstable. Next is Phase 3. The plan and task checklists are in [ROADMAP.md](ROADMAP.md).
 
 Every phase ends with a demo that runs from a clean clone, with no cloud accounts or secrets. External services run as local Docker emulators.
 
@@ -204,7 +204,7 @@ Every phase ends with a demo that runs from a clean clone, with no cloud account
 | **0** | ✅ Done | Workspace, primitive traits, algorithm registry, RustCrypto backend, known-answer tests | [KEM round-trip example and first benchmarks](docs/demos/phase-0.md) |
 | **1** | ✅ Done (format provisional) | Wire-format spec, threat model, one-shot `seal` / `open` | [`hello_seal` example and golden test vectors](docs/demos/phase-1.md) |
 | **2** | ✅ Done (format provisional) | Streaming, multiple recipients, minimal CLI | [Archive encryption (U1), team sharing (U2), tamper detection (U3), queue messages (U11)](docs/demos/phase-2.md) |
-| **MVP** | | **`afterq` 0.1 on crates.io: library + CLI** | |
+| **MVP** | ✅ Done (0.1.0) | **`afterq` 0.1 on crates.io: library + CLI** | [README quick start](#try-it-phase-2) |
 | **3** | Planned | libcrux, aws-lc-rs and `no_std` backends | Backend conformance matrix; embedded device under QEMU (U8) |
 | **4** | Planned | Keyring: lifecycle, rotation, header-only rewrap, audit log | SaaS tenants (U4), secrets in git (U6), algorithm migration (U10) |
 | **5** | Planned | Vault, AWS KMS and PKCS#11 key stores | `just demo-vault`, `demo-kms`, `demo-hsm` via Docker (U5) |
