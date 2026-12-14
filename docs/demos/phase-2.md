@@ -26,9 +26,21 @@ demos need `bash` and build the CLI if the `AFTERQ` variable does not name a bin
 ## Install the CLI
 
 ```sh
-cargo install --path crates/afterq-cli      # installs `afterq` into ~/.cargo/bin
-# or run it in place: cargo run --release -p afterq-cli -- <command> ...
+cargo install --locked afterq-cli           # the released CLI from crates.io, into ~/.cargo/bin
 ```
+
+The shell demos below are scripts in the repository. To run them against the installed CLI,
+clone the release they match and set `AFTERQ`:
+
+```sh
+git clone --branch v0.1.0 https://github.com/samkerrcode/afterq && cd afterq
+export AFTERQ="$(command -v afterq)"
+```
+
+If `AFTERQ` is unset, the scripts build `afterq` from the clone instead, which is what
+`cargo xtask examples` and CI do. The `cargo run --example` demos always build from the
+clone. To work on the CLI itself: `cargo install --path crates/afterq-cli`, or run it in place
+with `cargo run --release -p afterq-cli -- <command> ...`.
 
 ## CLI quick tour
 

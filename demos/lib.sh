@@ -1,7 +1,8 @@
 # Shared helpers for the AfterQ shell demos. Sourced, not run. Bash 3.2 compatible.
 #
-# AFTERQ names the afterq binary. If unset, the demos build it in release mode with cargo
-# and use target/release/afterq.
+# AFTERQ names the afterq binary, for example one installed from crates.io with
+# `cargo install --locked afterq-cli` (AFTERQ="$(command -v afterq)"). If unset, the demos
+# build it from this checkout in release mode with cargo and use target/release/afterq.
 
 set -euo pipefail
 

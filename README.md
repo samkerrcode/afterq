@@ -53,13 +53,16 @@ afterq open -k alice.key -c reports/q4 -o report.txt.out report.pqe
 
 ![The afterq CLI: keygen, seal, inspect, open](docs/demos/phase-2-cli.gif)
 
-The demos run from a clone (`git clone https://github.com/samkerrcode/afterq && cd afterq`; `rustup` fetches the pinned toolchain, `cargo install --path crates/afterq-cli` installs the tool from the clone, and `cargo xtask examples` runs every demo):
+The demo scripts are in the repository; they run against the `afterq` you installed from crates.io. Clone the release they match, then point them at the installed binary:
 
 ```sh
+git clone --branch v0.1.0 https://github.com/samkerrcode/afterq && cd afterq
+export AFTERQ="$(command -v afterq)"           # the crates.io CLI; unset, the scripts build it from the clone
+
 demos/multi-recipient.sh                       # U2: one file, three people, three KEMs
 demos/tamper.sh                                # U3: every kind of tampering is detected
 demos/archive.sh                               # U1: a 256 MiB file in constant memory (SIZE_MIB=4096 for 4 GiB)
-cargo run --release --example queue_message    # U11: small events through a directory queue
+cargo run --release --example queue_message    # U11: small events through a directory queue (a library example, built from the clone)
 ```
 
 In Rust (`cargo add afterq`):
