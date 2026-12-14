@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/samkerrcode/afterq/security/advisories/new
+    about: Report vulnerabilities privately, never in a public issue. See SECURITY.md.
+  - name: Questions and ideas
+    url: https://github.com/samkerrcode/afterq/discussions
+    about: Ask how to use AfterQ, or discuss an idea before proposing it.
+  - name: Design and roadmap
+    url: https://github.com/samkerrcode/afterq/blob/main/ROADMAP.md
+    about: What is planned, phase by phase, and which decisions are open.

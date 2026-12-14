@@ -1,0 +1,111 @@
+name: Bug report
+description: Something in AfterQ is broken, crashes, or behaves differently from its documentation or SPEC.md.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **A security vulnerability? Stop:** report it [privately](https://github.com/samkerrcode/afterq/security/advisories/new) instead (see [SECURITY.md](https://github.com/samkerrcode/afterq/blob/main/SECURITY.md)). That includes anything that leaks plaintext or key material, accepts a tampered file, or lets a file open under the wrong key or context.
+
+        AfterQ's decryption errors are deliberately vague ("decryption failed: wrong key or context, or the file was changed or truncated"), so they don't help an attacker. A vague error alone is not a bug.
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before you file
+      options:
+        - label: I searched [existing issues](https://github.com/samkerrcode/afterq/issues?q=is%3Aissue) and this hasn't been reported.
+          required: true
+        - label: This is not a security vulnerability, and nothing below contains a real secret key or real plaintext. (Throwaway keys made with `afterq keygen` for the report are fine.)
+          required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What happened? Include the exact error message if there is one.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smallest set of commands or code that shows the problem. Say whether it happens every time.
+      placeholder: |
+        afterq keygen -o k.key
+        afterq seal -r k.key.pub -c test --allow-experimental -o f.pqe input.bin
+        afterq open -k k.key -c test f.pqe
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should have happened? If SPEC.md or the docs say so, link the section.
+    validations:
+      required: true
+
+  - type: textarea
+    id: version
+    attributes:
+      label: Version
+      description: The output of `afterq --version` (it lists the backend and crate versions). For the library, the `afterq` version from `Cargo.lock`. If you built from source, add the commit (`git rev-parse --short HEAD`).
+      render: text
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you use AfterQ
+      multiple: true
+      options:
+        - CLI installed from crates.io (cargo install afterq-cli)
+        - CLI built from source
+        - Library (afterq crate) from crates.io
+        - Library from a git checkout
+    validations:
+      required: true
+
+  - type: input
+    id: platform
+    attributes:
+      label: Platform and Rust version
+      description: OS and architecture (or the target triple for `no_std`/WASM), and `rustc --version`.
+      placeholder: macOS 14 arm64, rustc 1.88.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Your best guess is fine.
+      multiple: true
+      options:
+        - CLI (keygen, seal, open, inspect)
+        - One-shot seal / open
+        - Streaming (Sealer, Opener, afterq::io)
+        - Key files and armor
+        - Wire format / SPEC.md
+        - Algorithms, suites and policy
+        - Backend (rustcrypto)
+        - Test vectors and KATs
+        - Build, CI, xtask, no_std or WASM
+        - Documentation and demos
+        - Not sure
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output
+      description: Full command output or panic message, with `RUST_BACKTRACE=1` for a panic.
+      render: text
+
+  - type: textarea
+    id: diagnosis
+    attributes:
+      label: Diagnosis (optional)
+      description: If you've looked into it, the suspected cause, `path/to/file.rs:line` references, and possible fixes. Mark what is confirmed and what is a guess.
