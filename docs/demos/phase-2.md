@@ -26,13 +26,25 @@ demos need `bash` and build the CLI if the `AFTERQ` variable does not name a bin
 ## Install the CLI
 
 ```sh
-cargo install --path crates/afterq-cli      # installs `afterq` into ~/.cargo/bin
-# or run it in place: cargo run --release -p afterq-cli -- <command> ...
+cargo install --locked afterq-cli           # the released CLI from crates.io, into ~/.cargo/bin
 ```
+
+The shell demos below are scripts in the repository. To run them against the installed CLI,
+clone the release they match and set `AFTERQ`:
+
+```sh
+git clone --branch v0.1.0 https://github.com/samkerrcode/afterq && cd afterq
+export AFTERQ="$(command -v afterq)"
+```
+
+If `AFTERQ` is unset, the scripts build `afterq` from the clone instead, which is what
+`cargo xtask examples` and CI do. The `cargo run --example` demos always build from the
+clone. To work on the CLI itself: `cargo install --path crates/afterq-cli`, or run it in place
+with `cargo run --release -p afterq-cli -- <command> ...`.
 
 ## CLI quick tour
 
-![The CLI quick tour: keygen, the Experimental opt-in, seal, open, a wrong context, inspect](phase-2-cli.gif)
+![The CLI quick tour: keygen, the Experimental opt-in, seal, inspect, open, a wrong context](phase-2-cli.gif)
 
 ```text
 $ afterq keygen -o alice.key
@@ -45,10 +57,6 @@ $ echo "the quarterly numbers" > report.txt
 $ afterq seal -r alice.key.pub -c reports/q4 -o report.pqe report.txt
 afterq: suite default or a recipient key uses Experimental algorithms (every post-quantum KEM is still a draft or newly standardized); pass --allow-experimental to seal anyway
 $ afterq seal -r alice.key.pub -c reports/q4 --allow-experimental -o report.pqe report.txt
-$ afterq open -k alice.key -c reports/q4 report.pqe
-the quarterly numbers
-$ afterq open -k alice.key -c reports/q3 report.pqe
-afterq: open: decryption failed: wrong key or context, or the file was changed or truncated
 $ afterq inspect report.pqe
 AfterQ encrypted file (format PQE1, provisional)
   header:      1272 bytes, authenticated by header_mac (not checked: that needs a key)
@@ -61,6 +69,10 @@ AfterQ encrypted file (format PQE1, provisional)
              key ID 574524b047caa7aeb2693f3f75819594
   extensions:  none
 Nothing was decrypted. The header is unauthenticated until a key opens it.
+$ afterq open -k alice.key -c reports/q4 report.pqe
+the quarterly numbers
+$ afterq open -k alice.key -c reports/q3 report.pqe
+afterq: open: decryption failed: wrong key or context, or the file was changed or truncated
 ```
 
 Things to know:

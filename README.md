@@ -45,21 +45,24 @@ cargo install --locked afterq-cli             # installs `afterq` into ~/.cargo/
 afterq keygen -o alice.key                    # alice.key (secret, owner-only) and alice.key.pub
 echo "the quarterly numbers" > report.txt
 afterq seal -r alice.key.pub -c reports/q4 --allow-experimental -o report.pqe report.txt
-afterq open -k alice.key -c reports/q4 -o report.txt.out report.pqe
 afterq inspect report.pqe                     # recipients, algorithms and their status; decrypts nothing
+afterq open -k alice.key -c reports/q4 -o report.txt.out report.pqe
 ```
 
 `--allow-experimental` is required on purpose: every post-quantum KEM AfterQ uses is still a draft or newly standardized, so every suite is `Experimental` and sealing asks you to opt in (decision D2.1). `-c` is the context: it names the object, isn't stored in the file, and must match to open. `open -o` writes the output only after the whole file has been authenticated, so a truncated or tampered file never leaves plaintext behind.
 
-![The afterq CLI: keygen, seal, open, inspect](docs/demos/phase-2-cli.gif)
+![The afterq CLI: keygen, seal, inspect, open](docs/demos/phase-2-cli.gif)
 
-The demos run from a clone (`git clone https://github.com/samkerrcode/afterq && cd afterq`; `rustup` fetches the pinned toolchain, `cargo install --path crates/afterq-cli` installs the tool from the clone, and `cargo xtask examples` runs every demo):
+The demo scripts are in the repository; they run against the `afterq` you installed from crates.io. Clone the release they match, then point them at the installed binary:
 
 ```sh
+git clone --branch v0.1.0 https://github.com/samkerrcode/afterq && cd afterq
+export AFTERQ="$(command -v afterq)"           # the crates.io CLI; unset, the scripts build it from the clone
+
 demos/multi-recipient.sh                       # U2: one file, three people, three KEMs
 demos/tamper.sh                                # U3: every kind of tampering is detected
 demos/archive.sh                               # U1: a 256 MiB file in constant memory (SIZE_MIB=4096 for 4 GiB)
-cargo run --release --example queue_message    # U11: small events through a directory queue
+cargo run --release --example queue_message    # U11: small events through a directory queue (a library example, built from the clone)
 ```
 
 In Rust (`cargo add afterq`):
@@ -172,27 +175,27 @@ More detail: [docs/DESIGN.md › Layered architecture](docs/DESIGN.md#layered-ar
 
 ## Use cases
 
-The use cases the design targets; each is tied to a roadmap phase and demo.
+The use cases the design targets, each with the demo that shows it or the roadmap phase that will add one.
 
-| | Use case | What it looks like |
-|---|---|---|
-| **U1** | Quantum-safe backups and archives | `afterq seal` a multi-GB tarball to a PQ key, in constant memory |
-| **U2** | Team file sharing | One file sealed to several people at once |
-| **U3** | Tamper evidence | Flipped bytes, truncation and reordered chunks are all detected |
-| **U4** | Multi-tenant SaaS data at rest | A key per tenant, a DEK per object, rotation without touching payloads |
-| **U5** | Root key in a KMS or HSM | The same keyring backed by Vault, AWS KMS or a PKCS#11 token |
-| **U6** | Secrets in git | Per-environment config files you can rotate without re-sharing |
-| **U7** | Browser end-to-end encryption | Encrypt in the browser, decrypt with the CLI, and back |
-| **U8** | Constrained devices | A `no_std` device seals telemetry to a server key |
-| **U9** | Cross-language interop | COSE messages made in Rust and opened in Python |
-| **U10** | Algorithm migration | Move a tenant from X-Wing to ML-KEM-1024 (or HQC later) by rotating, without rewriting payloads |
-| **U11** | Store-and-forward messages | Seal a small event, pass it through a queue, open it only for the right tenant |
+| | Use case | What it looks like | Demo |
+|---|---|---|---|
+| **U1** | Quantum-safe backups and archives | `afterq seal` a multi-GB tarball to a PQ key, in constant memory | [`demos/archive.sh`](docs/demos/phase-2.md#u1-archives-and-backups) |
+| **U2** | Team file sharing | One file sealed to several people at once | [`demos/multi-recipient.sh`](docs/demos/phase-2.md#u2-team-file-sharing) |
+| **U3** | Tamper evidence | Flipped bytes, truncation and reordered chunks are all detected | [`demos/tamper.sh`](docs/demos/phase-2.md#u3-tamper-evidence) |
+| **U4** | Multi-tenant SaaS data at rest | A key per tenant, a DEK per object, rotation without touching payloads | Planned, [Phase 4](#roadmap) |
+| **U5** | Root key in a KMS or HSM | The same keyring backed by Vault, AWS KMS or a PKCS#11 token | Planned, [Phase 5](#roadmap) |
+| **U6** | Secrets in git | Per-environment config files you can rotate without re-sharing | Planned, [Phase 4](#roadmap) |
+| **U7** | Browser end-to-end encryption | Encrypt in the browser, decrypt with the CLI, and back | Planned, [Phase 7](#roadmap) |
+| **U8** | Constrained devices | A `no_std` device seals telemetry to a server key | Planned, [Phase 3](#roadmap) |
+| **U9** | Cross-language interop | COSE messages made in Rust and opened in Python | Planned, [Phase 6](#roadmap) |
+| **U10** | Algorithm migration | Move a tenant from X-Wing to ML-KEM-1024 (or HQC later) by rotating, without rewriting payloads | Planned, [Phase 4](#roadmap) |
+| **U11** | Store-and-forward messages | Seal a small event, pass it through a queue, open it only for the right tenant | [`queue_message` example](docs/demos/phase-2.md#u11-store-and-forward-messages) |
 
 Full list with requirements: [ROADMAP.md › Use cases](ROADMAP.md#use-cases).
 
 ## Roadmap
 
-**Current status: Phase 2 done; the `PQE1` format is provisional.** The transcript passed an AI review (gate G1a, [record](docs/reviews/g1a.md)); expert review (G1b) is open and wanted, so the format may still change. Next is the MVP release (`afterq` 0.1, still marked unstable), then Phase 3. The plan and task checklists are in [ROADMAP.md](ROADMAP.md).
+**Current status: Phase 2 and the MVP release (0.1) done; the `PQE1` format is provisional.** The transcript passed an AI review (gate G1a, [record](docs/reviews/g1a.md)); expert review (G1b) is open and wanted, so the format may still change. [`afterq`](https://crates.io/crates/afterq) and [`afterq-cli`](https://crates.io/crates/afterq-cli) 0.1 are on crates.io, still marked unstable. Next is Phase 3. The plan and task checklists are in [ROADMAP.md](ROADMAP.md).
 
 Every phase ends with a demo that runs from a clean clone, with no cloud accounts or secrets. External services run as local Docker emulators.
 
@@ -201,7 +204,7 @@ Every phase ends with a demo that runs from a clean clone, with no cloud account
 | **0** | ✅ Done | Workspace, primitive traits, algorithm registry, RustCrypto backend, known-answer tests | [KEM round-trip example and first benchmarks](docs/demos/phase-0.md) |
 | **1** | ✅ Done (format provisional) | Wire-format spec, threat model, one-shot `seal` / `open` | [`hello_seal` example and golden test vectors](docs/demos/phase-1.md) |
 | **2** | ✅ Done (format provisional) | Streaming, multiple recipients, minimal CLI | [Archive encryption (U1), team sharing (U2), tamper detection (U3), queue messages (U11)](docs/demos/phase-2.md) |
-| **MVP** | | **`afterq` 0.1 on crates.io: library + CLI** | |
+| **MVP** | ✅ Done (0.1.0) | **`afterq` 0.1 on crates.io: library + CLI** | [README quick start](#try-it-phase-2) |
 | **3** | Planned | libcrux, aws-lc-rs and `no_std` backends | Backend conformance matrix; embedded device under QEMU (U8) |
 | **4** | Planned | Keyring: lifecycle, rotation, header-only rewrap, audit log | SaaS tenants (U4), secrets in git (U6), algorithm migration (U10) |
 | **5** | Planned | Vault, AWS KMS and PKCS#11 key stores | `just demo-vault`, `demo-kms`, `demo-hsm` via Docker (U5) |

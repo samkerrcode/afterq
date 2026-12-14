@@ -20,9 +20,9 @@ Type "afterq seal -r alice.key.pub -c reports/q4 -o report.pqe report.txt" Enter
 Sleep 2s
 Type "afterq seal -r alice.key.pub -c reports/q4 --allow-experimental -o report.pqe report.txt" Enter
 Sleep 1s
+Type "afterq inspect report.pqe" Enter
+Sleep 4s
 Type "afterq open -k alice.key -c reports/q4 report.pqe" Enter
 Sleep 1500ms
 Type "afterq open -k alice.key -c reports/q3 report.pqe" Enter
-Sleep 2s
-Type "afterq inspect report.pqe" Enter
-Sleep 4s
+Sleep 3s

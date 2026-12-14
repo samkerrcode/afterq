@@ -422,7 +422,7 @@ Open items, as of 2026-12-12.
 ### MVP: `afterq` 0.1 (after Phase 2; only when the maintainer asks)
 
 - [x] Version 0.1.0 for `afterq-core`, `afterq-backend-rustcrypto`, `afterq` and `afterq-cli`; remove `publish = false` from those four; crate metadata and READMEs; "experimental, unaudited" and "`PQE1` unstable" in each. Done 2026-12-12: `repository` set; each crate carries copies of the license files so they ship in the package (copies, not symlinks, which a checkout without symlink support would turn into one-line path files; RELEASING.md checks they match the root); `afterq-core` and `afterq-backend-rustcrypto` have READMEs that call them internal; `test-support` is `#[doc(hidden)]` and outside semver; D2.7 decided. `cargo package` of the four crates builds each from its packaged sources.
-- [ ] Publish, and tag. Nothing is pushed or published without an explicit request. Steps: [docs/RELEASING.md](docs/RELEASING.md).
+- [x] Publish, and tag. Done 2026-12-12: 0.1.0 of the four crates is on crates.io, tagged `v0.1.0`. Nothing is pushed or published without an explicit request. Steps: [docs/RELEASING.md](docs/RELEASING.md).
 - [ ] With the release, a maintainer creates the free npm organization `afterq`, which holds the `@afterq` scope and keeps the npm name for Phase 7 (D7.2). PyPI cannot be reserved without a real package, so the PyPI name stays unclaimed until the Python binding is published; if it is taken by then, D7.2 picks another.
 
 **Release names** (D0.3, refined 2026-12-12, for crates.io; the binding rows are proposals, decided in Phase 7 as D7.2). One name, `afterq`, on every registry:
