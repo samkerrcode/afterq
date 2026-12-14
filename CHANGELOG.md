@@ -7,6 +7,25 @@ Everything here is **experimental and unaudited**.
 
 ## [Unreleased]
 
+### Fixed
+
+- Cargo feature unification can no longer turn on HPKE test internals in an application
+  build. No build of `afterq` exposes the raw HPKE key schedule or its AEAD key, base nonce
+  or exporter secret, and a `KeySchedule` no longer keeps a second copy of the raw AEAD key,
+  even in tests. ([#19](https://github.com/samkerrcode/afterq/issues/19))
+
+### Changed
+
+- The `afterq` feature `test-support` now does nothing; it will be removed in 0.2.0
+  ([#24](https://github.com/samkerrcode/afterq/issues/24)). Remove it from your dependency's
+  feature list. The hidden, semver-exempt `afterq::hpke::key_schedule` and the
+  `KeySchedule::key`, `base_nonce` and `exporter_secret` getters are removed. They were
+  never meant for applications, and nothing replaces them. (#19)
+- The known-answer harness now compiles `afterq`'s HPKE key-schedule source privately to check
+  intermediate values, with the same coverage as before. It also opens the HPKE-PQ vectors
+  through the public `afterq::hpke` API (2 more checks). No algorithm, registry entry or wire
+  byte changed, and the golden vectors are byte-identical. (#19)
+
 ## [0.1.0] - 2026-12-12
 
 The first release on crates.io: `afterq` (the library) and `afterq-cli` (the `afterq` tool),

@@ -43,9 +43,12 @@ judged by the table above.
 What the public API covers: every public item of the four crates, including `afterq::format`,
 `afterq::armor` and `afterq::registry`, except
 
-- `afterq::hpke`, which is public only for the known-answer harness and whose module docs
-  say it is not covered by any stability promise, and
-- anything behind `afterq`'s `test-support` feature (hidden from the docs).
+- `afterq::hpke`, which is low level and whose module docs say it is not covered by any
+  stability promise (whether it stays public in 0.2 is decision R2,
+  [#25](https://github.com/samkerrcode/afterq/issues/25)), and
+- `afterq`'s `test-support` feature, which has no effect since 0.1.1 and is removed in
+  0.2.0 ([#24](https://github.com/samkerrcode/afterq/issues/24)). Its HPKE internals were
+  removed in 0.1.1 under this exemption.
 
 A breaking change to an exempt item still goes in the CHANGELOG, under Changed.
 

@@ -1828,7 +1828,9 @@ fn spec_block(keys: &[NamedKey], b: &Built) -> String {
         kdf: stanza.kdf,
         aead: stanza.aead,
     };
-    let ks = hpke::run_key_schedule(
+    // The derivation step only: the AEAD key and base nonce are read before any context
+    // exists, and dropped (zeroized) with `ks`.
+    let ks = hpke::derive_key_schedule(
         backend,
         hpke::kem_hpke_id(suite.kem).unwrap(),
         suite.kdf,
@@ -1862,8 +1864,8 @@ fn spec_block(keys: &[NamedKey], b: &Built) -> String {
             ("hpke aad", stanza.metadata),
             ("encapsulation randomness", &e.randomness),
             ("shared_secret", &e.shared_secret),
-            ("hpke key", ks.key().expose_secret()),
-            ("hpke base_nonce", ks.base_nonce()),
+            ("hpke key", ks.key.expose_secret()),
+            ("hpke base_nonce", ks.base_nonce.expose_secret()),
         ],
     );
 

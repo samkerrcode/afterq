@@ -23,10 +23,10 @@ aws-lc-rs = []
 # the verified `open_to_path`, and armor readers and writers. Off by default so the crate
 # stays `no_std` + `alloc`.
 std = []
-# Not a backend. Exposes HPKE key-schedule internals (`afterq::hpke::key_schedule` from a
-# shared secret, and the key, base-nonce and exporter-secret getters) for the known-answer
-# harness, which enables it. Never enable it in an application. Hidden from the docs and
-# outside semver: what it exposes may change or go away in any release.
+# Compatibility only: this feature has no effect since 0.1.1 and is removed in 0.2.0 (#24). In
+# 0.1.0 it exposed HPKE key-schedule internals to the known-answer harness, which now
+# compiles that code privately instead (issue #19). Remove it from your dependency; no
+# replacement is needed. Nothing in this crate may depend on it.
 test-support = []
 
 [dependencies]

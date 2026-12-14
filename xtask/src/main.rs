@@ -7,7 +7,7 @@
 //! | `fuzz [--seconds N] [--seed S]` | Runs the mutation fuzzer on the header parser, `open`, the streaming `Opener`, key records and armor (default 60 s) |
 //! | `examples` | Runs every demo (release build): the example programs, then the shell demos in `demos/` where `bash` is available |
 //! | `bench` | Runs the primitive and envelope benchmarks and writes `docs/benchmarks.md` |
-//! | `features` | Checks the backend-selection rule: no backend, or two, must not build |
+//! | `features` | Checks the backend-selection rule (no backend, or two, must not build) and that the inert `test-support` feature builds and exposes nothing |
 //! | `targets` | Builds for `thumbv7em-none-eabihf` (`no_std`) and `wasm32-unknown-unknown` |
 //! | `ci [--strict]` | Everything CI runs, in order. Targets, toolchains and tools that are not installed are skipped with a notice, or fail with `--strict` |
 
@@ -316,7 +316,9 @@ fn must_fail(description: &str, args: &[&str], expected: &str) -> Result<(), Str
 }
 
 /// The backend-selection rule (decision D0.2): builds with no backend or with two backends
-/// must fail with the intended message.
+/// must fail with the intended message. Then the inert `test-support` feature (issue #19):
+/// it must still build, and the HPKE internals it exposed in 0.1.0 must stay unavailable
+/// with it on (the `compile_fail` doctests on `afterq::hpke::RemovedTestSupport`).
 fn features() -> Result<(), String> {
     must_fail(
         "afterq with no backend",
@@ -327,7 +329,61 @@ fn features() -> Result<(), String> {
         "afterq with two backends",
         &["check", "--package", "afterq", "--features", "libcrux"],
         "more than one backend feature",
-    )
+    )?;
+    for features in ["test-support", "std,test-support"] {
+        run(
+            &format!("afterq with the inert feature set {features}"),
+            cargo().args([
+                "check",
+                "--locked",
+                "--package",
+                "afterq",
+                "--features",
+                features,
+            ]),
+        )?;
+    }
+    removed_api_doctests()
+}
+
+/// The doctests on `afterq::hpke::RemovedTestSupport`: six `compile_fail` snippets and one that
+/// compiles. Change this with them.
+const REMOVED_API_DOCTESTS: usize = 7;
+
+/// Runs the `RemovedTestSupport` doctests with `test-support` on. A name filter that matches
+/// nothing still passes `cargo test`, so the passing tests are counted.
+fn removed_api_doctests() -> Result<(), String> {
+    let description = "removed HPKE internals stay unavailable with test-support on";
+    println!("\n==> {description}");
+    let output = cargo()
+        .args([
+            "test",
+            "--locked",
+            "--package",
+            "afterq",
+            "--features",
+            "std,test-support",
+            "--doc",
+            "RemovedTestSupport",
+        ])
+        .output()
+        .map_err(|e| format!("{description}: {e}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    print!("{stdout}");
+    eprint!("{}", String::from_utf8_lossy(&output.stderr));
+    if !output.status.success() {
+        return Err(format!("{description}: failed ({})", output.status));
+    }
+    let passed = stdout
+        .lines()
+        .filter(|line| line.contains("hpke::RemovedTestSupport") && line.ends_with("... ok"))
+        .count();
+    if passed != REMOVED_API_DOCTESTS {
+        return Err(format!(
+            "{description}: {passed} doctests passed, expected {REMOVED_API_DOCTESTS}"
+        ));
+    }
+    Ok(())
 }
 
 /// Builds for a bare-metal target and for WASM. Returns the targets that are not installed.

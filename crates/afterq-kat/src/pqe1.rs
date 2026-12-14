@@ -11,19 +11,20 @@
 //!   the plaintext, a must-reject vector the named error.
 //! * **Transcript.** For positive vectors that record their seal inputs, the harness
 //!   re-derives the transcript of SPEC.md › Transcript from those inputs with the backend's
-//!   primitives only (HKDF, HMAC, the AEAD, and `afterq::hpke` for the DEK wrap), without
-//!   the envelope code: the subkeys, `header_mac`, the unwrapped DEK and every chunk. It is
+//!   primitives only (HKDF, HMAC, the AEAD, and `afterq`'s HPKE key schedule for the DEK
+//!   wrap, compiled privately here as `crate::hpke_rfc9180`), without the envelope code: the subkeys, `header_mac`, the unwrapped DEK and every chunk. It is
 //!   a second implementation of the transcript, written from the spec text, so the two can
 //!   only agree if both follow it.
 
 use afterq::format::Header;
-use afterq::{OpenPolicy, PublicKey, SecretKey, Status, Suite, hpke};
+use afterq::{OpenPolicy, PublicKey, SecretKey, Status, Suite};
 use afterq_core::Backend;
 use afterq_core::hazmat::DerandBackend;
 use afterq_core::registry::KdfShape;
 use afterq_core::{Error, KemId};
 
 use crate::Tally;
+use crate::hpke_rfc9180::run_key_schedule;
 use crate::json::Json;
 use crate::runners::{Check, eq, op};
 
@@ -324,7 +325,7 @@ fn transcript(b: &dyn DerandBackend, v: &Json) -> Check {
             .expect_info()
             .hpke_id
             .ok_or("KEM has no HPKE codepoint")?;
-        let ks = hpke::key_schedule(
+        let ks = run_key_schedule(
             backend,
             kem_hpke,
             stanza.kdf,
