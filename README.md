@@ -45,13 +45,13 @@ cargo install --locked afterq-cli             # installs `afterq` into ~/.cargo/
 afterq keygen -o alice.key                    # alice.key (secret, owner-only) and alice.key.pub
 echo "the quarterly numbers" > report.txt
 afterq seal -r alice.key.pub -c reports/q4 --allow-experimental -o report.pqe report.txt
-afterq open -k alice.key -c reports/q4 -o report.txt.out report.pqe
 afterq inspect report.pqe                     # recipients, algorithms and their status; decrypts nothing
+afterq open -k alice.key -c reports/q4 -o report.txt.out report.pqe
 ```
 
 `--allow-experimental` is required on purpose: every post-quantum KEM AfterQ uses is still a draft or newly standardized, so every suite is `Experimental` and sealing asks you to opt in (decision D2.1). `-c` is the context: it names the object, isn't stored in the file, and must match to open. `open -o` writes the output only after the whole file has been authenticated, so a truncated or tampered file never leaves plaintext behind.
 
-![The afterq CLI: keygen, seal, open, inspect](docs/demos/phase-2-cli.gif)
+![The afterq CLI: keygen, seal, inspect, open](docs/demos/phase-2-cli.gif)
 
 The demos run from a clone (`git clone https://github.com/samkerrcode/afterq && cd afterq`; `rustup` fetches the pinned toolchain, `cargo install --path crates/afterq-cli` installs the tool from the clone, and `cargo xtask examples` runs every demo):
 

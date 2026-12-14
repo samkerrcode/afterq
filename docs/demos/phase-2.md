@@ -32,7 +32,7 @@ cargo install --path crates/afterq-cli      # installs `afterq` into ~/.cargo/bi
 
 ## CLI quick tour
 
-![The CLI quick tour: keygen, the Experimental opt-in, seal, open, a wrong context, inspect](phase-2-cli.gif)
+![The CLI quick tour: keygen, the Experimental opt-in, seal, inspect, open, a wrong context](phase-2-cli.gif)
 
 ```text
 $ afterq keygen -o alice.key
@@ -45,10 +45,6 @@ $ echo "the quarterly numbers" > report.txt
 $ afterq seal -r alice.key.pub -c reports/q4 -o report.pqe report.txt
 afterq: suite default or a recipient key uses Experimental algorithms (every post-quantum KEM is still a draft or newly standardized); pass --allow-experimental to seal anyway
 $ afterq seal -r alice.key.pub -c reports/q4 --allow-experimental -o report.pqe report.txt
-$ afterq open -k alice.key -c reports/q4 report.pqe
-the quarterly numbers
-$ afterq open -k alice.key -c reports/q3 report.pqe
-afterq: open: decryption failed: wrong key or context, or the file was changed or truncated
 $ afterq inspect report.pqe
 AfterQ encrypted file (format PQE1, provisional)
   header:      1272 bytes, authenticated by header_mac (not checked: that needs a key)
@@ -61,6 +57,10 @@ AfterQ encrypted file (format PQE1, provisional)
              key ID 574524b047caa7aeb2693f3f75819594
   extensions:  none
 Nothing was decrypted. The header is unauthenticated until a key opens it.
+$ afterq open -k alice.key -c reports/q4 report.pqe
+the quarterly numbers
+$ afterq open -k alice.key -c reports/q3 report.pqe
+afterq: open: decryption failed: wrong key or context, or the file was changed or truncated
 ```
 
 Things to know:
