@@ -135,7 +135,11 @@ These are outside what layer 1 gives. The README states them (decision D2.4).
    but a process killed by `SIGKILL`, by `SIGINT` without a handler, or by a power loss
    cannot remove it. Nothing is ever left under the destination name. The same holds for
    the CLI's staged sealed files and key files, and for the old secret key that
-   `keygen --force` keeps aside until the new pair is published.
+   `keygen --force` keeps aside until the new pair is published (`.NAME.afterq-old-…`).
+   Mitigated, not removed (issue #13): `io::leftover_files` lists these files, and
+   `afterq open -o`, `seal -o` and `keygen` warn about any they find for their output,
+   with how to restore a kept-aside key. Nothing deletes them automatically, because a
+   kept-aside key may be the only copy of a key that existing files need.
 9. **Publishing without hard links.** `Overwrite::Never` links the finished file into place,
    which fails if the name exists. Where the file system has no hard links it reserves the
    name by exclusive creation and renames over the reservation: a process that deletes the

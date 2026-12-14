@@ -15,7 +15,7 @@ use std::process::ExitCode;
 use afterq::armor::Label;
 use afterq::io::{
     Access, ArmorReader, ArmorWriter, Overwrite, SealWriter, StagedFile, afterq_error,
-    is_limit_exceeded, open_stream, open_to_path, open_to_vec, sibling_temp_path,
+    is_limit_exceeded, leftover_files, open_stream, open_to_path, open_to_vec, sibling_kept_path,
 };
 use afterq::{
     Error, KemId, KeySet, OpenPolicy, PublicKey, SealPolicy, SecretKey, SecretVec, Status, Suite,
@@ -208,6 +208,36 @@ fn exists_message(path: &Path) -> String {
     format!("{} exists; pass --force to replace it", path.display())
 }
 
+/// Warns about hidden files an interrupted `afterq` command left next to `dest` (issue
+/// #13): nothing else would ever find them. Never deletes them: one may be the only copy
+/// of a replaced secret key.
+fn warn_leftovers(dest: &Path) {
+    let Ok(found) = leftover_files(dest) else {
+        return;
+    };
+    for f in found {
+        if f.kept_aside {
+            eprintln!(
+                "afterq: warning: {} is the secret key an interrupted `keygen --force` \
+                 replaced; it may still open files sealed to it. Check it with \
+                 `afterq inspect`; to go back to it, move {} out of the way and rename \
+                 this file to that name (the matching public key may be gone). Delete it \
+                 once you no longer need it.",
+                f.path.display(),
+                dest.display()
+            );
+        } else {
+            eprintln!(
+                "afterq: warning: {} was left by an interrupted `afterq` command writing {}; \
+                 it was never published and may hold unverified plaintext or a secret key. \
+                 Delete it.",
+                f.path.display(),
+                dest.display()
+            );
+        }
+    }
+}
+
 /// Writes `bytes` to a new staged file for `dest` and syncs it. Nothing appears at `dest`
 /// until it is published.
 fn stage(dest: &Path, access: Access, bytes: &[u8]) -> Result<StagedFile, String> {
@@ -227,10 +257,12 @@ fn stage(dest: &Path, access: Access, bytes: &[u8]) -> Result<StagedFile, String
 /// key is first moved aside under a hidden name and put back if either file cannot be
 /// published, so a failure never loses the key that opens existing files; it is deleted
 /// only once the new pair is in place. If the process is killed in between, it is still
-/// there, as `.FILE.afterq-…`.
+/// there, as `.FILE.afterq-old-…`, and the next `keygen` for FILE says so.
 fn keygen(k: &Keygen) -> Result<(), String> {
     let kem = kem_for(k);
     let public_path = public_path_for(&k.output);
+    warn_leftovers(&k.output);
+    warn_leftovers(&public_path);
     for path in [&k.output, &public_path] {
         if !k.force && exists(path) {
             return Err(exists_message(path));
@@ -294,7 +326,7 @@ fn replace_key_pair(
     staged_public: StagedFile,
 ) -> Result<(), String> {
     let backup = if exists(secret_path) {
-        let backup = sibling_temp_path(secret_path)
+        let backup = sibling_kept_path(secret_path)
             .map_err(|e| format!("{}: {e}", secret_path.display()))?;
         fs::rename(secret_path, &backup).map_err(|e| format!("{}: {e}", secret_path.display()))?;
         Some(backup)
@@ -464,6 +496,7 @@ fn seal(s: &Seal) -> Result<(), String> {
     let input = input_reader(s.input.as_deref())?;
     match &s.output {
         Some(path) => {
+            warn_leftovers(path);
             // Publishing replaces the output only once it is complete, but replacing the
             // input with its own ciphertext would still lose the plaintext.
             if is_input(s.input.as_deref(), path) {
@@ -555,6 +588,7 @@ fn open(o: &Open) -> Result<(), String> {
     };
     match &o.output {
         Some(path) => {
+            warn_leftovers(path);
             let overwrite = if o.force {
                 Overwrite::Allow
             } else {

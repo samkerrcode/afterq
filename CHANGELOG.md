@@ -7,6 +7,15 @@ Everything here is **experimental and unaudited**.
 
 ## [Unreleased]
 
+### Added
+
+- Leftover hidden files from a killed process are now found
+  ([#13](https://github.com/samkerrcode/afterq/issues/13)). `afterq open -o`, `seal -o` and
+  `keygen` warn about `.NAME.afterq-…` files next to their output: unfinished output, which
+  may hold unverified plaintext, and a secret key that an interrupted `keygen --force` kept
+  aside, with how to restore it. Nothing is deleted. The library adds
+  `io::leftover_files`, `io::LeftoverFile` and `io::sibling_kept_path`.
+
 ### Fixed
 
 - Cargo feature unification can no longer turn on HPKE test internals in an application
@@ -25,6 +34,8 @@ Everything here is **experimental and unaudited**.
   intermediate values, with the same coverage as before. It also opens the HPKE-PQ vectors
   through the public `afterq::hpke` API (2 more checks). No algorithm, registry entry or wire
   byte changed, and the golden vectors are byte-identical. (#19)
+- `keygen --force` keeps the old secret key aside as `.FILE.afterq-old-…` (was
+  `.FILE.afterq-…`), so it can be told apart from an unfinished file. (#13)
 
 ## [0.1.0] - 2026-12-12
 

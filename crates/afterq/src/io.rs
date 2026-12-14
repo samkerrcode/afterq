@@ -403,11 +403,8 @@ pub fn create_private(path: &Path) -> io::Result<File> {
     create_new(path, Access::OwnerOnly)
 }
 
-/// A fresh hidden name in the directory of `dest`: `.NAME.afterq-` and 16 random hex
-/// digits. Nothing is created.
-pub fn sibling_temp_path(dest: &Path) -> io::Result<PathBuf> {
-    let mut random = [0u8; 8];
-    crate::backend().rng().fill(&mut random).map_err(io_error)?;
+/// The start of every hidden name for `dest`: `.NAME.afterq-`.
+fn hidden_prefix(dest: &Path) -> io::Result<String> {
     let mut name = String::from(".");
     name.push_str(
         &dest
@@ -416,10 +413,90 @@ pub fn sibling_temp_path(dest: &Path) -> io::Result<PathBuf> {
             .to_string_lossy(),
     );
     name.push_str(".afterq-");
+    Ok(name)
+}
+
+/// The tag in a [`sibling_kept_path`] name.
+const KEPT_TAG: &str = "old-";
+/// The number of random hex digits that end a hidden name.
+const HIDDEN_HEX_LEN: usize = 16;
+
+fn hidden_path(dest: &Path, tag: &str) -> io::Result<PathBuf> {
+    let mut random = [0u8; HIDDEN_HEX_LEN / 2];
+    crate::backend().rng().fill(&mut random).map_err(io_error)?;
+    let mut name = hidden_prefix(dest)?;
+    name.push_str(tag);
     for b in random {
         name.push_str(&std::format!("{b:02x}"));
     }
     Ok(dest.with_file_name(name))
+}
+
+/// A fresh hidden name in the directory of `dest`: `.NAME.afterq-` and 16 random hex
+/// digits. Nothing is created.
+pub fn sibling_temp_path(dest: &Path) -> io::Result<PathBuf> {
+    hidden_path(dest, "")
+}
+
+/// A fresh hidden name in the directory of `dest` for the existing file there, kept aside
+/// while it is replaced: `.NAME.afterq-old-` and 16 random hex digits. Nothing is created.
+/// [`leftover_files`] reports such a file as [`kept_aside`](LeftoverFile::kept_aside).
+pub fn sibling_kept_path(dest: &Path) -> io::Result<PathBuf> {
+    hidden_path(dest, KEPT_TAG)
+}
+
+/// A hidden file for a destination, found by [`leftover_files`]. Fields may be added in a
+/// patch release.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LeftoverFile {
+    /// Where it is.
+    pub path: PathBuf,
+    /// `true` for a [`sibling_kept_path`] name: the destination's earlier contents, kept
+    /// aside while it was replaced. `false` for a [`StagedFile`] that was never published:
+    /// an unfinished file, which may hold plaintext that was never authenticated.
+    pub kept_aside: bool,
+}
+
+/// The hidden files for `dest` in its directory that a killed process left behind: the
+/// names [`sibling_temp_path`] and [`sibling_kept_path`] make, sorted. Files staged by a
+/// process still running are listed too. Nothing is opened or removed; entries are not
+/// followed if they are links.
+///
+/// A program that writes to `dest` with [`StagedFile`] or [`open_to_path`] can call this
+/// first and tell its user, since nothing else will find these files (see
+/// [`open_to_path`] › Limits).
+pub fn leftover_files(dest: &Path) -> io::Result<Vec<LeftoverFile>> {
+    let prefix = hidden_prefix(dest)?;
+    let dir = match dest.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let file_name = entry.file_name();
+        let name = file_name.to_string_lossy();
+        let Some(rest) = name.strip_prefix(prefix.as_str()) else {
+            continue;
+        };
+        let (kept_aside, hex) = match rest.strip_prefix(KEPT_TAG) {
+            Some(hex) => (true, hex),
+            None => (false, rest),
+        };
+        // Exactly the generated form, so that `.a.afterq-b.afterq-…`, a file staged for
+        // `a.afterq-b`, is not taken for one of `a`'s.
+        let generated = hex.len() == HIDDEN_HEX_LEN
+            && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        if generated {
+            found.push(LeftoverFile {
+                path: dest.with_file_name(&file_name),
+                kept_aside,
+            });
+        }
+    }
+    found.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(found)
 }
 
 /// A new file that appears under its destination name only when it is complete.
@@ -433,6 +510,7 @@ pub fn sibling_temp_path(dest: &Path) -> io::Result<PathBuf> {
 ///
 /// If the process is killed before the file is published or removed, the hidden file
 /// stays behind: nothing can remove it then. It is owner-only if it was created so.
+/// [`leftover_files`] finds such files.
 pub struct StagedFile {
     file: Option<File>,
     temp: PathBuf,
@@ -617,7 +695,8 @@ fn sync_parent(path: &Path) {
 /// **Limits.** The staged file holds plaintext that is not yet verified. If the process is
 /// killed while opening (`SIGKILL`, or `SIGINT` without a handler, or a power loss), that
 /// hidden file (`.NAME.afterq-…`, owner-only) stays in the destination directory; nothing
-/// is ever left under the destination name.
+/// is ever left under the destination name. [`leftover_files`] lists such files, for
+/// example to warn the user before the next write to `dest`.
 pub fn open_to_path(
     keys: &dyn Keys,
     context: &[u8],
@@ -1240,6 +1319,49 @@ mod tests {
         staged.publish(Overwrite::Allow).unwrap();
         assert_eq!(fs::read(&dest).unwrap(), b"three");
         assert_eq!(dir.names(), ["f"]);
+    }
+
+    /// Issue #13: hidden files a killed process left behind can be found, and a file
+    /// kept aside is told apart from an unfinished one.
+    #[test]
+    fn leftover_files_are_found() {
+        let dir = Scratch::new("leftover");
+        let dest = dir.0.join("f.bin");
+        assert!(leftover_files(&dest).unwrap().is_empty());
+        // What a killed process leaves: a staged file (kept by forgetting it, as a kill
+        // would) and a file kept aside.
+        let mut staged = StagedFile::new(&dest, Access::OwnerOnly).unwrap();
+        staged.write_all(b"unverified").unwrap();
+        let temp = staged.temp_path().to_path_buf();
+        core::mem::forget(staged);
+        let kept = sibling_kept_path(&dest).unwrap();
+        fs::write(&kept, b"old").unwrap();
+        // Names that are not one of `dest`'s hidden names.
+        for other in [
+            "f.bin",
+            ".f.bin.afterq-",
+            ".f.bin.afterq-0123",
+            ".f.bin.afterq-0123456789ABCDEF",
+            ".f.bin.afterq-x.afterq-0123456789abcdef",
+            ".f.bin.afterq-new-0123456789abcdef",
+            ".g.bin.afterq-0123456789abcdef",
+        ] {
+            fs::write(dir.0.join(other), b"").unwrap();
+        }
+        let mut want = std::vec![
+            LeftoverFile {
+                path: temp,
+                kept_aside: false,
+            },
+            LeftoverFile {
+                path: kept,
+                kept_aside: true,
+            },
+        ];
+        want.sort_by(|a, b| a.path.cmp(&b.path));
+        assert_eq!(leftover_files(&dest).unwrap(), want);
+        // A destination given without a directory is looked for in the current one.
+        assert!(leftover_files(Path::new("no-such-afterq-file")).is_ok());
     }
 
     /// Review finding (Phase 2 PR): on a file system without hard links, `Never` checked

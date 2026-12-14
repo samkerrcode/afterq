@@ -548,3 +548,55 @@ fn a_repeated_key_is_reported() {
     assert_eq!(out.stdout, b"hi");
     assert!(String::from_utf8_lossy(&out.stderr).contains("copy.key is the same key"));
 }
+
+/// Issue #13: hidden files a killed `afterq` left next to an output are reported by the
+/// next command that writes there, and never deleted.
+#[test]
+fn leftover_hidden_files_are_reported() {
+    let d = Dir::new("leftover");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    // What a killed `keygen --force` (old key kept aside) and a killed `open -o` leave.
+    let kept = ".k.key.afterq-old-0123456789abcdef";
+    let staged = ".out.afterq-fedcba9876543210";
+    fs::copy(d.path("k.key"), d.path(kept)).unwrap();
+    fs::write(d.path(staged), b"unverified").unwrap();
+
+    let out = ok(dir, &["keygen", "--force", "-o", "k.key"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains(kept), "{stderr}");
+    assert!(stderr.contains("replaced"), "{stderr}");
+    assert!(!stderr.contains(staged), "{stderr}");
+
+    fs::write(d.path("msg"), b"hello").unwrap();
+    for args in [
+        &[
+            "seal",
+            "-r",
+            "k.key.pub",
+            "--allow-experimental",
+            "-o",
+            "out",
+            "msg",
+        ][..],
+        &["open", "-k", "k.key", "-o", "out", "s.pqe"][..],
+    ] {
+        let out = ok(dir, args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(staged), "afterq {args:?}: {stderr}");
+        assert!(stderr.contains("unverified plaintext"), "{stderr}");
+        assert!(!stderr.contains(kept), "{stderr}");
+        if args[0] == "seal" {
+            fs::rename(d.path("out"), d.path("s.pqe")).unwrap();
+        }
+    }
+    // Nothing was deleted, and a clean destination gets no warning.
+    assert!(d.path(kept).exists() && d.path(staged).exists());
+    let out = ok(dir, &["open", "-k", "k.key", "-o", "msg.out", "s.pqe"]);
+    assert!(
+        out.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(fs::read(d.path("msg.out")).unwrap(), b"hello");
+}
