@@ -470,11 +470,23 @@ fn ci(strict: bool) -> Result<(), String> {
 
     let mut skipped = targets(strict)?;
     if has_toolchain(MSRV) {
+        // The same two commands as CI's `msrv` job: `cargo test` doesn't build the benches,
+        // and `--all-targets` skips doctests.
+        let toolchain = format!("+{MSRV}");
         run(
-            &format!("minimum supported Rust version {MSRV}"),
+            &format!("tests on the minimum supported Rust version {MSRV}"),
             // Through the rustup proxy: only it understands `+toolchain`.
             Command::new("cargo").current_dir(root()).args([
-                &format!("+{MSRV}"),
+                &toolchain,
+                "test",
+                "--workspace",
+                "--locked",
+            ]),
+        )?;
+        run(
+            &format!("every target builds on the minimum supported Rust version {MSRV}"),
+            Command::new("cargo").current_dir(root()).args([
+                &toolchain,
                 "check",
                 "--workspace",
                 "--all-targets",

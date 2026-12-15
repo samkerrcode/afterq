@@ -1,20 +1,25 @@
-# Continuous integration. Each job maps to a `cargo xtask` step, so CI and `cargo xtask ci`
-# run the same checks. Third-party actions are pinned by commit SHA (the tag is in the
-# comment); the token is read-only. The Rust toolchain comes from rust-toolchain.toml.
+# Continuous integration. The build jobs run the same checks as `cargo xtask ci`; the
+# budgets differ (fuzz runs 120 s here, 20 s locally) and so do the platforms (here every
+# test also runs on macOS and Windows). Third-party actions are pinned by commit SHA (the
+# tag is in the comment); the token is read-only. The Rust toolchain comes from
+# rust-toolchain.toml.
+#
+# Jobs:
+#   changes   decides whether the change is docs-only (see the job)
+#   lint, test, msrv, kat, fuzz, backends, deny
+#             the checks; all skipped for a docs-only change, otherwise all run
+#   result    "CI result", the only check the main-branch ruleset requires. It passes only
+#             if every check passed, or every check was skipped for a docs-only change.
+#             A new job must be added to its `needs:`.
 
 name: CI
 
-# Changes that touch only Markdown skip CI, except docs/SPEC.md: its annotated hexdump is
-# generated from the golden vectors and `cargo test` checks it. A push or PR that changes
-# any other file runs everything. The order of the patterns matters: the last match wins,
-# so SPEC.md is included again after `!**.md`. If another check starts reading a Markdown
-# file, add it after `!**.md` too.
+# No `paths` filters: the workflow always starts, so `CI result` always reports, and the
+# `changes` job decides what runs.
 on:
   push:
     branches: [main]
-    paths: ["**", "!**.md", "docs/SPEC.md"]
   pull_request:
-    paths: ["**", "!**.md", "docs/SPEC.md"]
   workflow_dispatch:
   # The release workflow (release.yml) runs every check here on the tagged commit.
   workflow_call:
@@ -22,18 +27,100 @@ on:
 permissions:
   contents: read
 
+# A new commit on a PR cancels the PR's earlier run. Every other run (each push to main, a
+# tag, a manual run) gets its own group, so none is cancelled or dropped while pending.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
+  # Also `rust-version` in Cargo.toml, `MSRV` in xtask/src/main.rs and the `msrv` job's name.
   MSRV: "1.88.0"
 
 jobs:
-  lint:
-    name: fmt, clippy, docs
+  # Sets `docs_only` to `true` only on positive proof that every changed file is Markdown
+  # other than docs/SPEC.md (no code reads any other Markdown file; SPEC.md holds the
+  # generated hexdump that `cargo test` checks). Anything else, or anything it can't
+  # determine, gives `false` and every check runs:
+  #   pull_request         the PR's merge commit against its first parent (the base branch),
+  #                        which is exactly what merging would change
+  #   push to a branch     `before` against the pushed commit
+  #   tag, manual, other   no diff. A called workflow sees the caller's event, so a release
+  #                        run arrives as a `push` of a tag: tags are tested for explicitly.
+  # `--no-renames` lists a rename as a deletion plus an addition, so a file renamed to `.md`
+  # still counts as a code change; `-z` handles any file name.
+  changes:
+    name: classify changes
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.classify.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/'))
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Classify the changed files
+        id: classify
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          files="$RUNNER_TEMP/changed-files"
+
+          # Prints `true` if the NUL-separated list on stdin is non-empty and docs-only.
+          docs_only() {
+            local any=false file
+            while IFS= read -r -d '' file; do
+              any=true
+              case "$file" in
+                docs/SPEC.md) echo false; return ;;
+                *.md) ;;
+                *) echo false; return ;;
+              esac
+            done
+            echo "$any"
+          }
+
+          result=false
+          if [ "$EVENT" = pull_request ]; then
+            if git diff --name-only --no-renames -z HEAD^1 HEAD > "$files"; then
+              result=$(docs_only < "$files")
+            else
+              echo "Could not diff the merge commit: running every check."
+            fi
+          elif [ "$EVENT" = push ] && [[ "$REF" == refs/heads/* ]]; then
+            if [[ "$BEFORE" =~ ^0+$ || -z "$BEFORE" ]]; then
+              echo "No previous commit (new branch): running every check."
+            elif { git cat-file -e "$BEFORE^{commit}" 2>/dev/null ||
+                   git fetch --quiet --no-tags --depth=1 origin "$BEFORE"; } &&
+                 git diff --name-only --no-renames -z "$BEFORE" "$SHA" > "$files"; then
+              result=$(docs_only < "$files")
+            else
+              echo "Could not diff $BEFORE..$SHA: running every check."
+            fi
+          else
+            echo "$EVENT on $REF: running every check."
+          fi
+
+          if [ -s "$files" ]; then
+            echo "Changed files:"
+            tr '\0' '\n' < "$files" | sed 's/^/  /'
+          fi
+          echo "docs_only=$result"
+          echo "docs_only=$result" >> "$GITHUB_OUTPUT"
+
+  lint:
+    name: lint (fmt, clippy, rustdoc)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,49 +134,73 @@ jobs:
           RUSTDOCFLAGS: -D warnings
 
   test:
-    name: test (${{ matrix.toolchain }}, ${{ matrix.os }})
+    name: test (${{ matrix.name }})
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
+      # Report every platform, not just the first to fail.
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        toolchain: [pinned]
         include:
-          - os: ubuntu-latest
-            toolchain: msrv
+          - { name: ubuntu, os: ubuntu-latest }
+          - { name: macos, os: macos-latest }
+          - { name: windows, os: windows-latest }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install the pinned toolchain
-        if: matrix.toolchain == 'pinned'
         run: rustup toolchain install
-      - name: Test on the pinned toolchain
-        if: matrix.toolchain == 'pinned'
-        run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked
+
+  msrv:
+    name: test (MSRV 1.88)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install the MSRV toolchain
-        if: matrix.toolchain == 'msrv'
         run: rustup toolchain install "$MSRV" --profile minimal
-      - name: Test on the MSRV toolchain
-        if: matrix.toolchain == 'msrv'
-        run: cargo "+$MSRV" test --workspace --locked
+      # Both: `cargo test` doesn't build the benches, and `--all-targets` skips doctests.
+      - run: cargo "+$MSRV" test --workspace --locked
+      - run: cargo "+$MSRV" check --workspace --all-targets --locked
 
   kat:
-    name: known-answer tests and demos
+    name: vectors, KATs and demos
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install the pinned toolchain
         run: rustup toolchain install
+      # Repeats a test that `cargo test` also runs, on purpose: stale vectors then fail
+      # under a named check whose remedy is `cargo xtask vectors`.
       - run: cargo xtask vectors --check
       - run: cargo xtask kat --verbose
       - run: cargo xtask examples
 
+  # Required through `CI result`: the fuzzer checks cryptographic and streaming invariants
+  # (no forgery, one-shot and streaming agreement, canonical encoding), not only crashes, so
+  # a finding blocks merging. No retries and no `continue-on-error`. Each run gets a new
+  # seed and a re-run keeps it, but the run is time-boxed, so reproduce a finding from the
+  # input it prints in hex. Keep the 120 s budget; longer and coverage-guided fuzzing are
+  # Phase 8 (ROADMAP.md).
   fuzz:
-    name: fuzz the header parser and open (time-boxed)
+    name: fuzz (120 s)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -100,8 +211,11 @@ jobs:
       - run: cargo xtask fuzz --seconds 120 --seed ${{ github.run_id }}
 
   backends:
-    name: backend selection, no_std and WASM
+    name: features, no_std and WASM
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -114,12 +228,53 @@ jobs:
       - run: cargo xtask targets
 
   deny:
-    name: cargo-deny (advisories, licenses, sources)
+    name: cargo-deny
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Advisories, licenses and sources (deny.toml).
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check
+
+  # Fails closed: it passes only if `changes` succeeded with a `docs_only` of `true` or
+  # `false`, and then every other job was skipped (`true`) or succeeded (`false`). Any
+  # failure, cancellation, unexpected skip or missing output fails it. `needs` sees only
+  # direct dependencies, so a new job must be added here.
+  result:
+    name: CI result
+    if: ${{ always() }}
+    needs: [changes, lint, test, msrv, kat, fuzz, backends, deny]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every check passed, or all were skipped for a docs-only change
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          jq -r 'to_entries[] | "  \(.key): \(.value.result)"' <<< "$NEEDS"
+          changes=$(jq -r '.changes.result' <<< "$NEEDS")
+          docs_only=$(jq -r '.changes.outputs.docs_only // ""' <<< "$NEEDS")
+          if [ "$changes" != success ]; then
+            echo "::error::classify changes: $changes"
+            exit 1
+          fi
+          case "$docs_only" in
+            true) want=skipped ;;
+            false) want=success ;;
+            *) echo "::error::classify changes gave no valid docs_only ('$docs_only')"; exit 1 ;;
+          esac
+          bad=$(jq -r --arg want "$want" \
+            'del(.changes) | to_entries[] | select(.value.result != $want) | "\(.key): \(.value.result)"' \
+            <<< "$NEEDS")
+          if [ -n "$bad" ]; then
+            echo "::error::expected every check to be $want (docs_only=$docs_only), but: $(echo $bad)"
+            exit 1
+          fi
+          echo "CI result: every check $want (docs_only=$docs_only)"
