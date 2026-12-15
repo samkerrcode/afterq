@@ -28,6 +28,7 @@
 //! Assumptions).
 
 use std::boxed::Box;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -403,23 +404,139 @@ pub fn create_private(path: &Path) -> io::Result<File> {
     create_new(path, Access::OwnerOnly)
 }
 
+/// The start of every hidden name for `dest`: `.NAME.afterq-`, with NAME exactly as the
+/// file system gives it, even if it is not valid Unicode.
+fn hidden_prefix(dest: &Path) -> io::Result<OsString> {
+    let mut name = OsString::from(".");
+    name.push(
+        dest.file_name()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?,
+    );
+    name.push(".afterq-");
+    Ok(name)
+}
+
+/// The tag in a [`sibling_kept_path`] name.
+const KEPT_TAG: &str = "old-";
+/// The number of random hex digits that end a hidden name.
+const HIDDEN_HEX_LEN: usize = 16;
+
+fn hidden_path(dest: &Path, tag: &str) -> io::Result<PathBuf> {
+    let mut random = [0u8; HIDDEN_HEX_LEN / 2];
+    crate::backend().rng().fill(&mut random).map_err(io_error)?;
+    let mut name = hidden_prefix(dest)?;
+    name.push(tag);
+    for b in random {
+        name.push(std::format!("{b:02x}"));
+    }
+    Ok(dest.with_file_name(name))
+}
+
 /// A fresh hidden name in the directory of `dest`: `.NAME.afterq-` and 16 random hex
 /// digits. Nothing is created.
 pub fn sibling_temp_path(dest: &Path) -> io::Result<PathBuf> {
-    let mut random = [0u8; 8];
-    crate::backend().rng().fill(&mut random).map_err(io_error)?;
-    let mut name = String::from(".");
-    name.push_str(
-        &dest
-            .file_name()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?
-            .to_string_lossy(),
-    );
-    name.push_str(".afterq-");
-    for b in random {
-        name.push_str(&std::format!("{b:02x}"));
+    hidden_path(dest, "")
+}
+
+/// A fresh hidden name in the directory of `dest` for the existing file there, kept aside
+/// while it is replaced: `.NAME.afterq-old-` and 16 random hex digits. Nothing is created.
+/// [`leftover_files`] reports such a name as [`kept_aside`](LeftoverFile::kept_aside).
+pub fn sibling_kept_path(dest: &Path) -> io::Result<PathBuf> {
+    hidden_path(dest, KEPT_TAG)
+}
+
+/// A directory entry whose name has the form of a hidden name for a destination, found by
+/// [`leftover_files`]: a candidate, not a file known to be abandoned. Fields may be added
+/// in a patch release.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LeftoverFile {
+    /// Where it is.
+    pub path: PathBuf,
+    /// Whether the name has the form [`sibling_kept_path`] makes, for a file kept aside
+    /// while it is replaced. Otherwise it has the form [`sibling_temp_path`] makes, for a
+    /// [`StagedFile`].
+    ///
+    /// This comes from the name alone. Nothing says what the entry holds, who made it,
+    /// whether it is a regular file or whether a process still uses it. Releases before
+    /// 0.1.1 also gave the [`sibling_temp_path`] form to the secret key that
+    /// `afterq keygen --force` keeps aside, so either kind may hold a secret key.
+    pub kept_aside: bool,
+}
+
+/// Lists the entries in the directory of `dest` whose names have the form that
+/// [`sibling_temp_path`] and [`sibling_kept_path`] make for `dest`, sorted by path. A
+/// destination without a directory is looked for in the current one.
+///
+/// What a killed process leaves behind has these names: an unfinished [`StagedFile`], which
+/// may hold plaintext that was never authenticated, or a file kept aside while it was
+/// replaced. A program that writes to `dest` with [`StagedFile`] or [`open_to_path`] can
+/// call this first and tell its user, since nothing else will find these files (see
+/// [`open_to_path`] › Limits).
+///
+/// The result is a list of candidates from one read of the directory, matched by name
+/// alone, byte for byte (so on a case-insensitive file system a file staged for `F.BIN` is
+/// not found for `f.bin`):
+///
+/// * A process that is still running, this one included, can have files on the list.
+/// * Nothing shows that AfterQ made an entry, or what it holds. A secret key kept aside
+///   may be the only one that opens existing files; see [`LeftoverFile::kept_aside`].
+/// * Nothing is opened, followed, changed or removed.
+///
+/// # Errors
+///
+/// `InvalidInput` if `dest` has no file name, and any error from reading the directory,
+/// including `NotFound` if it does not exist. An error means the directory was not fully
+/// checked, not that it holds no such files.
+///
+/// # Example
+///
+/// ```
+/// # fn main() -> std::io::Result<()> {
+/// let dest = std::path::Path::new("report.txt");
+/// for f in afterq::io::leftover_files(dest)? {
+///     eprintln!("{} may be left from an interrupted write", f.path.display());
+/// }
+/// # Ok(())
+/// # }
+/// ```
+pub fn leftover_files(dest: &Path) -> io::Result<Vec<LeftoverFile>> {
+    let prefix = hidden_prefix(dest)?;
+    let dir = match dest.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let file_name = entry.file_name();
+        if let Some(kept_aside) = hidden_kind(&prefix, &file_name) {
+            found.push(LeftoverFile {
+                path: dest.with_file_name(&file_name),
+                kept_aside,
+            });
+        }
     }
-    Ok(dest.with_file_name(name))
+    found.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(found)
+}
+
+/// Whether `name` is `prefix` followed by exactly the rest of a generated hidden name, and
+/// if so whether it is the kept-aside form. Compares the platform's own encoding of names,
+/// so names that are not valid Unicode are never confused with one another.
+fn hidden_kind(prefix: &OsStr, name: &OsStr) -> Option<bool> {
+    let rest = name
+        .as_encoded_bytes()
+        .strip_prefix(prefix.as_encoded_bytes())?;
+    let (kept_aside, hex) = match rest.strip_prefix(KEPT_TAG.as_bytes()) {
+        Some(hex) => (true, hex),
+        None => (false, rest),
+    };
+    // Exactly the generated form, so that `.a.afterq-b.afterq-…`, a file staged for
+    // `a.afterq-b`, is not taken for one of `a`'s.
+    let generated =
+        hex.len() == HIDDEN_HEX_LEN && hex.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    generated.then_some(kept_aside)
 }
 
 /// A new file that appears under its destination name only when it is complete.
@@ -433,6 +550,7 @@ pub fn sibling_temp_path(dest: &Path) -> io::Result<PathBuf> {
 ///
 /// If the process is killed before the file is published or removed, the hidden file
 /// stays behind: nothing can remove it then. It is owner-only if it was created so.
+/// [`leftover_files`] finds files with such names.
 pub struct StagedFile {
     file: Option<File>,
     temp: PathBuf,
@@ -616,8 +734,9 @@ fn sync_parent(path: &Path) {
 ///
 /// **Limits.** The staged file holds plaintext that is not yet verified. If the process is
 /// killed while opening (`SIGKILL`, or `SIGINT` without a handler, or a power loss), that
-/// hidden file (`.NAME.afterq-…`, owner-only) stays in the destination directory; nothing
-/// is ever left under the destination name.
+/// hidden file (`.NAME.afterq-…`, owner-only) stays in the destination directory.
+/// Unverified plaintext is never put under the destination name. [`leftover_files`] lists
+/// files with such names, for example to warn the user before the next write to `dest`.
 pub fn open_to_path(
     keys: &dyn Keys,
     context: &[u8],
@@ -1240,6 +1359,109 @@ mod tests {
         staged.publish(Overwrite::Allow).unwrap();
         assert_eq!(fs::read(&dest).unwrap(), b"three");
         assert_eq!(dir.names(), ["f"]);
+    }
+
+    /// Issue #13: hidden files a killed process left behind can be found, and a file
+    /// kept aside is told apart from an unfinished one. The names alone decide.
+    #[test]
+    fn leftover_files_are_found() {
+        let dir = Scratch::new("leftover");
+        let dest = dir.0.join("f.bin");
+        assert!(leftover_files(&dest).unwrap().is_empty());
+        // A staged file still in use (a running process's files are listed too), and a
+        // file kept aside.
+        let mut staged = StagedFile::new(&dest, Access::OwnerOnly).unwrap();
+        staged.write_all(b"unverified").unwrap();
+        let temp = staged.temp_path().to_path_buf();
+        let kept = sibling_kept_path(&dest).unwrap();
+        fs::write(&kept, b"old").unwrap();
+        // Any entry with such a name is a candidate, a directory too.
+        let odd = dir.0.join(".f.bin.afterq-00000000000000aa");
+        fs::create_dir(&odd).unwrap();
+        // Names that are not one of `dest`'s hidden names.
+        for other in [
+            "f.bin",
+            ".f.bin.afterq-",
+            ".f.bin.afterq-0123",
+            ".f.bin.afterq-0123456789ABCDEF",
+            ".f.bin.afterq-0123456789abcdef0",
+            ".f.bin.afterq-x.afterq-0123456789abcdef",
+            ".f.bin.afterq-new-0123456789abcdef",
+            ".f.bin.afterq-old-old-0123456789abcdef",
+            ".g.bin.afterq-0123456789abcdef",
+            "..f.bin.afterq-0123456789abcdef",
+        ] {
+            fs::write(dir.0.join(other), b"").unwrap();
+        }
+        let mut want = std::vec![
+            LeftoverFile {
+                path: temp.clone(),
+                kept_aside: false,
+            },
+            LeftoverFile {
+                path: kept.clone(),
+                kept_aside: true,
+            },
+            LeftoverFile {
+                path: odd,
+                kept_aside: false,
+            },
+        ];
+        want.sort_by(|a, b| a.path.cmp(&b.path));
+        assert_eq!(leftover_files(&dest).unwrap(), want);
+        // Listing opens and changes nothing; the staged file is still usable and goes
+        // away when dropped, as usual.
+        assert_eq!(fs::read(&kept).unwrap(), b"old");
+        staged.write_all(b" more").unwrap();
+        drop(staged);
+        assert!(!temp.exists());
+        want.retain(|f| f.path != temp);
+        assert_eq!(leftover_files(&dest).unwrap(), want);
+        // A destination given without a directory is looked for in the current one.
+        assert!(leftover_files(Path::new("no-such-afterq-file")).is_ok());
+        // No file name, or no directory: an error, not an empty list.
+        let err = leftover_files(Path::new("/")).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        let err = leftover_files(&dir.0.join("missing").join("f.bin")).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    }
+
+    /// Review finding (PR #29): hidden names were made from a lossy copy of the
+    /// destination's name, so distinct names that are not valid Unicode shared hidden
+    /// names. Now the platform's own name is kept, when making names and when finding them.
+    #[cfg(unix)]
+    #[test]
+    fn hidden_names_keep_names_that_are_not_unicode() {
+        use std::os::unix::ffi::OsStrExt;
+        fn os(b: &[u8]) -> &OsStr {
+            OsStr::from_bytes(b)
+        }
+        let dest = Path::new(os(b"\xff.bin"));
+        for (path, tag) in [
+            (sibling_temp_path(dest).unwrap(), &b""[..]),
+            (sibling_kept_path(dest).unwrap(), &b"old-"[..]),
+        ] {
+            let name = path.file_name().unwrap().as_bytes();
+            let mut want = b".\xff.bin.afterq-".to_vec();
+            want.extend_from_slice(tag);
+            assert!(name.starts_with(&want), "{path:?}");
+            assert_eq!(name.len(), want.len() + HIDDEN_HEX_LEN);
+            assert_eq!(
+                hidden_kind(&hidden_prefix(dest).unwrap(), os(name)),
+                Some(!tag.is_empty())
+            );
+        }
+        // Another invalid name, and the replacement character a lossy copy would give,
+        // are different destinations.
+        let name = os(b".\xff.bin.afterq-0123456789abcdef");
+        for other in [&b"\xfe.bin"[..], "\u{fffd}.bin".as_bytes()] {
+            let prefix = hidden_prefix(Path::new(os(other))).unwrap();
+            assert_eq!(hidden_kind(&prefix, name), None);
+        }
+        assert_eq!(
+            hidden_kind(&hidden_prefix(dest).unwrap(), name),
+            Some(false)
+        );
     }
 
     /// Review finding (Phase 2 PR): on a file system without hard links, `Never` checked

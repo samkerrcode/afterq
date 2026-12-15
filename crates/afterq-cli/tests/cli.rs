@@ -548,3 +548,136 @@ fn a_repeated_key_is_reported() {
     assert_eq!(out.stdout, b"hi");
     assert!(String::from_utf8_lossy(&out.stderr).contains("copy.key is the same key"));
 }
+
+/// Issue #13: hidden files a killed `afterq` may have left next to an output are reported
+/// by the next command that writes there, and never deleted or changed. The warnings
+/// claim nothing about what a file holds, and never say to delete one (PR #29 review).
+#[test]
+fn leftover_hidden_files_are_reported() {
+    let d = Dir::new("leftover");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    // What a killed `keygen --force` can leave: the old key kept aside, under this
+    // release's name and under 0.1.0's, and an unpublished public key. And what a killed
+    // `open -o` leaves.
+    let kept = ".k.key.afterq-old-0123456789abcdef";
+    let legacy = ".k.key.afterq-89abcdef01234567";
+    let public = ".k.key.pub.afterq-0011223344556677";
+    let staged = ".out.afterq-fedcba9876543210";
+    fs::copy(d.path("k.key"), d.path(kept)).unwrap();
+    fs::copy(d.path("k.key"), d.path(legacy)).unwrap();
+    fs::copy(d.path("k.key.pub"), d.path(public)).unwrap();
+    fs::write(d.path(staged), b"unverified").unwrap();
+    let before: Vec<Vec<u8>> = [kept, legacy, public, staged]
+        .iter()
+        .map(|name| fs::read(d.path(name)).unwrap())
+        .collect();
+
+    // Reported even when `keygen` then refuses to replace the existing pair.
+    let out = afterq(dir, &["keygen", "-o", "k.key"], None);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("--force"), "{stderr}");
+    for name in [kept, legacy, public] {
+        assert!(stderr.contains(name), "{name}: {stderr}");
+    }
+
+    let out = ok(dir, &["keygen", "--force", "-o", "k.key"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let line = |name: &str| {
+        let mut lines = stderr.lines().filter(|l| l.contains(name));
+        let line = lines.next().unwrap_or_else(|| panic!("{name}: {stderr}"));
+        assert!(lines.next().is_none(), "{name} reported twice: {stderr}");
+        line.to_owned()
+    };
+    // A kept-aside key: keep it, and check its fingerprint before restoring it.
+    let warning = line(kept);
+    for words in ["may be", "keep it", "afterq inspect", "fingerprint"] {
+        assert!(warning.contains(words), "{words:?}: {warning}");
+    }
+    // 0.1.0 kept the old key under a staged file's name: that may be a secret key too.
+    let warning = line(legacy);
+    for words in ["secret key", "0.1.0", "Do not trust"] {
+        assert!(warning.contains(words), "{words:?}: {warning}");
+    }
+    let _ = line(public);
+    assert!(!stderr.contains(staged), "{stderr}");
+    assert!(!stderr.to_lowercase().contains("delete it"), "{stderr}");
+
+    fs::write(d.path("msg"), b"hello").unwrap();
+    for args in [
+        &[
+            "seal",
+            "-r",
+            "k.key.pub",
+            "--allow-experimental",
+            "-o",
+            "out",
+            "msg",
+        ][..],
+        &["open", "-k", "k.key", "-o", "out", "s.pqe"][..],
+    ] {
+        let out = ok(dir, args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(staged), "afterq {args:?}: {stderr}");
+        assert!(stderr.contains("plaintext"), "{stderr}");
+        for name in [kept, legacy, public] {
+            assert!(!stderr.contains(name), "{name}: {stderr}");
+        }
+        if args[0] == "seal" {
+            fs::rename(d.path("out"), d.path("s.pqe")).unwrap();
+        }
+    }
+    // Nothing was deleted or changed, and a clean destination gets no warning.
+    for (name, bytes) in [kept, legacy, public, staged].iter().zip(&before) {
+        assert_eq!(&fs::read(d.path(name)).unwrap(), bytes, "{name}");
+    }
+    let out = ok(dir, &["open", "-k", "k.key", "-o", "msg.out", "s.pqe"]);
+    assert!(
+        out.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(fs::read(d.path("msg.out")).unwrap(), b"hello");
+}
+
+/// PR #29 review: a directory that cannot be listed is reported, so that no warning is not
+/// mistaken for no leftover files, and the command still runs.
+#[cfg(unix)]
+#[test]
+fn an_unlisted_directory_is_reported_and_not_fatal() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = Dir::new("unlisted");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    fs::write(d.path("msg"), b"hello").unwrap();
+    let sub = d.path("sub");
+    fs::create_dir(&sub).unwrap();
+    // Files can be made in it, but its names cannot be read.
+    fs::set_permissions(&sub, fs::Permissions::from_mode(0o300)).unwrap();
+    let listable = fs::read_dir(&sub).is_ok(); // as root, for example
+    let out = (!listable).then(|| {
+        afterq(
+            dir,
+            &[
+                "seal",
+                "-r",
+                "k.key.pub",
+                "--allow-experimental",
+                "-o",
+                "sub/s.pqe",
+                "msg",
+            ],
+            None,
+        )
+    });
+    fs::set_permissions(&sub, fs::Permissions::from_mode(0o700)).unwrap();
+    let Some(out) = out else {
+        return;
+    };
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("could not check"), "{stderr}");
+    ok(dir, &["open", "-k", "k.key", "-o", "msg.out", "sub/s.pqe"]);
+    assert_eq!(fs::read(d.path("msg.out")).unwrap(), b"hello");
+}

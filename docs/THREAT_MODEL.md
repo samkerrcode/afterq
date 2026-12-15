@@ -133,13 +133,26 @@ These are outside what layer 1 gives. The README states them (decision D2.4).
 8. **Verified output and a killed process.** `io::open_to_path` writes unverified plaintext
    to an owner-only hidden file in the destination directory and removes it on any error,
    but a process killed by `SIGKILL`, by `SIGINT` without a handler, or by a power loss
-   cannot remove it. Nothing is ever left under the destination name. The same holds for
-   the CLI's staged sealed files and key files, and for the old secret key that
-   `keygen --force` keeps aside until the new pair is published.
+   cannot remove it. Unverified plaintext is never put under the destination name. The same
+   holds for the CLI's staged sealed files and key files, and for the old secret key that
+   `keygen --force` keeps aside until the new pair is published (`.NAME.afterq-old-…`;
+   0.1.0 used the staged form, `.NAME.afterq-…`).
+   Mitigated, not removed (issue #13): `io::leftover_files` lists entries with these names,
+   and `afterq open -o`, `seal -o` and `keygen` warn about any they find for their output.
+   This goes by name only. A match does not show that a file is abandoned, that AfterQ made
+   it, or what it holds: a running command's files match too, and so does a published
+   file's second name if removing that name after the hard link failed. No warning is
+   no guarantee either: a directory that cannot be listed is reported, but names are
+   compared exactly (not case-insensitively). Nothing deletes or restores these files,
+   because a kept-aside key may be the only copy of a key that existing files need. The
+   CLI says to check a kept-aside key's fingerprint with `afterq inspect` before restoring
+   it, and never to delete either key until it is known to be unneeded.
 9. **Publishing without hard links.** `Overwrite::Never` links the finished file into place,
    which fails if the name exists. Where the file system has no hard links it reserves the
    name by exclusive creation and renames over the reservation: a process that deletes the
-   reservation and puts its own file there in that moment would have it replaced.
+   reservation and puts its own file there in that moment would have it replaced. A
+   process killed between the reservation and the rename leaves it as an empty,
+   owner-only file under the destination name.
 
 ## What later phases add
 
