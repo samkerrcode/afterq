@@ -26,6 +26,11 @@ Everything here is **experimental and unaudited**.
   build. No build of `afterq` exposes the raw HPKE key schedule or its AEAD key, base nonce
   or exporter secret, and a `KeySchedule` no longer keeps a second copy of the raw AEAD key,
   even in tests. ([#19](https://github.com/samkerrcode/afterq/issues/19))
+- On Windows, `afterq seal -o OUT --force` now refuses an output that is a hard link to the
+  input, or the file behind standard input, as it already did on Unix
+  ([#14](https://github.com/samkerrcode/afterq/issues/14)). Stable Rust has no Windows file
+  identity, so the check holds the input open and opens the output sharing nothing. It does
+  so only when size, times and attributes match exactly.
 
 ### Changed
 
