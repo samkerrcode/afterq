@@ -82,8 +82,10 @@ cargo xtask ci                  # everything CI checks
 ```
 
 Pull requests must pass `cargo xtask ci` (CI runs the same steps) and fill in the checklist
-in the pull request template. `just` recipes in the `justfile` are optional shortcuts for the
-same commands.
+in the pull request template. On GitHub, the one required check is **CI result**: it passes
+when every CI job passes. A pull request that changes only Markdown files (other than
+`docs/SPEC.md`) skips the build jobs, and CI result passes without them. `just` recipes in
+the `justfile` are optional shortcuts for the same commands.
 
 ## Rules for code
 
