@@ -9,12 +9,16 @@ Everything here is **experimental and unaudited**.
 
 ### Added
 
-- Leftover hidden files from a killed process are now found
-  ([#13](https://github.com/samkerrcode/afterq/issues/13)). `afterq open -o`, `seal -o` and
-  `keygen` warn about `.NAME.afterq-…` files next to their output: unfinished output, which
-  may hold unverified plaintext, and a secret key that an interrupted `keygen --force` kept
-  aside, with how to restore it. Nothing is deleted. The library adds
-  `io::leftover_files`, `io::LeftoverFile` and `io::sibling_kept_path`.
+- `afterq open -o`, `seal -o` and `keygen` now warn about possible leftover hidden files
+  (`.NAME.afterq-…`) next to their output
+  ([#13](https://github.com/samkerrcode/afterq/issues/13)). An interrupted command can leave
+  unverified plaintext, incomplete output or a secret key on disk. For a secret key kept
+  aside by `keygen --force`, the warning says to check its fingerprint with `afterq inspect`
+  before restoring it. The warnings go by file names only: a file may still be in use, or
+  hold the only copy of a secret key, so nothing is opened or deleted. If the directory
+  cannot be read, a warning says so and the command goes on.
+- The library adds `io::leftover_files`, `io::LeftoverFile` and `io::sibling_kept_path`, for
+  applications that want to report these files. They list candidates by name only. (#13)
 
 ### Fixed
 
@@ -35,7 +39,11 @@ Everything here is **experimental and unaudited**.
   through the public `afterq::hpke` API (2 more checks). No algorithm, registry entry or wire
   byte changed, and the golden vectors are byte-identical. (#19)
 - `keygen --force` keeps the old secret key aside as `.FILE.afterq-old-…` (was
-  `.FILE.afterq-…`), so it can be told apart from an unfinished file. (#13)
+  `.FILE.afterq-…`), so it can be told apart from an unfinished file. A `.FILE.afterq-…`
+  file left by 0.1.0 may still hold an earlier secret key: the warning for it says so. (#13)
+- Hidden file names keep the destination's name exactly as the file system gives it. Before,
+  a name that is not valid Unicode was copied lossily, so different such destinations shared
+  hidden names. Hidden files that 0.1.0 left for such a destination are not found. (#13)
 
 ## [0.1.0] - 2026-12-12
 

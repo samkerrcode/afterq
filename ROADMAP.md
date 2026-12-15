@@ -470,7 +470,7 @@ Patch releases carry fixes that break no caller. Breaking cleanups wait for the 
 **0.1.1 (patch).**
 
 - [x] **Replace `test-support` (R1, [#19](https://github.com/samkerrcode/afterq/issues/19)).** Done 2026-12-13. The HPKE key schedule and contexts moved to `crates/afterq/src/hpke/rfc9180.rs`, which `afterq-kat` compiles privately. The raw `key_schedule` and the key, base-nonce and exporter-secret getters are removed from every build, and the second AEAD key copy is gone. `test-support` is an inert declaration. The HPKE, `PQE1` and golden-vector checks are unchanged: every per-file KAT count is the same, plus 2 new published-API checks. New tests: the shared file has no build switches, a wrong expected intermediate value is caught, and `compile_fail` doctests (also run with the feature on, `cargo xtask features`) keep the removed API unavailable. The developer commands are unchanged.
-- [ ] Warn about hidden staged files left by a killed process ([#13](https://github.com/samkerrcode/afterq/issues/13)).
+- [x] Warn about hidden staged files left by a killed process ([#13](https://github.com/samkerrcode/afterq/issues/13), [#29](https://github.com/samkerrcode/afterq/pull/29)). Done 2026-12-15. `open -o`, `seal -o` and `keygen` report candidates by name only and never delete them; `keygen --force` keeps the old key as `.FILE.afterq-old-…`. Cleanup and reporting without writing are follow-up [#28](https://github.com/samkerrcode/afterq/issues/28).
 - [ ] Stretch: the Windows same-file check for hard links ([#14](https://github.com/samkerrcode/afterq/issues/14)), only if a std-only fix passes Windows CI.
 
 **0.2.0 (minor).**

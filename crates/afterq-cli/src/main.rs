@@ -208,29 +208,56 @@ fn exists_message(path: &Path) -> String {
     format!("{} exists; pass --force to replace it", path.display())
 }
 
-/// Warns about hidden files an interrupted `afterq` command left next to `dest` (issue
-/// #13): nothing else would ever find them. Never deletes them: one may be the only copy
-/// of a replaced secret key.
+/// Warns about hidden files next to `dest` that an interrupted `afterq` command may have
+/// left (issue #13): nothing else would ever find them. A name is all it goes by, so it
+/// claims nothing about what a file holds and never says to delete one: it may be in use,
+/// or the only copy of a secret key, under a name from this release or from 0.1.0.
+/// Never fails the command: if the directory cannot be read, it says so and goes on.
 fn warn_leftovers(dest: &Path) {
-    let Ok(found) = leftover_files(dest) else {
-        return;
+    let found = match leftover_files(dest) {
+        Ok(found) => found,
+        // No directory, or no file name: nothing can be there, and the command itself
+        // reports the bad destination.
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::InvalidInput
+            ) =>
+        {
+            return;
+        }
+        Err(e) => {
+            eprintln!(
+                "afterq: warning: could not check for hidden files an interrupted `afterq` \
+                 command may have left next to {}: {e}",
+                dest.display()
+            );
+            return;
+        }
     };
     for f in found {
         if f.kept_aside {
             eprintln!(
-                "afterq: warning: {} is the secret key an interrupted `keygen --force` \
-                 replaced; it may still open files sealed to it. Check it with \
-                 `afterq inspect`; to go back to it, move {} out of the way and rename \
-                 this file to that name (the matching public key may be gone). Delete it \
-                 once you no longer need it.",
+                "afterq: warning: {} may be an earlier secret key for {} that an \
+                 interrupted `keygen --force` kept aside. It may be the only key that opens \
+                 files sealed to it: keep it. To restore it, make sure no `afterq keygen` is \
+                 still running, and check with `afterq inspect` that its fingerprint is the \
+                 one you expect (for example, the one senders have for your public key; the \
+                 public key file may no longer match it). Then move {} aside, without \
+                 deleting it, and rename this file to that name. Delete neither key until \
+                 you know that no file you need is sealed to it.",
                 f.path.display(),
+                dest.display(),
                 dest.display()
             );
         } else {
             eprintln!(
-                "afterq: warning: {} was left by an interrupted `afterq` command writing {}; \
-                 it was never published and may hold unverified plaintext or a secret key. \
-                 Delete it.",
+                "afterq: warning: {} has the name of a hidden file staged for {}. Unless an \
+                 `afterq` command is still writing it, one was interrupted. It may hold \
+                 incomplete output, plaintext that was never authenticated, or a secret key \
+                 (afterq 0.1.0 also kept the earlier secret key under this name during \
+                 `keygen --force`). Do not trust its contents, and remove it only once you \
+                 know that nothing needs it.",
                 f.path.display(),
                 dest.display()
             );
