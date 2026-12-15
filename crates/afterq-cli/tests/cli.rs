@@ -397,8 +397,12 @@ fn seal_never_destroys_its_input_or_a_previous_output() {
     let dir = &d.0;
     ok(dir, &["keygen", "-o", "k.key"]);
     let plaintext = b"irreplaceable\n".repeat(1000);
-    fs::write(d.path("doc.txt"), &plaintext).unwrap();
+    // Linked before the contents are written, at a different length, so that the alias's
+    // directory entry can hold stale size and times (as NTFS keeps them).
+    fs::write(d.path("doc.txt"), b"draft").unwrap();
     fs::hard_link(d.path("doc.txt"), d.path("alias.pqe")).unwrap();
+    fs::write(d.path("doc.txt"), &plaintext).unwrap();
+    assert_eq!(fs::read(d.path("alias.pqe")).unwrap(), plaintext);
     // Elsewhere the input is recognized only by its canonical path, which a hard link
     // does not share.
     let outputs: &[&str] = if cfg!(any(unix, windows)) {

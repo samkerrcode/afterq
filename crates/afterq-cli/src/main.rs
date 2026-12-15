@@ -445,13 +445,16 @@ pub(crate) fn input_reader(input: Option<&Path>) -> Result<Box<dyn BufRead>, Str
 /// included), so that publishing over it would destroy the input.
 ///
 /// On Unix: the same device and inode. On Windows stable `std` exposes no file identity
-/// (`MetadataExt::file_index` is unstable, issue #14), so the check holds the input open
-/// for reading and opens `output` sharing nothing: that open fails if `output` is the
-/// input under any name. It is tried only when both have the same size, creation and
-/// last-write times (to 100 ns) and attributes, so a different file that someone else
-/// has open is not mistaken for the input. Any failure of that open counts as the same
-/// file: the error is a refusal, never a lost input. Elsewhere: canonical paths, which
-/// miss hard links and standard input.
+/// (`MetadataExt::file_index` is unstable, issue #14), so this is a conservative,
+/// best-effort stand-in: the check holds the input open for reading and opens `output`
+/// sharing nothing, an open that fails if `output` is the input under any name. It is
+/// tried only when both have the same size, creation and last-write times (to 100 ns)
+/// and attributes. Both are read through open handles, from the file record rather than
+/// the possibly stale directory entry of another hard link. The comparison makes it
+/// unlikely that a different file which another process has open is refused, but does
+/// not rule it out: any failure of that open counts as the same file, so an error is a
+/// refusal, never a lost input. Elsewhere: canonical paths, which miss hard links and
+/// standard input.
 fn is_input(input: Option<&Path>, output: &Path) -> bool {
     let Ok(out) = fs::metadata(output) else {
         return false;

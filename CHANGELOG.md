@@ -29,8 +29,9 @@ Everything here is **experimental and unaudited**.
 - On Windows, `afterq seal -o OUT --force` now refuses an output that is a hard link to the
   input, or the file behind standard input, as it already did on Unix
   ([#14](https://github.com/samkerrcode/afterq/issues/14)). Stable Rust has no Windows file
-  identity, so the check holds the input open and opens the output sharing nothing. It does
-  so only when size, times and attributes match exactly.
+  identity, so this is a best-effort check: it holds the input open and opens the output
+  sharing nothing, only when size, times and attributes match exactly. A different file
+  that matches exactly and that another program has open is refused too.
 
 ### Changed
 
