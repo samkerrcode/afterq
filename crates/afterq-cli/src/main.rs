@@ -443,6 +443,18 @@ pub(crate) fn input_reader(input: Option<&Path>) -> Result<Box<dyn BufRead>, Str
 
 /// Whether `output` is the input file (the same file under any name, hard links
 /// included), so that publishing over it would destroy the input.
+///
+/// On Unix: the same device and inode. On Windows stable `std` exposes no file identity
+/// (`MetadataExt::file_index` is unstable, issue #14), so this is a conservative,
+/// best-effort stand-in: the check holds the input open for reading and opens `output`
+/// sharing nothing, an open that fails if `output` is the input under any name. It is
+/// tried only when both have the same size, creation and last-write times (to 100 ns)
+/// and attributes. Both are read through open handles, from the file record rather than
+/// the possibly stale directory entry of another hard link. The comparison makes it
+/// unlikely that a different file which another process has open is refused, but does
+/// not rule it out: any failure of that open counts as the same file, so an error is a
+/// refusal, never a lost input. Elsewhere: canonical paths, which miss hard links and
+/// standard input.
 fn is_input(input: Option<&Path>, output: &Path) -> bool {
     let Ok(out) = fs::metadata(output) else {
         return false;
@@ -463,17 +475,55 @@ fn is_input(input: Option<&Path>, output: &Path) -> bool {
         };
         input_meta.is_ok_and(|m| m.dev() == out.dev() && m.ino() == out.ino())
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        if same_canonical_path(input, output) {
+            return true;
+        }
+        // Held open (read access) until the probe below has run.
+        let input_file = match input_path(input) {
+            Some(p) => File::open(p),
+            None => {
+                use std::os::windows::io::AsHandle;
+                io::stdin().as_handle().try_clone_to_owned().map(File::from)
+            }
+        };
+        let Ok(input_file) = input_file else {
+            return false;
+        };
+        let Ok(a) = input_file.metadata() else {
+            return false;
+        };
+        let same_record = a.is_file()
+            && out.is_file()
+            && a.file_size() == out.file_size()
+            && a.creation_time() == out.creation_time()
+            && a.last_write_time() == out.last_write_time()
+            && a.file_attributes() == out.file_attributes();
+        if !same_record {
+            return false;
+        }
+        let probe = fs::OpenOptions::new().read(true).share_mode(0).open(output);
+        drop(input_file);
+        probe.is_err()
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = out;
-        match input_path(input) {
-            Some(p) => matches!(
-                (fs::canonicalize(p), fs::canonicalize(output)),
-                (Ok(a), Ok(b)) if a == b
-            ),
-            None => false,
-        }
+        same_canonical_path(input, output)
     }
+}
+
+/// Whether `input` is a path that resolves to the same canonical path as `output`.
+#[cfg(not(unix))]
+fn same_canonical_path(input: Option<&Path>, output: &Path) -> bool {
+    input_path(input).is_some_and(|p| {
+        matches!(
+            (fs::canonicalize(p), fs::canonicalize(output)),
+            (Ok(a), Ok(b)) if a == b
+        )
+    })
 }
 
 fn seal(s: &Seal) -> Result<(), String> {

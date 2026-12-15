@@ -327,6 +327,67 @@ fn usage_errors_exit_2() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("experimental, unaudited"));
 }
 
+/// A different file is not mistaken for the input, even when it has the same size,
+/// contents and times. On Windows this takes the check past its metadata comparison to
+/// the exclusive open (issue #14).
+#[test]
+fn seal_force_replaces_a_different_file_that_looks_like_the_input() {
+    let d = Dir::new("seal-twin");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    let plaintext = b"look-alike\n".repeat(100);
+    fs::write(d.path("doc.txt"), &plaintext).unwrap();
+    fs::write(d.path("twin.pqe"), &plaintext).unwrap();
+    let doc = fs::metadata(d.path("doc.txt")).unwrap();
+    let times = fs::FileTimes::new().set_modified(doc.modified().unwrap());
+    #[cfg(windows)]
+    let times = {
+        use std::os::windows::fs::FileTimesExt;
+        times.set_created(doc.created().unwrap())
+    };
+    fs::OpenOptions::new()
+        .write(true)
+        .open(d.path("twin.pqe"))
+        .unwrap()
+        .set_times(times)
+        .unwrap();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        let twin = fs::metadata(d.path("twin.pqe")).unwrap();
+        assert_eq!(
+            (
+                twin.file_size(),
+                twin.creation_time(),
+                twin.last_write_time(),
+                twin.file_attributes()
+            ),
+            (
+                doc.file_size(),
+                doc.creation_time(),
+                doc.last_write_time(),
+                doc.file_attributes()
+            ),
+            "the look-alike must pass the metadata comparison"
+        );
+    }
+    ok(
+        dir,
+        &[
+            "seal",
+            "-r",
+            "k.key.pub",
+            "--allow-experimental",
+            "--force",
+            "-o",
+            "twin.pqe",
+            "doc.txt",
+        ],
+    );
+    assert_eq!(fs::read(d.path("doc.txt")).unwrap(), plaintext);
+    assert_ne!(fs::read(d.path("twin.pqe")).unwrap(), plaintext);
+}
+
 /// Review finding (Phase 2 PR): `seal --force` opened the output with truncation before
 /// reading the input, so sealing a file onto itself (or onto a hard link to it) sealed an
 /// empty file and reported success, and a later failure deleted the existing output.
@@ -336,11 +397,15 @@ fn seal_never_destroys_its_input_or_a_previous_output() {
     let dir = &d.0;
     ok(dir, &["keygen", "-o", "k.key"]);
     let plaintext = b"irreplaceable\n".repeat(1000);
-    fs::write(d.path("doc.txt"), &plaintext).unwrap();
+    // Linked before the contents are written, at a different length, so that the alias's
+    // directory entry can hold stale size and times (as NTFS keeps them).
+    fs::write(d.path("doc.txt"), b"draft").unwrap();
     fs::hard_link(d.path("doc.txt"), d.path("alias.pqe")).unwrap();
-    // Off Unix the input is recognized by its canonical path, which a hard link does not
-    // share (issue #14).
-    let outputs: &[&str] = if cfg!(unix) {
+    fs::write(d.path("doc.txt"), &plaintext).unwrap();
+    assert_eq!(fs::read(d.path("alias.pqe")).unwrap(), plaintext);
+    // Elsewhere the input is recognized only by its canonical path, which a hard link
+    // does not share.
+    let outputs: &[&str] = if cfg!(any(unix, windows)) {
         &["doc.txt", "alias.pqe", "./doc.txt"]
     } else {
         &["doc.txt", "./doc.txt"]
@@ -363,8 +428,8 @@ fn seal_never_destroys_its_input_or_a_previous_output() {
         );
         assert_eq!(fs::read(d.path("doc.txt")).unwrap(), plaintext);
     }
-    // Through standard input too, on Unix (where the input's identity is known).
-    #[cfg(unix)]
+    // Through standard input too, on Unix and Windows (where the input can be identified).
+    #[cfg(any(unix, windows))]
     {
         let out = Command::new(env!("CARGO_BIN_EXE_afterq"))
             .args([
