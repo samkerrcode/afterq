@@ -259,3 +259,5 @@ AfterQ is open source and contributions are welcome: see [CONTRIBUTING.md](CONTR
 ## License
 
 Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+
+<!-- CI probe: Markdown-only change -->
