@@ -76,7 +76,8 @@ A release is a pushed tag. Pushing `vX.Y.Z` starts the
    the crates pass `cargo publish --dry-run`.
 3. Creates a **draft** GitHub release with an outline of the notes, the install commands and
    the CHANGELOG section in a comment. Nobody else sees a draft.
-4. Waits for a maintainer to approve the `release` environment, then publishes the crates
+4. Once the draft exists, waits for a maintainer to approve the `release` environment, then
+   publishes the crates
    that are not yet on crates.io, in order. It authenticates with crates.io
    [Trusted Publishing](https://crates.io/docs/trusted-publishing): GitHub vouches for the
    workflow run and crates.io issues a token that expires after the run, so no crates.io API
@@ -91,8 +92,9 @@ afterq-cli`, which builds it from the published sources (decision in
 Do these in this order, so the workflow can never publish without an approval.
 
 1. **The `release` environment** (repository Settings → Environments → New environment,
-   named `release`): add the maintainers as **required reviewers**, and under deployment
-   branches and tags allow only tags matching `v*`. GitHub creates a missing environment
+   named `release`): add the maintainers as **required reviewers** (with one maintainer,
+   leave "Prevent self-review" off, or nobody can approve), and under deployment branches and
+   tags allow only tags matching `v*`. GitHub creates a missing environment
    without protection the first time a job names it, so create this one first.
 2. **A tag ruleset** (Settings → Rules → Rulesets → New tag ruleset): target tags matching
    `v*`, restrict creations, updates and deletions, and allow only the maintainers to bypass.
