@@ -34,10 +34,12 @@ Everything here is **experimental and unaudited**.
   that matches exactly and that another program has open is refused too.
 - Claims that went further than the implementation are qualified
   ([#42](https://github.com/samkerrcode/afterq/issues/42)). Secret key files are owner-only
-  on Unix (mode `0600`). Elsewhere they get the directory's default permissions, and
-  `afterq --help` and `keygen`'s output now say so. Verified output (`open -o`,
-  `io::open_to_path`) promises that no plaintext reaches the destination before the file is
-  authenticated, not that no plaintext is ever written to disk. Streaming works in constant
+  on Unix (mode `0600`). Elsewhere they get the directory's default permissions:
+  `afterq --help` says so, and `keygen`'s output there says the file uses default
+  permissions instead of "owner-only". Verified output (`open -o`, `io::open_to_path`)
+  promises that no plaintext reaches the destination before the file is authenticated, not
+  that no plaintext is ever written to disk. Removing the hidden staged file after an error
+  is best effort: it stays if the removal fails or the process is killed. Streaming works in constant
   memory up to the suite's per-object limit (SPEC.md § 9), not for "any size". When
   `keygen --force` cannot remove the replaced secret key, its warning no longer says to
   delete it: like the other recovery messages, it says to keep it until no file you need is

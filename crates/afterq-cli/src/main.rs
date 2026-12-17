@@ -45,9 +45,9 @@ keygen   Writes a secret key to FILE and its public key to FILE.pub. On Unix the
 seal     Encrypts IN (default: standard input) to each recipient public key.
 open     Decrypts IN with any of the secret keys. With -o, the plaintext reaches OUT only
          after the whole file has been authenticated (until then it is in a hidden file
-         next to OUT, which a killed command can leave behind); on standard output it is
-         held in memory (up to 64 MiB) until then, unless --provisional streams it
-         unverified.
+         next to OUT, owner-only on Unix, which a failed cleanup or a killed command can
+         leave behind); on standard output it is held in memory (up to 64 MiB) until
+         then, unless --provisional streams it unverified.
 inspect  Describes an encrypted file or key file, and the status of every algorithm in it.
          Nothing is decrypted.
 
@@ -331,7 +331,7 @@ fn keygen(k: &Keygen) -> Result<(), String> {
     let protection = if cfg!(unix) {
         "owner-only; keep it private"
     } else {
-        "keep it private: check that only you can read it"
+        "uses default permissions; check that only you can read it"
     };
     println!("  secret key:  {} ({protection})", k.output.display());
     println!(

@@ -13,7 +13,7 @@
 | The plaintext of a sealed object | Confidentiality now and after large quantum computers exist; integrity |
 | The DEK of an object | Never leaves memory; one DEK per object; wiped after use |
 | Recipient secret keys (seeds) | Held by the application or, from Phase 4, the keyring. AfterQ wipes its in-memory copies. The CLI stores them as unencrypted key files (SPEC.md § 5.3), owner-only on Unix and with the directory's default permissions elsewhere (expert review #17), never replaced without `--force`; with it, the old key is kept aside until the new pair is in place and put back if publishing fails |
-| Plaintext on disk | `afterq open -o` and `io::open_to_path` put plaintext at the destination only after the whole object is authenticated; the file is owner-only on Unix. Until then it is in a hidden file, owner-only on Unix, next to the destination (`.NAME.afterq-…`), which is removed on any error but stays if the process is killed (see Residual risks) |
+| Plaintext on disk | `afterq open -o` and `io::open_to_path` put plaintext at the destination only after the whole object is authenticated; the file is owner-only on Unix. Until then it is in a hidden file, owner-only on Unix, next to the destination (`.NAME.afterq-…`). AfterQ tries to remove it on any error; it stays if that removal fails or the process is killed (see Residual risks) |
 | The input of `afterq seal` | Never replaced by its own ciphertext: an output that is the input file under any name is refused, and an output is published only once complete |
 | Object identity | An object opens only as the object the caller asked for (through the caller context) |
 | The reading process | Bounded memory and work on any input, no crash |
@@ -131,9 +131,10 @@ These are outside what layer 1 gives. The README states them (decision D2.4).
 7. Fingerprints survive a draft-to-final codepoint change through the key family (D2.2);
    whether one key may be used under both codepoints is awaiting expert review (issue #11).
 8. **Verified output and a killed process.** `io::open_to_path` writes unverified plaintext
-   to an owner-only hidden file in the destination directory and removes it on any error,
-   but a process killed by `SIGKILL`, by `SIGINT` without a handler, or by a power loss
-   cannot remove it. Unverified plaintext is never put under the destination name. The same
+   to a hidden file in the destination directory (owner-only on Unix; elsewhere with the
+   directory's default permissions) and tries to remove it on any error. The removal is
+   best effort: if it fails the file stays, and a process killed by `SIGKILL`, by `SIGINT`
+   without a handler, or by a power loss cannot remove it at all. Unverified plaintext is never put under the destination name. The same
    holds for the CLI's staged sealed files and key files, and for the old secret key that
    `keygen --force` keeps aside until the new pair is published (`.NAME.afterq-old-…`;
    0.1.0 used the staged form, `.NAME.afterq-…`).
@@ -151,8 +152,8 @@ These are outside what layer 1 gives. The README states them (decision D2.4).
    which fails if the name exists. Where the file system has no hard links it reserves the
    name by exclusive creation and renames over the reservation: a process that deletes the
    reservation and puts its own file there in that moment would have it replaced. A
-   process killed between the reservation and the rename leaves it as an empty,
-   owner-only file under the destination name.
+   process killed between the reservation and the rename leaves it as an empty
+   file (owner-only on Unix) under the destination name.
 
 ## What later phases add
 
