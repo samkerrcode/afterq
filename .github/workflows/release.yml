@@ -135,7 +135,10 @@ jobs:
 
   publish:
     name: publish to crates.io
-    needs: [ci, verify]
+    # After the draft, so the order matches docs/RELEASING.md: a failed draft stops the
+    # release before anything reaches crates.io. The draft job leaves an existing release
+    # alone, so re-running both after a failure is safe.
+    needs: [ci, verify, draft]
     runs-on: ubuntu-latest
     # Required reviewers on this environment make the job wait for a maintainer's approval.
     # The crates.io Trusted Publishing configuration names it, so no other job can publish.
