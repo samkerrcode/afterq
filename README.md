@@ -208,10 +208,10 @@ Every phase ends with a demo that runs from a clean clone, with no cloud account
 | **1** | ✅ Done (format provisional) | Wire-format spec, threat model, one-shot `seal` / `open` | [`hello_seal` example and golden test vectors](docs/demos/phase-1.md) |
 | **2** | ✅ Done (format provisional) | Streaming, multiple recipients, minimal CLI | [Archive encryption (U1), team sharing (U2), tamper detection (U3), queue messages (U11)](docs/demos/phase-2.md) |
 | **MVP** | ✅ Done (0.1.0) | **`afterq` 0.1 on crates.io: library + CLI** | [README quick start](#try-it-phase-2) |
-| **3** | Planned | libcrux, aws-lc-rs and `no_std` backends | Backend conformance matrix; embedded device under QEMU (U8) |
-| **4** | Planned | Keyring: lifecycle, rotation, header-only rewrap, audit log | SaaS tenants (U4), secrets in git (U6), algorithm migration (U10) |
+| **3** | Planned | 3A: a second backend (libcrux) and the backend capability matrix; 3B: aws-lc-rs; 3C: `no_std` (`Embedded`) | Backend conformance matrix; embedded device under QEMU (U8) |
+| **4** | Planned | Keyring in five steps: foundations, rotation and header-only rewrap, consistency and crash recovery, signed key history and audit log, CLI integration | SaaS tenants (U4), secrets in git (U6), algorithm migration (U10) |
 | **5** | Planned | Vault, AWS KMS and PKCS#11 key stores | `just demo-vault`, `demo-kms`, `demo-hsm` via Docker (U5) |
-| **6** | Planned | COSE mode and post-quantum sender signatures (ML-DSA, SLH-DSA) | Rust ↔ Python interop (U9) |
+| **6** | Planned | Post-quantum sender signatures (ML-DSA, SLH-DSA) and, separately, COSE mode | Rust ↔ Python interop (U9) |
 | **7** | Planned | WASM, Python and C bindings | Browser demo page (U7), Python notebook |
 | **8** | Planned | Hardening: constant-time tests, fuzzing, full threat model | Fuzzing coverage report; 1.0 only after an external audit |
 | **A** | Ongoing | Ongoing algorithm track: add algorithms as standards finalize | Migration demo with each new algorithm |
