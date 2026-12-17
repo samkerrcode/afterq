@@ -41,3 +41,25 @@
 - The test infrastructure, and R1's choice to keep test access to secrets out of published crates.
 - The 0.1.1 milestone as scoped. No completed issue is reopened.
 - No new algorithms now: the next proof of agility is a second backend, a revised algorithm and a real migration.
+
+## Follow-up: review of the `PQE1` status wording (#41, PR #47)
+
+A second AI review, 2026-12-17, of issue #41 and PR #47 (a static read). It is **not** expert
+assurance either.
+
+**Verdict.** Freeze `PQE1`'s released byte semantics, registry assignments and golden
+vectors permanently. Keep its cryptographic assurance provisional until independent review.
+Don't introduce `PQE2` speculatively, and don't require `PQE1` to survive until 1.0 either.
+No known roadmap requirement forces a successor format. The residual risk is the envelope
+composition itself, which #3, #4, #7 and #8 cover. Neither 0.1.1 nor Phase 3 waits on it. The
+principle: *freeze what has shipped, not what the format is allowed to become.*
+
+| # | Finding | Priority | Disposition |
+|---|---|---|---|
+| F1 | ROADMAP › Stability promises had two apparent freezes: the bytes from 0.1 and "`PQE1` structure frozen" at Phase 4 | Medium | **PR #47:** Phase 4 is now a format-readiness checkpoint at G4. **This PR:** decision D4.10 lists what that check answers |
+| F2 | "A finding that changes the transcript is a new format" was too absolute: a new construction can be a distinct registry assignment or extension | Medium | **PR #47:** scoped to reinterpreting a released transcript or assignment, with an explicit warning against fitting a fundamentally different construction into `PQE1` |
+| F3 | SPEC.md § 13, STANDARDS.md and `tests/vectors/README.md` still called the vectors "provisional until 0.1" | Low | **PR #47:** "frozen since 0.1.0; vectors may be added, never changed or removed" |
+| F4 | "Status: provisional" as SPEC.md's headline hides that the bytes are fixed | Low | **PR #47:** "released wire format; cryptographic assurance provisional", also used in the README and crate notices |
+| F5 | Released IDs staying recognized is not the same as staying openable | Low | **PR #47:** SPEC.md § 11 and the ROADMAP table separate the two |
+| F6 | The frozen vector `r17-trailer` uses trailer type `0x0001` as unregistered | Note for Phase 6 | **This PR:** Phase 6 notes make it a constraint on D6.1 |
+| F7 | Regeneration checks agreement, not historical immutability | Low (not blocking) | Already [#45](https://github.com/samkerrcode/afterq/issues/45) (R4, 0.2.0) |
