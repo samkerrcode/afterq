@@ -57,7 +57,7 @@ So a reader needs no hidden table: the profile ID names the payload processing, 
 | `DefaultXChaCha` | `xchacha20-sha256` | X-Wing | HKDF-SHA256, ChaCha20-Poly1305 | No AES hardware; WASM |
 | `Cnsa2` | `aes256gcm-sha384` | ML-KEM-1024 | HKDF-SHA384, AES-256-GCM | |
 | `Fips` | as `Cnsa2` | | | Only with `aws-lc-rs` built against its validated module. The name is under review (open question 26); not in the Phase 0 registry until D3.4 decides it |
-| `Embedded` | `chacha20-sha256` | ML-KEM-768 | HKDF-SHA256, ChaCha20-Poly1305 | `no_std`, fixed buffers |
+| `Embedded` | `chacha20-sha256` | ML-KEM-768 | HKDF-SHA256, ChaCha20-Poly1305 | For `no_std` targets. What that promises (allocation, memory, targets) is decision D3.6; proposed: `no_std` + `alloc`, measured on a constrained target |
 
 - The header MAC is named in the profile, not derived from the KDF. "HMAC with the KDF's hash" would have no meaning for a future SHAKE-based KDF.
 - HPKE has no XChaCha20 AEAD, so the DEK-wrap AEAD is listed separately from the payload AEAD.
@@ -264,7 +264,7 @@ The design treats all of these as **additions**, not redesigns.
 
 1. **The algorithm registry** in `afterq-core` is the single table of every KEM, KDF, AEAD and signature ID. For each one it records the codepoint, sizes, whether it is PQ/hybrid/classical, its status and its source standard (document and version). Everything else looks algorithms up there. Adding an algorithm means adding an entry, implementing it in a backend, and adding KATs plus golden vectors. **No wire-format change is needed.**
 2. **Payload profiles and suites are registry data, not code paths.** A new profile or suite is a new named bundle of existing IDs.
-3. **Typed, length-prefixed recipient stanzas.** Variable-length fields use varint lengths, so any KEM's ciphertext fits. Readers skip stanza types they don't know and use any stanza they can open, so files sealed with a newer stanza type still open in older readers as long as one stanza is familiar. Possible future stanza types:
+3. **Typed, length-prefixed recipient stanzas.** Each stanza type defines its own body. The HPKE stanza gives the KEM ciphertext and the wrapped DEK fixed-width `u16` lengths (SPEC.md § 3.3; varints were dropped in D1.1), so any KEM whose ciphertext is at most 65,535 bytes fits, within the 1 MiB header limit (SPEC.md § 9). Every KEM registered or on the watch list fits; one that did not would need a new stanza type, not a new format. Readers skip stanza types they don't know and use any stanza they can open, so files sealed with a newer stanza type still open in older readers as long as one stanza is familiar. Possible future stanza types:
    - passphrase (Argon2id)
    - KMS-direct wrapping
    - threshold / secret-sharing
@@ -373,6 +373,14 @@ Questions 18–27 came out of the two outside reviews that followed.
 25. Compatibility at 1.0 → what happens to draft wire IDs: legacy feature, `Forbidden`, or kept openable.
 26. The `Fips` suite name → proposed: drop it as a separate suite. `Cnsa2` on the `aws-lc-rs` backend plus `backend_info()` says the same thing without implying a compliance result.
 27. Open-policy shape → the caller-supplied policy struct (minimum status, required signer, work budgets, legacy access). Its shape is fixed before the `open` signature is promised stable, even though signatures arrive later.
+
+Questions 28–32 came out of the pre-0.1.1 architecture review ([record](reviews/pre-0.1.1.md)). Each has a decision in the [decision register](../ROADMAP.md#decisions-by-phase).
+
+28. L1/L2 integration → how the keyring supplies versioned key identities to L1 (SPEC.md § 5.2 expects `key_id` to become a key version ID), where lookup and lifecycle live, and whether L2 is a feature or a crate. L1 never depends on L2, and today's `Keys` trait is sealed. Decision D4.8, checked with a small integration spike before G4.
+29. Keyring storage consistency → what makes each keyring operation committed, the order of its writes, the state a crash leaves and how recovery finds it, and what a storage provider must offer. Decision D4.9, before the first provider.
+30. Backend capabilities → algorithm support does not imply key generation, key import and export, or every stored encoding. Wire-format interoperability and private-key portability are separate promises (D3.3, building on 15 and 16).
+31. What `no_std` and `Embedded` promise → `no_std`, allocation-free, fixed buffers and embedded-suitable are different claims. Decision D3.6.
+32. The supported public API → which re-exported items are the application API, which are inspection and advanced integration, and which are internal. Decision R3 (includes R2, `afterq::hpke`).
 
 ## Security scope
 
