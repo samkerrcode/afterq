@@ -293,7 +293,8 @@ A record names no suite. A suite is the sender's choice at seal time; which suit
 key follows from its KEM (§ 7). The suite IDs of § 11 are therefore not used by key records.
 
 **Secret key records are not encrypted at rest** in this version: a secret key file is
-protected by the file system (written owner-only, never replaced without an explicit flag).
+protected by the file system (the CLI writes it owner-only on Unix and never replaces it
+without an explicit flag).
 Passphrase or hardware protection belongs to the keyring (Phase 4).
 
 ### 5.4 Key-record rules

@@ -12,7 +12,8 @@
 //!
 //! Envelope encryption to 1–256 recipients, bound to a caller-supplied context: one-shot
 //! [`seal`] and [`open`] in attached and [detached](seal_detached) form, the streaming
-//! [`Sealer`] and [`Opener`] for data of any size in constant memory, key records and
+//! [`Sealer`] and [`Opener`] for large data in constant memory (up to each payload
+//! profile's per-object limit, `docs/SPEC.md` § 9), key records and
 //! [armor] with fingerprints, and an algorithm-status policy on both sides. The
 //! optional `std` feature adds `afterq::io` adapters for readers, writers and files. The keyring
 //! arrives in Phase 4. See `ROADMAP.md`.

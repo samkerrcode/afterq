@@ -6,7 +6,9 @@
 //! * **Verified.** [`open_to_path`] writes the plaintext to a temporary file next to the
 //!   destination and renames it into place only after the whole object has been
 //!   authenticated. A truncated or tampered input never leaves plaintext at the
-//!   destination.
+//!   destination. Until then the plaintext is in that temporary file, which is removed on
+//!   any error but stays behind if the process is killed ([`leftover_files`] finds it).
+//!   It is owner-only on Unix; elsewhere it gets the platform's default permissions.
 //! * **Provisional.** [`open_stream`] and [`OpenReader`] release plaintext chunk by chunk as
 //!   it is authenticated. The object as a whole is authenticated only when the stream ends
 //!   without error: until then the plaintext may be a truncated prefix. Use them only where

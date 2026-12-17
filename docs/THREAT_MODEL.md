@@ -12,8 +12,8 @@
 |---|---|
 | The plaintext of a sealed object | Confidentiality now and after large quantum computers exist; integrity |
 | The DEK of an object | Never leaves memory; one DEK per object; wiped after use |
-| Recipient secret keys (seeds) | Held by the application or, from Phase 4, the keyring. AfterQ wipes its in-memory copies. The CLI stores them as unencrypted, owner-only key files (SPEC.md § 5.3), never replaced without `--force`; with it, the old key is kept aside until the new pair is in place and put back if publishing fails |
-| Plaintext on disk | `afterq open -o` and `io::open_to_path` put plaintext at the destination only after the whole object is authenticated; the file is owner-only. Until then it is in an owner-only hidden file next to the destination (`.NAME.afterq-…`), which is removed on any error but stays if the process is killed (see Residual risks) |
+| Recipient secret keys (seeds) | Held by the application or, from Phase 4, the keyring. AfterQ wipes its in-memory copies. The CLI stores them as unencrypted key files (SPEC.md § 5.3), owner-only on Unix and with the directory's default permissions elsewhere (expert review #17), never replaced without `--force`; with it, the old key is kept aside until the new pair is in place and put back if publishing fails |
+| Plaintext on disk | `afterq open -o` and `io::open_to_path` put plaintext at the destination only after the whole object is authenticated; the file is owner-only on Unix. Until then it is in a hidden file, owner-only on Unix, next to the destination (`.NAME.afterq-…`), which is removed on any error but stays if the process is killed (see Residual risks) |
 | The input of `afterq seal` | Never replaced by its own ciphertext: an output that is the input file under any name is refused, and an output is published only once complete |
 | Object identity | An object opens only as the object the caller asked for (through the caller context) |
 | The reading process | Bounded memory and work on any input, no crash |
