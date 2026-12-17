@@ -198,7 +198,7 @@ Full list with requirements: [ROADMAP.md › Use cases](ROADMAP.md#use-cases).
 
 ## Roadmap
 
-**Current status: Phase 2 and the MVP release (0.1) done; the `PQE1` format is provisional.** The transcript passed an AI review (gate G1a, [record](docs/reviews/g1a.md)); expert review (G1b) is open and wanted, so the format may still change. [`afterq`](https://crates.io/crates/afterq) and [`afterq-cli`](https://crates.io/crates/afterq-cli) 0.1 are on crates.io, still marked unstable. Next is Phase 3. The plan and task checklists are in [ROADMAP.md](ROADMAP.md).
+**Current status: Phase 2 and the MVP release (0.1) done; the `PQE1` format is provisional.** The transcript passed an AI review (gate G1a, [record](docs/reviews/g1a.md)); expert review (G1b) is open and wanted, so a successor format (`PQE2`) may still replace it, although `PQE1`'s bytes never change. [`afterq`](https://crates.io/crates/afterq) and [`afterq-cli`](https://crates.io/crates/afterq-cli) 0.1 are on crates.io, still marked unstable. Next is Phase 3. The plan and task checklists are in [ROADMAP.md](ROADMAP.md).
 
 Every phase ends with a demo that runs from a clean clone, with no cloud accounts or secrets. External services run as local Docker emulators.
 

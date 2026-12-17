@@ -44,12 +44,13 @@ documents below; their revisions were checked on the IETF Datatracker on 2026-12
 | FIPS 204 ML-DSA, FIPS 205 SLH-DSA | Final | Final | — | Not used before Phase 4 (signatures). Can be `Recommended` when added |
 | FIPS 206 FN-DSA, HQC standard | — | No public draft | — | Watch list only |
 
-## Registry assignments (fixed for PQE1 at gate G1)
+## Registry assignments
 
-The identifiers below are what `afterq_core::registry` contains. They become fixed for `PQE1`
-when gate G1 passes in full, that is at G1b, the expert review; the AI review (G1a,
-2026-12-11) did not fix them. Until then they are provisional, like the golden vectors.
-Draft algorithms keep their private-use IDs until their specifications are final. `0x0000` is
+The identifiers below are what `afterq_core::registry` contains. Every one of them shipped in
+0.1.0, so each is **fixed** for `PQE1` and is never reassigned or reused, like the frozen
+`PQE1` golden vectors. The expert review (G1b) is still open: it may add assignments, retire
+some or lead to a successor format, but it cannot change what a released ID means (decision
+D2.5, as amended for 0.1.0). Draft algorithms keep their private-use IDs until their specifications are final. `0x0000` is
 never assigned; `0xFE00`–`0xFEFF` is private use (drafts, and algorithms with no IANA
 codepoint); the 16 GREASE values `0x?A?A` of every kind are never assigned.
 

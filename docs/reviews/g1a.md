@@ -5,6 +5,11 @@
 > expert assurance. Expert sign-off (G1b) is tracked in the `expert-review` issues, and until it
 > is recorded `PQE1` stays provisional: the golden vectors are provisional and the registry
 > assignments are not fixed.
+>
+> **Update, 2026-12-17:** the previous sentence describes the state before 0.1.0. Since 0.1.0
+> shipped `PQE1`, its bytes, golden vectors and registry assignments are fixed; "provisional"
+> now refers to the assurance only, and an expert finding may supersede `PQE1` with `PQE2`
+> but never redefine it ([#41](https://github.com/samkerrcode/afterq/issues/41)).
 
 | | |
 |---|---|

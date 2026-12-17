@@ -5,9 +5,13 @@
 > and key sets and a required suite in § 8, none of which changes an object's bytes). The
 > transcript (§ 6) is our own composition of standard parts. It has passed an AI review
 > (gate G1a, 2026-12-11, [record](reviews/g1a.md)) and is **awaiting expert review** (G1b;
-> decisions D1.3–D1.5). Until that review is recorded, the format, its registry assignments
-> and its golden vectors may change (decision D2.5). AfterQ is experimental and unaudited:
-> don't use it to protect real data.
+> decisions D1.3–D1.5). Since 0.1.0 this format has shipped, so its bytes, its registry
+> assignments and its golden vectors are **fixed**: what is provisional is the assurance, not
+> the bytes. An expert finding may lead to a successor format with a new magic (`PQE2`) that
+> later releases write instead, and a later 0.x release may stop opening `PQE1` under the
+> migration rule; it never redefines `PQE1` (decision D2.5, as amended for 0.1.0;
+> [ROADMAP.md › Stability promises](../ROADMAP.md#stability-promises-for-embedding)).
+> AfterQ is experimental and unaudited: don't use it to protect real data.
 
 This document is authoritative for bytes. [DESIGN.md](DESIGN.md) explains why the format
 looks the way it does; where the two disagree, this document wins and DESIGN.md is a bug.
@@ -703,9 +707,11 @@ used by key records either (§ 5.3, decision D2.2). The recipient KEMs a suite s
 | ML-KEM-1024 | `0xFE42` |
 | X-Wing | `0xFE7A` |
 
-These assignments become fixed for `PQE1` when gate G1b (expert review) passes. Draft algorithms keep their
-private-use wire IDs until their specifications are final; a final ID is a new registry
-entry, and the draft ID stays openable (DESIGN.md › Draft tracking).
+These assignments are fixed for `PQE1`: they shipped in 0.1.0, and a wire ID that has
+appeared in a release is never reassigned or reused. Expert review (G1b) may add assignments
+or retire some, never change what one means. Draft algorithms keep their private-use wire
+IDs until their specifications are final; a final ID is a new registry entry, and the draft
+ID stays openable (DESIGN.md › Draft tracking).
 
 ## 12. Decisions recorded here
 
