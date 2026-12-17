@@ -63,3 +63,19 @@ principle: *freeze what has shipped, not what the format is allowed to become.*
 | F5 | Released IDs staying recognized is not the same as staying openable | Low | **PR #47:** SPEC.md § 11 and the ROADMAP table separate the two |
 | F6 | The frozen vector `r17-trailer` uses trailer type `0x0001` as unregistered | Note for Phase 6 | **This PR:** Phase 6 notes make it a constraint on D6.1 |
 | F7 | Regeneration checks agreement, not historical immutability | Low (not blocking) | Already [#45](https://github.com/samkerrcode/afterq/issues/45) (R4, 0.2.0) |
+
+## Follow-up: review of this roadmap update (PR #50)
+
+A third AI review, 2026-12-17, of PR #50 against issue #44, SPEC.md and the golden-vector
+generator (a static read). It is **not** expert assurance either. It found every requirement of
+#44 met and the technical statements correct, and asked for these changes, all made in PR #50:
+
+| # | Finding | Priority | Disposition |
+|---|---|---|---|
+| P1 | G4 had to pass before any keyring API, yet required tests of features built in 4B–4D | Medium | G4 approves the design: decisions recorded, reviews done, acceptance tests specified. Each test must pass at the exit of its sub-phase (rewrap 4B, freshness and crash recovery 4C, audit checkpoints 4D) |
+| P2 | The recipient-algorithm criterion assumed mixed recipients for HPKE KDF and AEAD changes, which SPEC.md § 7 fixes per suite | Medium | Mixed-recipient check only where suite and recipient policy allow it; for suite-wide HPKE changes, existing objects still open and the migration path and older readers' behaviour are documented |
+| P3 | Phase 3 decision heading, timing and matrix dimensions disagreed with the 3A–3C split | Low | Heading renamed; D3.1–D3.6 by sub-phase; D3.5's claim for `libcrux` ships with 3A; backend × capability × algorithm × vector throughout |
+| P4 | R4 said the public API stays "unchanged", though 0.2.0 makes reviewed breaking changes | Low | R4 rejects unintended breaking changes; intentional ones in a minor release are reviewed and recorded under Breaking |
+| P5 | 4B's exit criterion did not separate rewrap from re-seal | Low | Rewrap reads and rewrites zero payload bytes (detached headers); re-seal rewrites the payload under a new DEK |
+| P6 | U10 appeared in both 4B and 4E without saying how they differ | Low | 4B: library-level migration at small scale; 4E: the full CLI demo with `inspect` output and a migration report |
+| P7 | The branch predated #47–#49 | Low | Rebased on main; #41–#43 are done, so their readiness items are ticked here rather than in the release PR |
