@@ -39,11 +39,15 @@ Usage:
   afterq inspect [IN]
   afterq --version | --help
 
-keygen   Writes a secret key to FILE (owner-only) and its public key to FILE.pub.
+keygen   Writes a secret key to FILE and its public key to FILE.pub. On Unix the secret
+         key file is owner-only (mode 0600); elsewhere it gets the directory's default
+         permissions, so check who can read it.
 seal     Encrypts IN (default: standard input) to each recipient public key.
 open     Decrypts IN with any of the secret keys. With -o, the plaintext reaches OUT only
-         after the whole file has been authenticated; on standard output it is held in
-         memory (up to 64 MiB) until then, unless --provisional streams it unverified.
+         after the whole file has been authenticated (until then it is in a hidden file
+         next to OUT, owner-only on Unix, which a failed cleanup or a killed command can
+         leave behind); on standard output it is held in memory (up to 64 MiB) until
+         then, unless --provisional streams it unverified.
 inspect  Describes an encrypted file or key file, and the status of every algorithm in it.
          Nothing is decrypted.
 
@@ -322,10 +326,14 @@ fn keygen(k: &Keygen) -> Result<(), String> {
         "Generated a key pair: {} ({}, {}).",
         info.name, info.class, info.status
     );
-    println!(
-        "  secret key:  {} (owner-only; keep it private)",
-        k.output.display()
-    );
+    // `Access::OwnerOnly` sets mode 0600 on Unix only; elsewhere the file gets the
+    // directory's default permissions, so say so instead of promising owner-only.
+    let protection = if cfg!(unix) {
+        "owner-only; keep it private"
+    } else {
+        "uses default permissions; check that only you can read it"
+    };
+    println!("  secret key:  {} ({protection})", k.output.display());
     println!(
         "  public key:  {} (give this to senders)",
         public_path.display()
@@ -385,7 +393,10 @@ fn replace_key_pair(
         && let Err(e) = fs::remove_file(&b)
     {
         eprintln!(
-            "afterq: warning: the replaced secret key is still at {} ({e}); delete it",
+            "afterq: warning: the replaced secret key could not be removed and is still at \
+             {} ({e}). It may be the only copy of a key that opens your files: keep it until you \
+             know that no file you need is sealed to it (`afterq inspect` shows its \
+             fingerprint).",
             b.display()
         );
     }

@@ -85,7 +85,15 @@ fn fails(dir: &Path, args: &[&str], code: i32, message: &str) {
 fn keygen_seal_open_inspect() {
     let d = Dir::new("roundtrip");
     let dir = &d.0;
-    ok(dir, &["keygen", "-o", "alice.key"]);
+    let out = ok(dir, &["keygen", "-o", "alice.key"]);
+    // The output states a security guarantee: owner-only only where AfterQ enforces it.
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    if cfg!(unix) {
+        assert!(stdout.contains("owner-only"), "{stdout}");
+    } else {
+        assert!(!stdout.contains("owner-only"), "{stdout}");
+        assert!(stdout.contains("default permissions"), "{stdout}");
+    }
     ok(dir, &["keygen", "--kem", "ml-kem-1024", "-o", "bob.key"]);
     #[cfg(unix)]
     {

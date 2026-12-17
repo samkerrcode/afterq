@@ -16,7 +16,7 @@
 [![MSRV 1.88](https://img.shields.io/badge/MSRV-1.88-blue?logo=rust)](rust-toolchain.toml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
-AfterQ is an experimental Rust project working toward post-quantum encryption for files and messages. Today the `afterq` command-line tool and the library seal and open files and messages of any size for one or more recipients, in constant memory; key rotation, more backends and bindings are planned.
+AfterQ is an experimental Rust project working toward post-quantum encryption for files and messages. Today the `afterq` command-line tool and the library seal and open files and messages for one or more recipients, streaming large files in constant memory (up to a per-file limit set by the suite: 256 GiB of plaintext for the AES-256-GCM suites, [SPEC.md § 9](docs/SPEC.md#9-limits)); key rotation, more backends and bindings are planned.
 
 > [!WARNING]
 > **Experimental, unaudited.** AfterQ is an R&D project in early development. The two lowest layers and a minimal CLI exist so far (primitives, algorithm registry and one backend; the envelope with streaming and several recipients; `keygen`, `seal`, `open`, `inspect`), and nothing here has had a security review. The wire format (`PQE1`) is a released format whose cryptographic assurance is still provisional: its bytes have been fixed since 0.1.0, but its key schedule awaits independent review. A fix would come as a new format version (`PQE2`), and a later 0.x release may not open files written by 0.1 (0.1 itself always will). The API may also change between 0.x minor releases. Don't use it to protect real data. Releases will stay `0.x` until an external audit.
@@ -42,14 +42,14 @@ Phase 2 adds the `afterq` command-line tool, streaming in constant memory and se
 ```sh
 cargo install --locked afterq-cli             # installs `afterq` into ~/.cargo/bin
 
-afterq keygen -o alice.key                    # alice.key (secret, owner-only) and alice.key.pub
+afterq keygen -o alice.key                    # alice.key (secret; owner-only on Unix) and alice.key.pub
 echo "the quarterly numbers" > report.txt
 afterq seal -r alice.key.pub -c reports/q4 --allow-experimental -o report.pqe report.txt
 afterq inspect report.pqe                     # recipients, algorithms and their status; decrypts nothing
 afterq open -k alice.key -c reports/q4 -o report.txt.out report.pqe
 ```
 
-`--allow-experimental` is required on purpose: every post-quantum KEM AfterQ uses is still a draft or newly standardized, so every suite is `Experimental` and sealing asks you to opt in (decision D2.1). `-c` is the context: it names the object, isn't stored in the file, and must match to open. `open -o` writes the output only after the whole file has been authenticated, so a truncated or tampered file never leaves plaintext behind.
+`--allow-experimental` is required on purpose: every post-quantum KEM AfterQ uses is still a draft or newly standardized, so every suite is `Experimental` and sealing asks you to opt in (decision D2.1). `-c` is the context: it names the object, isn't stored in the file, and must match to open. `open -o` puts plaintext at the output path only after the whole file has been authenticated, so a truncated or tampered file never leaves plaintext there. Until then it is in a hidden file next to the output. AfterQ tries to remove that file on any error, but it can stay behind if the removal fails or the command is interrupted (below).
 
 If a command is interrupted (killed, or by a power loss), a hidden `.NAME.afterq-…` file can be left next to its output. It may hold unverified plaintext, incomplete output or a previous secret key. From 0.1.1, the next `open -o`, `seal -o` or `keygen` for that output warns about such files, but never opens or deletes them: make sure no command is still using one, and check a secret key's fingerprint with `afterq inspect` before you restore or discard it. Details: [THREAT_MODEL.md › Residual risks](docs/THREAT_MODEL.md#residual-risks-to-review).
 
@@ -74,7 +74,7 @@ assert_eq!(opened, b"hello");
 assert!(afterq::open(&recipient, b"tenant-7/invoice-43", &OpenPolicy::default(), &sealed).is_err());
 ```
 
-`Sealer` and `Opener` do the same in pieces, for data of any size; the `std` feature adds `afterq::io` adapters for readers, writers and files. A one-recipient X-Wing header is 1,272 bytes; the payload adds 16 bytes per 64 KiB chunk. Benchmarks: [docs/benchmarks.md](docs/benchmarks.md). How to run every phase's demo, with captured output: [Phase 0](docs/demos/phase-0.md), [Phase 1](docs/demos/phase-1.md), [Phase 2](docs/demos/phase-2.md).
+`Sealer` and `Opener` do the same in pieces, for large data in constant memory, up to the suite's per-object limit ([SPEC.md § 9](docs/SPEC.md#9-limits)); the `std` feature adds `afterq::io` adapters for readers, writers and files. A one-recipient X-Wing header is 1,272 bytes; the payload adds 16 bytes per 64 KiB chunk. Benchmarks: [docs/benchmarks.md](docs/benchmarks.md). How to run every phase's demo, with captured output: [Phase 0](docs/demos/phase-0.md), [Phase 1](docs/demos/phase-1.md), [Phase 2](docs/demos/phase-2.md).
 
 ## How it works
 
@@ -228,7 +228,7 @@ So that nobody relies on it for the wrong thing:
 - **Payload length is visible.**
 - **No rollback protection on its own.** An old but once-valid file or header still opens, unless you use the keyring's optional manifest (Phase 4).
 - **Rewrap is not revocation.** Rotation stops new exposure. After a key compromise you need a **re-seal**, which generates a new data key.
-- **Secret key files are not encrypted at rest.** `afterq keygen` writes them owner-only; protect them like SSH private keys. Passphrase and hardware protection come with the keyring.
+- **Secret key files are not encrypted at rest.** `afterq keygen` writes them owner-only on Unix (mode `0600`); on other systems they get the directory's default permissions, so check them. Protect them like SSH private keys. Passphrase and hardware protection come with the keyring.
 - **Streaming output can be provisional.** `afterq open --provisional` and the library's `Opener` release plaintext before the whole file is verified; only act on it once they finish without error.
 
 The full scope is in [docs/DESIGN.md › Security scope](docs/DESIGN.md#security-scope).

@@ -6,7 +6,10 @@
 //! * **Verified.** [`open_to_path`] writes the plaintext to a temporary file next to the
 //!   destination and renames it into place only after the whole object has been
 //!   authenticated. A truncated or tampered input never leaves plaintext at the
-//!   destination.
+//!   destination. Until then the plaintext is in that temporary file. AfterQ tries to
+//!   remove it on any error, but it stays behind if the removal fails or the process is
+//!   killed ([`leftover_files`] finds it). It is owner-only on Unix; elsewhere it gets the
+//!   directory's default permissions.
 //! * **Provisional.** [`open_stream`] and [`OpenReader`] release plaintext chunk by chunk as
 //!   it is authenticated. The object as a whole is authenticated only when the stream ends
 //!   without error: until then the plaintext may be a truncated prefix. Use them only where
@@ -542,14 +545,15 @@ fn hidden_kind(prefix: &OsStr, name: &OsStr) -> Option<bool> {
 /// A new file that appears under its destination name only when it is complete.
 ///
 /// It is written under a fresh hidden name in the destination's directory
-/// ([`sibling_temp_path`]), created new, and is removed if the `StagedFile` is dropped
-/// without [`publish`](StagedFile::publish). Publishing syncs it to disk and then renames
+/// ([`sibling_temp_path`]), created new, and removal is attempted if the `StagedFile` is
+/// dropped without [`publish`](StagedFile::publish) (best effort: a failed removal is
+/// ignored, because `Drop` cannot report it). Publishing syncs it to disk and then renames
 /// it into place, or, to refuse an existing file, links it into place, so the destination
 /// never holds a partial file. [`open_to_path`] stages its plaintext this way; the
 /// command-line tool stages sealed files and key files.
 ///
-/// If the process is killed before the file is published or removed, the hidden file
-/// stays behind: nothing can remove it then. It is owner-only if it was created so.
+/// If that removal fails, or the process is killed before the file is published or
+/// removed, the hidden file stays behind. It is owner-only (on Unix) if it was created so.
 /// [`leftover_files`] finds files with such names.
 pub struct StagedFile {
     file: Option<File>,
@@ -597,7 +601,8 @@ impl StagedFile {
 
     /// Syncs the file and puts it at the destination. With [`Overwrite::Never`] an
     /// existing destination is never replaced: this fails with
-    /// [`AlreadyExists`](io::ErrorKind::AlreadyExists) and the staged file is removed.
+    /// [`AlreadyExists`](io::ErrorKind::AlreadyExists) and removal of the staged file is
+    /// attempted (best effort, as on drop).
     ///
     /// Once this returns `Ok` the destination holds the file. Two steps after that are
     /// best effort and do not turn success into an error: removing the hidden name when
@@ -727,14 +732,16 @@ fn sync_parent(path: &Path) {
 /// Opens the attached object `input` yields into the file `dest`. **Verified output:** the
 /// plaintext goes to a [`StagedFile`] in the same directory (created new, owner-only on
 /// Unix), which is synced and published at `dest` only after the whole object has been
-/// authenticated. On any error the staged file is removed and `dest` is untouched.
+/// authenticated. On any error `dest` is untouched and removal of the staged file is
+/// attempted (best effort).
 /// Returns the number of plaintext bytes.
 ///
 /// The output file is owner-only on Unix: it holds decrypted data.
 ///
-/// **Limits.** The staged file holds plaintext that is not yet verified. If the process is
-/// killed while opening (`SIGKILL`, or `SIGINT` without a handler, or a power loss), that
-/// hidden file (`.NAME.afterq-…`, owner-only) stays in the destination directory.
+/// **Limits.** The staged file holds plaintext that is not yet verified. If removing it
+/// fails, or the process is killed while opening (`SIGKILL`, or `SIGINT` without a handler,
+/// or a power loss), that hidden file (`.NAME.afterq-…`, owner-only on Unix) stays in the
+/// destination directory.
 /// Unverified plaintext is never put under the destination name. [`leftover_files`] lists
 /// files with such names, for example to warn the user before the next write to `dest`.
 pub fn open_to_path(
