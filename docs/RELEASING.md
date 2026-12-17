@@ -60,8 +60,9 @@ Before a release, answer these from `git diff vLAST..HEAD`:
 2. Does anything under **Breaking** exist? Then the release is a minor bump, never a patch.
 3. Is every public item that was removed or changed listed, with its replacement?
 4. Do the README and crate docs still describe the format's status correctly? Until G1b
-   closes, `PQE1` is "provisional and unstable": its bytes, registry assignments and golden
-   vectors are fixed, but it may be superseded by `PQE2`
+   closes, `PQE1` is a released wire format whose cryptographic assurance is provisional: its
+   bytes, registry assignments and golden vectors are fixed, but it may be superseded by
+   `PQE2`
    ([ROADMAP.md › G1](../ROADMAP.md#phase-1-gate-g1-before-the-first-golden-vector-is-committed)).
 
 ## How a release runs

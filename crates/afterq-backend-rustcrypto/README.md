@@ -12,8 +12,9 @@ depends on it, as its default backend (feature `rustcrypto`). It has no stable A
 own: depend on `afterq` instead.
 
 > **Experimental, unaudited.** Nothing here has had a security review. Don't use it to
-> protect real data. The `PQE1` wire format is provisional and **unstable**: a later 0.x
-> release may replace it with a new format version and stop opening it.
+> protect real data. The `PQE1` wire format's bytes are fixed since 0.1.0, but its
+> cryptographic assurance is provisional: a later 0.x release may replace it with a new
+> format version and stop opening it.
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
 [MIT license](LICENSE-MIT) at your option.

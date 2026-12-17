@@ -1,5 +1,5 @@
 //! `afterq`: post-quantum file encryption from the command line (experimental, unaudited;
-//! the `PQE1` file format is provisional and unstable).
+//! the `PQE1` file format's bytes are fixed, its cryptographic assurance provisional).
 //!
 //! A thin layer over the `afterq` library: it parses arguments, reads and writes files and
 //! turns errors into messages. Every cryptographic and format decision is the library's.

@@ -1,9 +1,9 @@
 //! The `rustcrypto` backend for AfterQ: the L0 traits implemented with the pure-Rust
 //! RustCrypto crates.
 //!
-//! > **Experimental, unaudited.** Don't use it to protect real data. The `PQE1` wire format
-//! > is provisional and **unstable**: a later 0.x release may replace it with a new format
-//! > version and stop opening it.
+//! > **Experimental, unaudited.** Don't use it to protect real data. The `PQE1` wire
+//! > format's bytes are fixed since 0.1.0, but its cryptographic assurance is provisional: a
+//! > later 0.x release may replace it with a new format version and stop opening it.
 //! >
 //! > **Internal crate.** Published only because `afterq` depends on it (feature
 //! > `rustcrypto`, the default); it has no stable API of its own. Depend on `afterq` instead.

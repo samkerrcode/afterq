@@ -66,7 +66,7 @@ So that other projects can depend on this crate early without it breaking under 
 | From | Stable | May still change |
 |---|---|---|
 | 0.1 (MVP) | Semver: a patch release (0.1.x) never breaks a caller. The bytes of every released format (`PQE1`, `PQP1`, `PQS1`). We aim to keep the `seal`/`open`/`Sealer`/`Opener` signatures and the `Suite` names, but before Phase 4 they are a goal, not a promise | In a minor release (0.2, 0.3, …): any public API, listed under **Breaking** in the CHANGELOG; error details; which formats a build can open (a new format gets a new magic, `PQE2`) |
-| Phase 4 | `PQE1` structure frozen. New algorithms, stanza types and extensions keep arriving without a version bump; only structural changes mean `PQE2`, and old files stay recognized ([compatibility policy](docs/DESIGN.md#draft-tracking)) | Keyring API, set of registered algorithms |
+| Phase 4 (gate G4) | **Format readiness**, not a second freeze (the bytes have been fixed since 0.1). Before the keyring and storage APIs are committed, [G4](#phase-4-gate-g4-before-any-keyring-api-is-written) confirms that `PQE1`'s existing extension points carry the planned lifecycle operations, backend interoperability, algorithm migration and the signature reservation, and resolves or explicitly assesses any known structural incompatibility. After that, new algorithms, stanza types and extensions keep arriving without a version bump; only a change an existing reader would misread means `PQE2`, and old files stay recognized ([compatibility policy](docs/DESIGN.md#draft-tracking)) | Keyring API, set of registered algorithms |
 | Phase 6 | Keyring API and the `KeyStore`, `RootWrap` and `Signer` traits | Adapter APIs; `Experimental` algorithms (may be removed before 1.0) |
 
 **Rules from 0.1 on** (decided 2026-12-12, amending D2.5):
@@ -159,13 +159,14 @@ G1b, expert sign-off (non-blocking: R&D continues; `PQE1` stays provisional, in 
 | Property | Status since 0.1.0 |
 |---|---|
 | What `PQE1`, `PQP1` and `PQS1` bytes mean | Fixed |
-| Registry assignments that appeared in a release | Fixed; never reassigned or reused |
+| Registry assignments that appeared in a release | Fixed; never reassigned or reused; always recognized |
+| Whether a build still opens a released ID | Subject to the migration rule, the compiled backend and the caller's policy |
 | Committed `PQE1` golden vectors | Frozen |
 | Cryptographic assurance of the transcript | Provisional until G1b |
 | Which format later releases recommend and write | Subject to expert review (may become `PQE2`) |
 | Whether later 0.x releases still open `PQE1` | Subject to the migration rule |
 
-A G1b finding may supersede `PQE1`; it never redefines it. A finding that changes the transcript is a new format: SPEC.md first (a new magic), then `cargo xtask vectors` for the new format's vectors, leaving `tests/vectors/pqe1/` as it is.
+A G1b finding may supersede `PQE1`; it never redefines it. A finding that requires changing the interpretation of an existing `PQE1` transcript or of a released registry assignment requires a successor format: SPEC.md first (a new magic), then `cargo xtask vectors` for the new format's vectors, leaving `tests/vectors/pqe1/` as it is. A new construction may instead use distinct registry assignments or the extension mechanisms, in the order DESIGN.md › Extension points prefers, where the specification permits it and no existing reader can misinterpret it. That is not permission to fit a fundamentally different construction into `PQE1` to avoid a version bump. The principle: **freeze what has shipped, not what the format is allowed to become.**
 
 ### Phase 2: gate G2, before 0.1 is published
 
