@@ -50,6 +50,15 @@ Everything here is **experimental and unaudited**.
 - Hidden file names keep the destination's name exactly as the file system gives it. Before,
   a name that is not valid Unicode was copied lossily, so different such destinations shared
   hidden names. Hidden files that 0.1.0 left for such a destination are not found. (#13)
+- SPEC.md, STANDARDS.md and the `afterq_core::registry` docs no longer say that `PQE1`, its
+  registry assignments or its golden vectors may change before the expert review. Since
+  0.1.0 they are fixed, as the 0.1.0 compatibility rules already said: "provisional" refers
+  to the assurance, and an expert finding may supersede `PQE1` with a new format (`PQE2`)
+  but never redefine it. SPEC.md's status now reads "released wire format; cryptographic
+  assurance provisional", and the README and crate notices say the same instead of
+  "unstable". A released ID is always recognized; whether a build still opens it depends on
+  the migration rule, the backend and the caller's policy. No byte, vector or registry entry
+  changed. ([#41](https://github.com/samkerrcode/afterq/issues/41))
 
 ## [0.1.0] - 2026-12-12
 

@@ -66,7 +66,7 @@ So that other projects can depend on this crate early without it breaking under 
 | From | Stable | May still change |
 |---|---|---|
 | 0.1 (MVP) | Semver: a patch release (0.1.x) never breaks a caller. The bytes of every released format (`PQE1`, `PQP1`, `PQS1`). We aim to keep the `seal`/`open`/`Sealer`/`Opener` signatures and the `Suite` names, but before Phase 4 they are a goal, not a promise | In a minor release (0.2, 0.3, …): any public API, listed under **Breaking** in the CHANGELOG; error details; which formats a build can open (a new format gets a new magic, `PQE2`) |
-| Phase 4 | `PQE1` structure frozen. New algorithms, stanza types and extensions keep arriving without a version bump; only structural changes mean `PQE2`, and old files stay recognized ([compatibility policy](docs/DESIGN.md#draft-tracking)) | Keyring API, set of registered algorithms |
+| Phase 4 (gate G4) | **Format readiness**, not a second freeze (the bytes have been fixed since 0.1). Before the keyring and storage APIs are committed, [G4](#phase-4-gate-g4-before-any-keyring-api-is-written) confirms that `PQE1`'s existing extension points carry the planned lifecycle operations, backend interoperability, algorithm migration and the signature reservation, and resolves or explicitly assesses any known structural incompatibility. After that, new algorithms, stanza types and extensions keep arriving without a version bump; only a change an existing reader would misread means `PQE2`, and old files stay recognized ([compatibility policy](docs/DESIGN.md#draft-tracking)) | Keyring API, set of registered algorithms |
 | Phase 6 | Keyring API and the `KeyStore`, `RootWrap` and `Signer` traits | Adapter APIs; `Experimental` algorithms (may be removed before 1.0) |
 
 **Rules from 0.1 on** (decided 2026-12-12, amending D2.5):
@@ -123,7 +123,7 @@ Every major decision has a phase, a proposed answer and a place where the result
 | [x] | D0.4 | Toolchain and MSRV | Decided 2026-12-10: toolchain pinned to 1.100.0; MSRV **1.88** (needed by `sha2` 0.11.1+), checked in CI. The MSRV-aware resolver keeps `aes` at 0.9.2 (0.9.3+ needs 1.89 and has no security fix) | Task 7 |
 | [x] | D0.5 | X-Wing revision | Decided 2026-12-10: revision 11. The crate implements draft 06, whose construction and Appendix C vectors are identical to revision 11; all three revision-11 vectors pass. Decapsulation accepts an all-zero X25519 output, as revision 11 specifies; on the watch list in STANDARDS.md | Tasks 1, 1a |
 | [x] | D0.6 | L0 trait shape | Decided 2026-12-10, after the [paper check](docs/backend-api-check.md): backend-owned RNG; typed traits with caller-provided output buffers sized from the registry, plus `dyn` traits for run-time choice; deterministic encapsulation only in `afterq_core::hazmat`, not reachable from `afterq`; `Kdf` with extract/expand and a one-stage `derive`; private keys tagged `Seed` or `Expanded` | Tasks 9a–11 |
-| [x] | D0.7 | Registry scheme | Decided 2026-12-10: 16-bit IDs per kind; `0x0000` reserved; private use `0xFE00`–`0xFEFF` for drafts and algorithms without IANA codepoints; 16 GREASE values `0x?A?A`; separate HPKE ID; profiles and suites as data. Assignments are provisional until gate G1 ([table](docs/STANDARDS.md#registry-assignments-fixed-for-pqe1-at-gate-g1)) | Task 10b |
+| [x] | D0.7 | Registry scheme | Decided 2026-12-10: 16-bit IDs per kind; `0x0000` reserved; private use `0xFE00`–`0xFEFF` for drafts and algorithms without IANA codepoints; 16 GREASE values `0x?A?A`; separate HPKE ID; profiles and suites as data. Assignments were provisional until 0.1.0 shipped them; since then they are fixed ([table](docs/STANDARDS.md#registry-assignments)) | Task 10b |
 | [x] | D0.8 | What `backend_info()` reports | Decided 2026-12-10: backend name, each library with its exact version and what it provides, the validated module (or none), build configuration, RNG source, algorithms served per kind, and which KEMs offer deterministic encapsulation. No FIPS boolean. A test compares the versions with `Cargo.lock` | Task 2 |
 
 ### Phase 1: gate G1, before the first golden vector is committed
@@ -143,9 +143,9 @@ SPEC.md v0 and the threat model v0 are written first and carry these answers. Co
 | [x] | D1.9 | Scope statement, including rollback (Q23, scope part) | Decided 2026-12-11: as proposed (THREAT_MODEL.md) | Threat model v0 |
 | [x] | D1.10 | Confirm Q1, Q2, Q4, Q5, Q6 | Decided 2026-12-11: confirmed as proposed (SPEC.md § 12) | SPEC.md |
 
-G1 also needs these tests to exist and fail correctly: two complete objects swapped under one key (context), and the final-chunk byte examples from D1.5. Both exist (2026-12-11). **G1 status: G1a passed 2026-12-11; G1b open (non-blocking).** The AI review's findings and their disposition are in [docs/reviews/g1a.md](docs/reviews/g1a.md). `PQE1` stays provisional until G1b.
+G1 also needs these tests to exist and fail correctly: two complete objects swapped under one key (context), and the final-chunk byte examples from D1.5. Both exist (2026-12-11). **G1 status: G1a passed 2026-12-11; G1b open (non-blocking).** The AI review's findings and their disposition are in [docs/reviews/g1a.md](docs/reviews/g1a.md). `PQE1` stays provisional until G1b: since 0.1.0 that means its assurance, not its bytes ([#41](https://github.com/samkerrcode/afterq/issues/41)).
 
-G1b, expert sign-off (non-blocking: R&D continues; `PQE1` stays provisional until these are ticked):
+G1b, expert sign-off (non-blocking: R&D continues; `PQE1` stays provisional, in the sense below, until these are ticked):
 
 - [ ] **non-blocking** D1.3 and D1.4: the transcript, the commitment claim and its assumptions, the context binding ([#3](https://github.com/samkerrcode/afterq/issues/3))
 - [ ] **non-blocking** D1.5: the trailer framing ([#4](https://github.com/samkerrcode/afterq/issues/4))
@@ -154,7 +154,19 @@ G1b, expert sign-off (non-blocking: R&D continues; `PQE1` stays provisional unti
 **G1 in two stages (decided 2026-12-11 by the maintainer).** A human expert reviewer may not be available for some time, so:
 
 - **G1a, AI review:** an AI reviewer works through the review steps (SPEC.md § 6.8 and the PR checklist), and its findings and their resolution are written down. G1a is enough to close Phase 1 and to continue R&D in later phases.
-- **G1b, expert sign-off:** a human expert (credentialed or with a published record in applied cryptography) reviews the same packet and signs off. Each area is a GitHub issue labelled `help wanted` and `expert-review`. Until G1b, `PQE1` stays **provisional**: the golden vectors are marked provisional, the registry assignments are not fixed, the README says the format may change, and no release calls the format stable. A G1b finding that changes the transcript is handled as a spec change: SPEC.md first, then `cargo xtask vectors`.
+- **G1b, expert sign-off:** a human expert (credentialed or with a published record in applied cryptography) reviews the same packet and signs off. Each area is a GitHub issue labelled `help wanted` and `expert-review`. Until G1b, `PQE1` stays **provisional** and no release calls the format stable. Before 0.1.0 that also meant the golden vectors and registry assignments could still change. **Since 0.1.0 shipped `PQE1`, its bytes, registry assignments and golden vectors are fixed** ([rules from 0.1 on](#stability-promises-for-embedding)); "provisional" now describes the assurance only:
+
+| Property | Status since 0.1.0 |
+|---|---|
+| What `PQE1`, `PQP1` and `PQS1` bytes mean | Fixed |
+| Registry assignments that appeared in a release | Fixed; never reassigned or reused; always recognized |
+| Whether a build still opens a released ID | Subject to the migration rule, the compiled backend and the caller's policy |
+| Committed `PQE1` golden vectors | Frozen |
+| Cryptographic assurance of the transcript | Provisional until G1b |
+| Which format later releases recommend and write | Subject to expert review (may become `PQE2`) |
+| Whether later 0.x releases still open `PQE1` | Subject to the migration rule |
+
+A G1b finding may supersede `PQE1`; it never redefines it. A finding that requires changing the interpretation of an existing `PQE1` transcript or of a released registry assignment requires a successor format: SPEC.md first (a new magic), then `cargo xtask vectors` for the new format's vectors, leaving `tests/vectors/pqe1/` as it is. A new construction may instead use distinct registry assignments or the extension mechanisms, in the order DESIGN.md › Extension points prefers, where the specification permits it and no existing reader can misinterpret it. That is not permission to fit a fundamentally different construction into `PQE1` to avoid a version bump. The principle: **freeze what has shipped, not what the format is allowed to become.**
 
 ### Phase 2: gate G2, before 0.1 is published
 

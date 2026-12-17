@@ -19,7 +19,7 @@
 AfterQ is an experimental Rust project working toward post-quantum encryption for files and messages. Today the `afterq` command-line tool and the library seal and open files and messages of any size for one or more recipients, in constant memory; key rotation, more backends and bindings are planned.
 
 > [!WARNING]
-> **Experimental, unaudited.** AfterQ is an R&D project in early development. The two lowest layers and a minimal CLI exist so far (primitives, algorithm registry and one backend; the envelope with streaming and several recipients; `keygen`, `seal`, `open`, `inspect`), and nothing here has had a security review. The wire format (`PQE1`) is provisional and **unstable** until its key schedule has been reviewed independently: a fix would come as a new format version (`PQE2`), and a later 0.x release may not open files written by 0.1 (0.1 itself always will). The API may also change between 0.x minor releases. Don't use it to protect real data. Releases will stay `0.x` until an external audit.
+> **Experimental, unaudited.** AfterQ is an R&D project in early development. The two lowest layers and a minimal CLI exist so far (primitives, algorithm registry and one backend; the envelope with streaming and several recipients; `keygen`, `seal`, `open`, `inspect`), and nothing here has had a security review. The wire format (`PQE1`) is a released format whose cryptographic assurance is still provisional: its bytes have been fixed since 0.1.0, but its key schedule awaits independent review. A fix would come as a new format version (`PQE2`), and a later 0.x release may not open files written by 0.1 (0.1 itself always will). The API may also change between 0.x minor releases. Don't use it to protect real data. Releases will stay `0.x` until an external audit.
 
 The goal: encrypt files, objects and messages so that data recorded today stays confidential after large quantum computers arrive, and manage the keys too, so you can rotate keys, move to new algorithms and retire old ones without re-encrypting your data.
 
@@ -198,7 +198,7 @@ Full list with requirements: [ROADMAP.md › Use cases](ROADMAP.md#use-cases).
 
 ## Roadmap
 
-**Current status: Phase 2 and the MVP release (0.1) done; the `PQE1` format is provisional.** The transcript passed an AI review (gate G1a, [record](docs/reviews/g1a.md)); expert review (G1b) is open and wanted, so the format may still change. [`afterq`](https://crates.io/crates/afterq) and [`afterq-cli`](https://crates.io/crates/afterq-cli) 0.1 are on crates.io, still marked unstable. Next is Phase 3. The plan and task checklists are in [ROADMAP.md](ROADMAP.md).
+**Current status: Phase 2 and the MVP release (0.1) done; the `PQE1` format is provisional.** The transcript passed an AI review (gate G1a, [record](docs/reviews/g1a.md)); expert review (G1b) is open and wanted, so a successor format (`PQE2`) may still replace it, although `PQE1`'s bytes never change. [`afterq`](https://crates.io/crates/afterq) and [`afterq-cli`](https://crates.io/crates/afterq-cli) 0.1 are on crates.io, still marked unstable. Next is Phase 3. The plan and task checklists are in [ROADMAP.md](ROADMAP.md).
 
 Every phase ends with a demo that runs from a clean clone, with no cloud accounts or secrets. External services run as local Docker emulators.
 

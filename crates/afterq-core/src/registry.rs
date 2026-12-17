@@ -26,8 +26,9 @@
 //! algorithms: [recipient stanza types](StanzaType) and [header extension
 //! types](ExtensionType), with the same GREASE rule.
 //!
-//! The assignments become fixed for `PQE1` at gate G1 (Phase 1); draft algorithms keep their
-//! private-use IDs until their standards are final. Sources, codepoints and dates checked
+//! Every assignment here shipped in 0.1.0 and is fixed for `PQE1`: a released wire ID is
+//! never reassigned or reused. Draft algorithms keep their private-use IDs until their
+//! standards are final. Sources, codepoints and dates checked
 //! are recorded in `docs/STANDARDS.md`; the wire format is in `docs/SPEC.md`.
 
 use core::fmt;
