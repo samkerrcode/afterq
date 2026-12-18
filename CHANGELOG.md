@@ -81,6 +81,11 @@ Everything here is **experimental and unaudited**.
   audit" instead of "no security review", since the transcript has had an AI review (G1a).
   The crate READMEs point to `afterq`'s API documentation, and the backend's lists its
   algorithms. The full architecture diagram moved to DESIGN.md.
+- `afterq --version` says `(experimental, unaudited; PQE1)` instead of "PQE1 format
+  provisional". The `afterq` crate description and its rustdoc no longer mention key
+  lifecycle management, which is planned (Phase 4), not available. The README's
+  compatibility note promises patch compatibility for the supported public API, which
+  excludes `afterq::hpke` and the `test-support` feature (RELEASING.md).
 
 ## [0.1.0] - 2026-12-12
 
