@@ -8,249 +8,220 @@
 **Post-quantum encryption for files and messages.**
 
 [![CI](https://github.com/samkerrcode/afterq/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/samkerrcode/afterq/actions/workflows/ci.yml)
-[![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-red)](ROADMAP.md)
-[![Phase 2 of 8](https://img.shields.io/badge/roadmap-phase%202%20of%208-orange)](#roadmap)
 [![crates.io](https://img.shields.io/crates/v/afterq)](https://crates.io/crates/afterq)
 [![docs.rs](https://img.shields.io/docsrs/afterq)](https://docs.rs/afterq)
 [![Security: unaudited](https://img.shields.io/badge/security-unaudited-critical)](SECURITY.md)
-[![MSRV 1.88](https://img.shields.io/badge/MSRV-1.88-blue?logo=rust)](rust-toolchain.toml)
+[![MSRV 1.88](https://img.shields.io/badge/MSRV-1.88-blue?logo=rust)](Cargo.toml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
-AfterQ is an experimental Rust project working toward post-quantum encryption for files and messages. Today the `afterq` command-line tool and the library seal and open files and messages for one or more recipients, streaming large files in constant memory (up to a per-file limit set by the suite: 256 GiB of plaintext for the AES-256-GCM suites, [SPEC.md § 9](docs/SPEC.md#9-limits)); key rotation, more backends and bindings are planned.
+AfterQ is an experimental Rust library and command-line tool that encrypts files and messages for one or more recipients with post-quantum (ML-KEM) or hybrid (X-Wing) key encapsulation. It is designed so that ciphertext recorded today resists decryption by a future quantum computer ("harvest now, decrypt later").
+
+- **Streams large files in constant memory,** up to the suite's per-object limit (256 GiB of plaintext with AES-256-GCM).
+- **Encrypts once for up to 256 recipients,** who may use different KEMs.
+- **Binds each ciphertext to a context** that your application defines, such as the object's name, so that one object can't be passed off as another.
+- **Pure Rust, `no_std` + `alloc`,** with optional standard-library file I/O.
 
 > [!WARNING]
-> **Experimental, unaudited.** AfterQ is an R&D project in early development. The two lowest layers and a minimal CLI exist so far (primitives, algorithm registry and one backend; the envelope with streaming and several recipients; `keygen`, `seal`, `open`, `inspect`), and nothing here has had a security review. The wire format (`PQE1`) is a released format whose cryptographic assurance is still provisional: its bytes have been fixed since 0.1.0, but its key schedule awaits independent review. A fix would come as a new format version (`PQE2`), and a later 0.x release may not open files written by 0.1 (0.1 itself always will). The API may also change between 0.x minor releases. Don't use it to protect real data. Releases will stay `0.x` until an external audit.
+> **Experimental and unaudited. Don't use AfterQ to protect real data.** It has not undergone an independent expert security review or audit. The `PQE1` wire format has been fixed since 0.1.0, but its cryptographic assurance awaits independent expert review. Details: [Security and limitations](#security-and-limitations).
 
-The goal: encrypt files, objects and messages so that data recorded today stays confidential after large quantum computers arrive, and manage the keys too, so you can rotate keys, move to new algorithms and retire old ones without re-encrypting your data.
+**[Quick start](#quick-start) · [Available today](#available-today) · [How it works](#how-it-works) · [Security](#security-and-limitations) · [Roadmap](#roadmap) · [API docs](https://docs.rs/afterq)**
 
-The Rust crate and the command-line tool are both called **`afterq`**.
+## Quick start
 
-## Why AfterQ
+### Command line
 
-What the design aims for. See the [roadmap](#roadmap) for what exists today.
-
-- **Designed to resist "harvest now, decrypt later".** Every file's data key is wrapped with a post-quantum or hybrid key exchange (ML-KEM, X-Wing), so that ciphertext copied today stays out of reach of a future quantum computer.
-- **Routine rotation that doesn't touch your data.** Each object has its own data key, and rotating an uncompromised recipient key rewrites only the small header that wraps it. Rotating the keys for 10,000 objects rewrites a few megabytes of headers and reads zero payload bytes. This keeps the data key, so it is not a response to a compromised key: that needs a [re-seal](#what-afterq-is-not).
-- **Ready for the next algorithm.** The PQ standards are still settling. Algorithms are registry entries, not code paths, so new KEMs, signatures or final codepoints arrive without a format redesign.
-- **Standards, not invented crypto.** Designed around HPKE (RFC 9180), X-Wing, STREAM chunked AEAD, HKDF, COSE and the NIST SP 800-57 key lifecycle.
-- **Runs anywhere.** A pure-Rust default backend, with `no_std`, WASM and bindings for C and Python planned.
-
-## Try it (Phase 2)
-
-Phase 2 adds the `afterq` command-line tool, streaming in constant memory and several recipients per file. With Rust 1.88 or later installed:
+With Rust 1.88 or later, install the `afterq` command (package `afterq-cli`), make a key pair, and seal a file to it:
 
 ```sh
-cargo install --locked afterq-cli             # installs `afterq` into ~/.cargo/bin
+cargo install --locked afterq-cli
 
-afterq keygen -o alice.key                    # alice.key (secret; owner-only on Unix) and alice.key.pub
+afterq keygen -o alice.key
 echo "the quarterly numbers" > report.txt
-afterq seal -r alice.key.pub -c reports/q4 --allow-experimental -o report.pqe report.txt
-afterq inspect report.pqe                     # recipients, algorithms and their status; decrypts nothing
+afterq seal -r alice.key.pub -c reports/q4 --allow-experimental \
+  -o report.pqe report.txt
+afterq inspect report.pqe
 afterq open -k alice.key -c reports/q4 -o report.txt.out report.pqe
 ```
 
-`--allow-experimental` is required on purpose: every post-quantum KEM AfterQ uses is still a draft or newly standardized, so every suite is `Experimental` and sealing asks you to opt in (decision D2.1). `-c` is the context: it names the object, isn't stored in the file, and must match to open. `open -o` puts plaintext at the output path only after the whole file has been authenticated, so a truncated or tampered file never leaves plaintext there. Until then it is in a hidden file next to the output. AfterQ tries to remove that file on any error, but it can stay behind if the removal fails or the command is interrupted (below).
-
-If a command is interrupted (killed, or by a power loss), a hidden `.NAME.afterq-…` file can be left next to its output. It may hold unverified plaintext, incomplete output or a previous secret key. From 0.1.1, the next `open -o`, `seal -o` or `keygen` for that output warns about such files, but never opens or deletes them: make sure no command is still using one, and check a secret key's fingerprint with `afterq inspect` before you restore or discard it. Details: [THREAT_MODEL.md › Residual risks](docs/THREAT_MODEL.md#residual-risks-to-review).
+- `alice.key` is the secret key; give senders only `alice.key.pub`. On Unix the secret key file is owner-only (mode `0600`); elsewhere it gets the directory's default permissions, so check them.
+- `--allow-experimental` is required because every suite is `Experimental` today: the post-quantum KEMs are drafts or newly standardized (decision D2.1).
+- `-c` binds the file to a context, here the report's name. The context isn't stored in the file, and opening needs the same one.
+- `inspect` lists the recipients, the algorithms and their status, and decrypts nothing. `open -o` writes plaintext to `report.txt.out` only after the whole file has been authenticated ([details](#verified-and-provisional-output)).
 
 ![The afterq CLI: keygen, seal, inspect, open](docs/demos/phase-2-cli.gif)
 
-In Rust (`cargo add afterq`):
+### Rust library
+
+`cargo add afterq`, then:
 
 ```rust
 use afterq::{OpenPolicy, SealPolicy, SecretKey, Suite};
 
-let recipient = SecretKey::generate_for(Suite::Default)?;           // X-Wing
-let sealed = afterq::seal(
-    Suite::Default,
-    &[recipient.public_key()],                                       // up to 256 recipients
-    b"tenant-7/invoice-42",                                          // the context
-    &SealPolicy::allow_experimental(),
-    b"hello",
-)?;
-let opened = afterq::open(&recipient, b"tenant-7/invoice-42", &OpenPolicy::default(), &sealed)?;
-assert_eq!(opened, b"hello");
-// Another context (another object's identity) fails before any plaintext is released.
-assert!(afterq::open(&recipient, b"tenant-7/invoice-43", &OpenPolicy::default(), &sealed).is_err());
+fn main() -> Result<(), afterq::Error> {
+    let recipient = SecretKey::generate_for(Suite::Default)?; // X-Wing
+    let context = b"tenant-7/invoice-42";
+
+    let sealed = afterq::seal(
+        Suite::Default,
+        &[recipient.public_key()], // up to 256 recipients
+        context,
+        &SealPolicy::allow_experimental(),
+        b"hello",
+    )?;
+
+    let opened = afterq::open(&recipient, context, &OpenPolicy::default(), &sealed)?;
+    assert_eq!(opened, b"hello");
+    Ok(())
+}
 ```
 
-`Sealer` and `Opener` do the same in pieces, for large data in constant memory, up to the suite's per-object limit ([SPEC.md § 9](docs/SPEC.md#9-limits)); the `std` feature adds `afterq::io` adapters for readers, writers and files. A one-recipient X-Wing header is 1,272 bytes; the payload adds 16 bytes per 64 KiB chunk. Benchmarks: [docs/benchmarks.md](docs/benchmarks.md). How to run every phase's demo, with captured output: [Phase 0](docs/demos/phase-0.md), [Phase 1](docs/demos/phase-1.md), [Phase 2](docs/demos/phase-2.md).
+The context names the object. Opening with any other context, such as `b"tenant-7/invoice-43"`, fails before any plaintext is released.
+
+### Streaming and file I/O
+
+`Sealer` and `Opener` do the same in pieces, for large data in constant memory. The `std` feature (`cargo add afterq --features std`) adds `afterq::io`: adapters over readers and writers, armored or not, and `io::open_to_path`, which puts plaintext at its destination only once the whole object is authenticated. Output from `Opener` is provisional until `finish` returns `Ok`. See the [API documentation](https://docs.rs/afterq) and the [examples](#examples).
+
+## Available today
+
+| Capability | Details |
+|---|---|
+| Recipient KEMs | X-Wing (X25519 + ML-KEM-768, the default), ML-KEM-768 and ML-KEM-1024, each wrapping the data key with HPKE (RFC 9180) |
+| Payload encryption | AES-256-GCM, ChaCha20-Poly1305 or XChaCha20-Poly1305, in authenticated 64 KiB chunks |
+| Suites | `Default`, `DefaultXChaCha`, `Cnsa2` and `Embedded` ([algorithms of each](docs/DESIGN.md#suites)); every suite is `Experimental` today |
+| Recipients | 1–256 per object |
+| Object size | Constant memory, up to the suite's per-object limit: 256 GiB of plaintext with AES-256-GCM, 256 TiB with (X)ChaCha20-Poly1305 ([limits](docs/SPEC.md#9-limits)) |
+| Overhead | A 1,272-byte header for one X-Wing recipient, about 1.2 KB for each additional one, and 16 bytes per chunk ([benchmarks](docs/benchmarks.md)) |
+| Opening | Verified output (one-shot, or to a file only once authenticated), or streaming that is explicitly provisional |
+| Wire format | `PQE1`, with the header attached to the payload or detached from it; binary or ASCII armor |
+| Keys | Key files with fingerprints, binary or ASCII armor |
+| Backend | RustCrypto (pure Rust); exactly one backend per build |
+| Rust | 1.88 or later. `no_std` + `alloc`, optional `std`. Cross-compiled in CI for bare-metal ARM and WebAssembly, where the application supplies the entropy source |
+
+Planned: key rotation and managed keyrings, more backends, KMS and HSM key stores, sender signatures, COSE interoperability, embedded integration, and C, Python and browser bindings ([roadmap](#roadmap)).
 
 ## How it works
 
-> [!NOTE]
-> This section, the reference architecture and the use cases describe the **target design**. Most of it is not built yet.
-
-AfterQ uses **envelope encryption**. Every object gets a fresh random data key (DEK) that encrypts the payload. The DEK is then wrapped for each recipient with a post-quantum key exchange and stored in a small header next to the payload.
+AfterQ uses **envelope encryption**. Each object gets a fresh random data encryption key (DEK). AfterQ derives a payload key from the DEK, bound to the object's fixed header and the caller's context, and encrypts the data in authenticated chunks. The DEK itself is wrapped separately for each recipient, with HPKE and a post-quantum or hybrid KEM, in a header that is stored in front of the payload or apart from it.
 
 ```mermaid
 flowchart LR
-    P[Your data] -->|"encrypt in 64 KiB chunks<br/>(AES-256-GCM / ChaCha20)"| C[Encrypted payload]
-    DEK((Random DEK<br/>one per object)) --> C
-    DEK -->|"wrap with HPKE +<br/>ML-KEM / X-Wing"| H[Header<br/>one stanza per recipient]
+    P[Your data] -->|"encrypt in 64 KiB chunks<br/>(AES-256-GCM or (X)ChaCha20-Poly1305)"| C[Encrypted payload]
+    DEK((Random DEK<br/>one per object)) -->|"payload key, bound to the<br/>fixed header and context"| C
+    DEK -->|"wrap with HPKE +<br/>X-Wing / ML-KEM"| H[Header<br/>one stanza per recipient]
     H --- C
 ```
 
-Because the payload depends only on the DEK and not on who the recipients are, adding a recipient, rotating a key or moving to a new algorithm only replaces the header.
+Because the payload's encryption doesn't depend on the recipient list, a planned **rewrap** operation (Phase 4) will change recipients, rotate an uncompromised key, or move recipients to another supported KEM by replacing only the header, without re-encrypting the payload. With the header stored apart from the payload, it won't read any payload bytes at all. Changing the payload algorithm, recovering from a compromised key or moving away from a broken KEM needs a full **re-seal**: a new DEK and a new payload.
 
-## Reference architecture
+- **Standards, not invented cryptography.** HPKE (RFC 9180), ML-KEM (FIPS 203), X-Wing, STREAM chunked AEAD and HKDF; COSE and the NIST SP 800-57 key lifecycle are planned. Versions and codepoints: [docs/STANDARDS.md](docs/STANDARDS.md).
+- **Ready for the next algorithm.** Algorithms are registry entries, not code paths, so new KEMs, signatures or final codepoints arrive without a format redesign.
 
-AfterQ is built in four layers. Each layer depends only on the one below it, and only the bottom layer talks to a cryptography library.
+## Examples
 
-```mermaid
-flowchart TB
-    subgraph APPS["Your applications"]
-        direction LR
-        A1[Backup / archive tools]
-        A2[SaaS services]
-        A3[Browser apps]
-        A4[Devices]
-    end
+Four runnable demos show what works today. Each is described, with captured output, in [docs/demos/phase-2.md](docs/demos/phase-2.md).
 
-    subgraph L3["L3 · Adapters"]
-        direction LR
-        CLI["afterq CLI"]
-        FFI[C FFI]
-        WASM[WASM]
-        PY[Python]
-    end
-
-    subgraph L2["L2 · Keyring & lifecycle"]
-        direction LR
-        KS[Key versions &<br/>lifecycle states]
-        ROT[Rotation &<br/>header-only rewrap]
-        AUD[Signed key chain &<br/>audit log]
-    end
-
-    subgraph L1["L1 · Envelope"]
-        direction LR
-        SEAL["seal / open<br/>(one-shot & streaming)"]
-        FMT[Native & COSE<br/>wire formats]
-    end
-
-    subgraph L0["L0 · Primitives"]
-        direction LR
-        REG[Algorithm registry]
-        BE["One backend per build:<br/>RustCrypto · libcrux · aws-lc-rs"]
-    end
-
-    subgraph ROOT["Root of trust"]
-        direction LR
-        VAULT[HashiCorp Vault]
-        KMS[AWS KMS]
-        HSM[PKCS#11 HSM]
-    end
-
-    STORE[("Object store / disk<br/>headers + payloads")]
-
-    APPS --> L3
-    APPS -. embed the library .-> L2
-    L3 --> L2
-    L2 --> L1
-    L1 --> L0
-    L2 -- wrap tenant keys --> ROOT
-    L1 -- read / write --> STORE
-```
-
-| Layer | What it does |
+| Demo | What it shows |
 |---|---|
-| **L0 Primitives** | The KEMs, ciphers, KDFs, MACs and signatures, behind common traits. You choose one backend at build time; an algorithm it lacks gives a clear "unsupported" error, never a silent fallback. |
-| **L1 Envelope** | Seals and opens data. Works on its own, without the keyring, for simple "encrypt to this public key" use. |
-| **L2 Keyring** | Owns the key hierarchy (root → per-tenant key → per-object DEK), rotation, lifecycle states and a tamper-evident audit log. |
-| **L3 Adapters** | The CLI, language bindings and connectors to Vault, KMS and HSMs. |
+| [`demos/archive.sh`](docs/demos/phase-2.md#u1-archives-and-backups) | **Archives and backups:** a 256 MiB file sealed and opened in constant memory (`SIZE_MIB=4096` for 4 GiB) |
+| [`demos/multi-recipient.sh`](docs/demos/phase-2.md#u2-team-file-sharing) | **Team sharing:** one file sealed for three people who use three different KEMs |
+| [`demos/tamper.sh`](docs/demos/phase-2.md#u3-tamper-evidence) | **Tamper detection:** modified, truncated and reordered ciphertext, and swapped files, are rejected and leave no output |
+| [`queue_message`](docs/demos/phase-2.md#u11-store-and-forward-messages) | **Message queues:** small events pass through a directory queue, and each opens only under its own tenant, queue and message ID |
 
-The root key never leaves the KMS or HSM. Tenant keys are post-quantum key pairs wrapped under it, so the hierarchy has no classical weak link.
-
-More detail: [docs/DESIGN.md › Layered architecture](docs/DESIGN.md#layered-architecture).
-
-## Use cases
-
-The use cases the design targets, each with the demo that shows it or the roadmap phase that will add one.
-
-The demo scripts aren't part of the crates.io package, so take them from the source of the matching release tag and run them against the `afterq` you installed from crates.io:
+The scripts aren't in the crates.io package, so take them from the source of the matching release and run them against the `afterq` you installed:
 
 ```sh
 curl -fsSL https://github.com/samkerrcode/afterq/archive/refs/tags/v0.1.0.tar.gz | tar xz
 cd afterq-0.1.0
-export AFTERQ="$(command -v afterq)"           # the crates.io CLI; unset, the scripts build it from the source
+export AFTERQ="$(command -v afterq)"   # unset, the scripts build afterq from the source
 
-demos/multi-recipient.sh                       # U2: one file, three people, three KEMs
-demos/tamper.sh                                # U3: every kind of tampering is detected
-demos/archive.sh                               # U1: a 256 MiB file in constant memory (SIZE_MIB=4096 for 4 GiB)
-cargo run --release --example queue_message    # U11: small events through a directory queue (a library example, built from the source)
+demos/archive.sh
+demos/multi-recipient.sh
+demos/tamper.sh
+cargo run --release --example queue_message   # a library example, built from the source
 ```
 
-| | Use case | What it looks like | Demo |
-|---|---|---|---|
-| **U1** | Quantum-safe backups and archives | `afterq seal` a multi-GB tarball to a PQ key, in constant memory | [`demos/archive.sh`](docs/demos/phase-2.md#u1-archives-and-backups) |
-| **U2** | Team file sharing | One file sealed to several people at once | [`demos/multi-recipient.sh`](docs/demos/phase-2.md#u2-team-file-sharing) |
-| **U3** | Tamper evidence | Flipped bytes, truncation and reordered chunks are all detected | [`demos/tamper.sh`](docs/demos/phase-2.md#u3-tamper-evidence) |
-| **U4** | Multi-tenant SaaS data at rest | A key per tenant, a DEK per object, rotation without touching payloads | Planned, [Phase 4](#roadmap) |
-| **U5** | Root key in a KMS or HSM | The same keyring backed by Vault, AWS KMS or a PKCS#11 token | Planned, [Phase 5](#roadmap) |
-| **U6** | Secrets in git | Per-environment config files you can rotate without re-sharing | Planned, [Phase 4](#roadmap) |
-| **U7** | Browser end-to-end encryption | Encrypt in the browser, decrypt with the CLI, and back | Planned, [Phase 7](#roadmap) |
-| **U8** | Constrained devices | A `no_std` device seals telemetry to a server key | Planned, [Phase 3](#roadmap) |
-| **U9** | Cross-language interop | COSE messages made in Rust and opened in Python | Planned, [Phase 6](#roadmap) |
-| **U10** | Algorithm migration | Move a tenant from X-Wing to ML-KEM-1024 (or HQC later) by rotating, without rewriting payloads | Planned, [Phase 4](#roadmap) |
-| **U11** | Store-and-forward messages | Seal a small event, pass it through a queue, open it only for the right tenant | [`queue_message` example](docs/demos/phase-2.md#u11-store-and-forward-messages) |
+Earlier phases' demos: [Phase 0](docs/demos/phase-0.md) (KEM round trip, first benchmarks) and [Phase 1](docs/demos/phase-1.md) (`hello_seal`, golden test vectors).
 
-Full list with requirements: [ROADMAP.md › Use cases](ROADMAP.md#use-cases).
+## Security and limitations
 
-## Roadmap
+AfterQ has not undergone an independent expert security review or audit, and its releases stay `0.x` until an external audit. Its key schedule (the transcript in [SPEC.md § 6](docs/SPEC.md#6-transcript-the-review-packet)) passed an AI review (gate G1a, [record](docs/reviews/g1a.md)); an independent expert review (G1b) is open and wanted. Report suspected vulnerabilities privately, as described in [SECURITY.md](SECURITY.md).
 
-**Current status: Phase 2 and the MVP release (0.1) done; the `PQE1` format is provisional.** The transcript passed an AI review (gate G1a, [record](docs/reviews/g1a.md)); expert review (G1b) is open and wanted, so a successor format (`PQE2`) may still replace it, although `PQE1`'s bytes never change. [`afterq`](https://crates.io/crates/afterq) and [`afterq-cli`](https://crates.io/crates/afterq-cli) 0.1 are on crates.io, still marked unstable. Next is Phase 3. The plan and task checklists are in [ROADMAP.md](ROADMAP.md).
+**Wire format and API compatibility.** `PQE1` is a released wire format: its bytes, registry assignments and golden vectors have been fixed since 0.1.0 and will never be redefined. Its cryptographic assurance stays provisional until G1b. If that review finds a problem, the fix will be a new format (`PQE2`), and a later 0.x release may stop opening `PQE1`, but only after a release that can both open it and write its successor; 0.1 itself always opens it. The API may change between 0.x minor releases (0.2, 0.3, …); patch releases never break a caller ([stability promises](ROADMAP.md#stability-promises-for-embedding)).
 
-Every phase ends with a demo that runs from a clean clone, with no cloud accounts or secrets. External services run as local Docker emulators.
-
-| Phase | Status | What gets built | Demo |
-|---|---|---|---|
-| **0** | ✅ Done | Workspace, primitive traits, algorithm registry, RustCrypto backend, known-answer tests | [KEM round-trip example and first benchmarks](docs/demos/phase-0.md) |
-| **1** | ✅ Done (format provisional) | Wire-format spec, threat model, one-shot `seal` / `open` | [`hello_seal` example and golden test vectors](docs/demos/phase-1.md) |
-| **2** | ✅ Done (format provisional) | Streaming, multiple recipients, minimal CLI | [Archive encryption (U1), team sharing (U2), tamper detection (U3), queue messages (U11)](docs/demos/phase-2.md) |
-| **MVP** | ✅ Done (0.1.0) | **`afterq` 0.1 on crates.io: library + CLI** | [README quick start](#try-it-phase-2) |
-| **3** | Planned | 3A: a second backend (libcrux) and the backend capability matrix; 3B: aws-lc-rs; 3C: `no_std` (`Embedded`) | Backend conformance matrix; embedded device under QEMU (U8) |
-| **4** | Planned | Keyring in five steps: foundations, rotation and header-only rewrap, consistency and crash recovery, signed key history and audit log, CLI integration | SaaS tenants (U4), secrets in git (U6), algorithm migration (U10) |
-| **5** | Planned | Vault, AWS KMS and PKCS#11 key stores | `just demo-vault`, `demo-kms`, `demo-hsm` via Docker (U5) |
-| **6** | Planned | Post-quantum sender signatures (ML-DSA, SLH-DSA) and, separately, COSE mode | Rust ↔ Python interop (U9) |
-| **7** | Planned | WASM, Python and C bindings | Browser demo page (U7), Python notebook |
-| **8** | Planned | Hardening: constant-time tests, fuzzing, full threat model | Fuzzing coverage report; 1.0 only after an external audit |
-| **A** | Ongoing | Ongoing algorithm track: add algorithms as standards finalize | Migration demo with each new algorithm |
-
-Current status and task checklists: [ROADMAP.md](ROADMAP.md).
-
-## What AfterQ is not
+### What AfterQ is not
 
 So that nobody relies on it for the wrong thing:
 
 - **Not a session or chat protocol.** There is no forward secrecy, ratchet or replay detection between messages. It complements TLS and SSH; it doesn't replace them.
-- **No sender authentication yet.** Anyone with your public key can seal a file to you, and a recipient of a shared file can make a different file for the other recipients. Signatures arrive in Phase 6.
+- **No sender authentication yet.** Anyone with your public key can seal a file to you, and a recipient of a shared file can make a different file for the other recipients. Signatures are planned for Phase 6.
 - **No recipient anonymity.** Files show a key ID in the clear, so files sealed to the same key can be linked, and the number of recipients and their algorithms are visible.
 - **Payload length is visible.**
-- **No rollback protection on its own.** An old but once-valid file or header still opens, unless you use the keyring's optional manifest (Phase 4).
-- **Rewrap is not revocation.** Rotation stops new exposure. After a key compromise you need a **re-seal**, which generates a new data key.
-- **Secret key files are not encrypted at rest.** `afterq keygen` writes them owner-only on Unix (mode `0600`); on other systems they get the directory's default permissions, so check them. Protect them like SSH private keys. Passphrase and hardware protection come with the keyring.
-- **Streaming output can be provisional.** `afterq open --provisional` and the library's `Opener` release plaintext before the whole file is verified; only act on it once they finish without error.
+- **No rollback protection on its own.** An old but once-valid file or header still opens, unless you use the planned keyring's optional manifest (Phase 4).
+- **Rewrap is not revocation.** The planned rotation by rewrap stops new exposure but keeps the data key. After a key compromise you need a **re-seal**, which generates a new data key.
+- **Secret key files are not encrypted at rest.** `afterq keygen` makes them owner-only on Unix (mode `0600`); elsewhere they get the directory's default permissions, so check them. Protect them like SSH private keys. Passphrase and hardware protection come with the keyring.
+- **No protection against a compromised machine** that seals or opens files. Side channels inside the backend are covered only as far as its upstream library claims.
 
-The full scope is in [docs/DESIGN.md › Security scope](docs/DESIGN.md#security-scope).
+The full scope: [docs/DESIGN.md › Security scope](docs/DESIGN.md#security-scope) and [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
+
+### Verified and provisional output
+
+`afterq open -o` and the library's `io::open_to_path` put plaintext at the destination only after the whole file has been authenticated, so a truncated or tampered file never leaves plaintext there. Until then it is in a hidden staged file next to the destination (owner-only on Unix), which AfterQ tries to remove on any error. On standard output, `afterq open` holds up to 64 MiB in memory until the file is authenticated. `afterq open --provisional` and the library's `Opener` release plaintext before the whole file is verified: act on it only once they finish without error.
+
+### Interrupted operations
+
+A command that is interrupted (killed, or cut off by a power loss) can leave hidden files next to its output:
+
+- `.NAME.afterq-…`: staged output. It may hold incomplete output, plaintext that was never authenticated, or a secret key; 0.1.0 also kept an earlier secret key under this name during `keygen --force`.
+- `.NAME.afterq-old-…`: an earlier secret key that `keygen --force` kept aside.
+
+Since 0.1.1, `open -o`, `seal -o` and `keygen` warn about files with these names next to their output, but never open or delete them. An earlier secret key may be the only key that opens existing files: check its fingerprint with `afterq inspect`, and keep it until you know that no file you need is sealed to it. Details: [THREAT_MODEL.md › Residual risks](docs/THREAT_MODEL.md#residual-risks-to-review).
+
+## Architecture
+
+AfterQ is built in four layers. Each depends only on the one below it, and only the bottom layer uses a cryptography library.
+
+| Layer | What it does | Status |
+|---|---|---|
+| **L0 Primitives** | The algorithm registry, and the KEMs, AEADs, KDFs, MACs and hashes behind common traits. One backend per build: an algorithm it lacks gives an "unsupported" error, never a fallback to another library | RustCrypto available; libcrux and aws-lc-rs planned |
+| **L1 Envelope** | Seals and opens data, one-shot or streaming, for one or more recipients. Works without the keyring | Available |
+| **L2 Keyring** | Key versions and lifecycle states, rotation, re-seal, and a signed key history and audit log. The root key stays in a KMS or HSM; a classical asymmetric root (RSA, ECC) is refused | Planned |
+| **L3 Adapters** | The CLI; C, Python and WASM bindings; Vault, KMS and HSM key stores | CLI available; others planned |
+
+The target architecture, with a diagram: [docs/DESIGN.md › Layered architecture](docs/DESIGN.md#layered-architecture).
+
+## Roadmap
+
+**Status:** Phases 0–2 are done. The next minor release, 0.2.0, consolidates the public API, so it may change it; the second cryptographic backend follows in 0.3.0.
+
+| Release | What it brings | Status |
+|---|---|---|
+| 0.1.0 | Envelope encryption, streaming, several recipients and the CLI (Phases 0–2) | Current release |
+| 0.1.1 | Maintenance: warnings about leftover files, safety fixes, release automation | Next |
+| 0.2.0 | Public API consolidation, and compatibility checks against the last release in CI | Planned |
+| 0.3.0 | A second cryptographic backend, libcrux (Phase 3A) | Planned |
+| Later | aws-lc-rs and embedded targets (Phases 3B–3C), key lifecycle and rotation (4), KMS and HSM key stores (5), sender signatures and COSE (6), C, Python and WASM bindings (7), hardening (8) | Planned |
+
+Every phase ends with a demo that runs from a clean clone, with no cloud accounts or secrets. Phases, task checklists, use cases and decisions: [ROADMAP.md](ROADMAP.md).
 
 ## Documentation
 
 | Document | What's in it |
 |---|---|
 | [ROADMAP.md](ROADMAP.md) | Phases, tasks, use cases, demos and the decision register |
+| [CHANGELOG.md](CHANGELOG.md) | What changed in each release |
 | [docs/DESIGN.md](docs/DESIGN.md) | Architecture, suites, key lifecycle, crypto agility and open questions |
-| [docs/SPEC.md](docs/SPEC.md) | The exact wire format, the must-reject rules and the transcript under review (provisional) |
+| [docs/SPEC.md](docs/SPEC.md) | The exact wire format, the must-reject rules and the transcript under review |
 | [docs/STANDARDS.md](docs/STANDARDS.md) | The standards and drafts used, with versions, codepoints and crate versions |
+| [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) *(v0; completed in Phase 8)* | Assets, adversaries, non-goals and residual risks |
 | [docs/backend-api-check.md](docs/backend-api-check.md) | How the three planned backends' APIs shaped the primitive traits |
 | [tests/vectors/README.md](tests/vectors/README.md) | Where every test vector comes from |
-| [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) *(v0; completed in Phase 8)* | Assets, adversaries and non-goals |
 | [docs/demos/](docs/demos/phase-2.md) | How to run each phase's demos, with captured output and VHS tapes |
 | [docs/benchmarks.md](docs/benchmarks.md) | Primitive and envelope timings on one machine |
 | [docs/RELEASING.md](docs/RELEASING.md) | How the crates are published, and the names used on each registry |
 
-## AI Development
+## Development process
 
-AfterQ is human-designed and AI-led. The maintainer and contributors shape its architecture and features. The design follows current open standards for post-quantum cryptography and tracks emerging drafts and research. Almost all code is written and reviewed by frontier AI models, which is recommended for contributors.
+AfterQ is human-designed and AI-led. The maintainer and contributors set its architecture, standards choices and priorities; the design follows current open standards for post-quantum cryptography and tracks emerging drafts and research. Most of the code is written and reviewed with frontier AI models. Automated and AI reviews don't replace an independent cryptographic review or a security audit, and AfterQ claims neither.
 
 ## Contributing and security
 
