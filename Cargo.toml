@@ -8,7 +8,7 @@ default-members = ["crates/*", "examples"]
 # together at one version (the internal dependencies below are exact pins). Every other
 # package sets `publish = false`. Releases stay 0.x and "experimental, unaudited" until an
 # external audit.
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 # The highest MSRV among the pinned crypto crates (sha2 0.11.3 needs 1.88).
 # Recorded as decision D0.4 in ROADMAP.md; keep in step with clippy.toml and CI.
@@ -17,9 +17,9 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/samkerrcode/afterq"
 
 [workspace.dependencies]
-afterq-core = { path = "crates/afterq-core", version = "=0.1.0", default-features = false }
-afterq-backend-rustcrypto = { path = "crates/afterq-backend-rustcrypto", version = "=0.1.0", default-features = false }
-afterq = { path = "crates/afterq", version = "=0.1.0" }
+afterq-core = { path = "crates/afterq-core", version = "=0.1.1", default-features = false }
+afterq-backend-rustcrypto = { path = "crates/afterq-backend-rustcrypto", version = "=0.1.1", default-features = false }
+afterq = { path = "crates/afterq", version = "=0.1.1" }
 
 # Crypto crates for the `rustcrypto` backend. Exact pins, chosen in Phase 0 task 1;
 # docs/STANDARDS.md records why each version was chosen. Only the backend crate may

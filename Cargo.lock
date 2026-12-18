@@ -41,7 +41,7 @@ dependencies = [
 
 [[package]]
 name = "afterq"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "afterq-backend-rustcrypto",
  "afterq-core",
@@ -50,7 +50,7 @@ dependencies = [
 
 [[package]]
 name = "afterq-backend-rustcrypto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes-gcm",
  "afterq-core",
@@ -66,14 +66,14 @@ dependencies = [
 
 [[package]]
 name = "afterq-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "afterq",
 ]
 
 [[package]]
 name = "afterq-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "subtle",
  "zeroize",
@@ -81,14 +81,14 @@ dependencies = [
 
 [[package]]
 name = "afterq-examples"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "afterq",
 ]
 
 [[package]]
 name = "afterq-kat"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "afterq",
  "afterq-backend-rustcrypto",
@@ -582,7 +582,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "zeroize"
