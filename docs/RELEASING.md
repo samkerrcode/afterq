@@ -170,7 +170,7 @@ commits, pushes, tags or publishes.
    ```
 
    Title it `chore(release): prepare X.Y.Z`. On a pull request from a `release/X.Y.Z` branch,
-   CI also runs the release preflight (the `release preflight (X.Y.Z)` job), and `CI result`
+   CI also runs the release preflight (the `release preflight` job), and `CI result`
    requires it to pass. Merge the PR: `main` is then ready to tag, with no further edits. If
    anything else lands on `main` before the tag, re-check the commit you will tag; a change
    with notes under `[Unreleased]` makes the preflight on the tag fail, because those notes

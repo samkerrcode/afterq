@@ -274,7 +274,8 @@ jobs:
   # README and license files. `cargo --locked` so that running xtask cannot refresh a stale
   # Cargo.lock before it is checked.
   release:
-    name: release preflight (${{ needs.changes.outputs.release_version }})
+    # A fixed name: GitHub shows a skipped job's name unevaluated.
+    name: release preflight
     needs: changes
     if: needs.changes.outputs.release_version != ''
     runs-on: ubuntu-latest
