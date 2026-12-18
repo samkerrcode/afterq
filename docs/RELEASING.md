@@ -71,17 +71,23 @@ A release is a pushed tag. Pushing `vX.Y.Z` starts the
 [release workflow](../.github/workflows/release.yml), which:
 
 1. Runs every CI check on the tagged commit (it calls `ci.yml`).
-2. Checks that the tag matches the version of all four crates, that the tagged commit is on
-   `main` or a `hotfix/` branch, that `CHANGELOG.md` has a section for the version, and that
-   the crates pass `cargo publish --dry-run`.
+2. Checks that the tagged commit is on `main` or a `hotfix/` branch, then runs the
+   [release preflight](#the-release-preflight) for the tag's version: the same check CI ran
+   on the release PR.
 3. Creates a **draft** GitHub release with an outline of the notes, the install commands and
    the CHANGELOG section in a comment. Nobody else sees a draft.
 4. Once the draft exists, waits for a maintainer to approve the `release` environment, then
    publishes the crates
-   that are not yet on crates.io, in order. It authenticates with crates.io
+   that are not yet on crates.io, in order. It looks each crate up in the crates.io index
+   first: the version is there (skipped), the index answers without it (published), or the
+   lookup fails, which is retried a few times and then stops the job. A failed lookup is
+   never taken for "not yet published". It authenticates with crates.io
    [Trusted Publishing](https://crates.io/docs/trusted-publishing): GitHub vouches for the
    workflow run and crates.io issues a token that expires after the run, so no crates.io API
    token is stored in the repository.
+
+Each job writes a short summary to the run's page: the tag and commit, the preflight, the
+draft, which crates were published or skipped, and what is left to do by hand.
 
 The release carries no binaries: the CLI is installed from crates.io with `cargo install
 afterq-cli`, which builds it from the published sources (decision in
@@ -109,27 +115,68 @@ Do these in this order, so the workflow can never publish without an approval.
 
 ## Steps
 
-1. On a branch `release/X.Y.Z`, after checking the [compatibility rules](#compatibility-rules):
-   - Set `version` in `[workspace.package]` and the three `=X.Y.Z` pins in
-     `[workspace.dependencies]` of the root `Cargo.toml`.
-   - Move the `[Unreleased]` notes in `CHANGELOG.md` to `## [X.Y.Z] - <date>` and update the
-     links at the bottom.
-   - The README's crates.io and docs.rs badges update themselves; check that the README's
-     status text (roadmap line, phase badge) still matches.
-2. Check everything locally:
+Version selection, the compatibility review, the tag, the approval and publishing the
+GitHub release stay with the maintainer. The commands below prepare and check; none of them
+commits, pushes, tags or publishes.
+
+1. **Finish the milestone.** Merge the remaining changes for the release, then check them
+   against the [compatibility rules](#compatibility-rules) (`git diff vLAST..HEAD`) and
+   choose the version.
+2. **Prepare** on a branch `release/X.Y.Z`, from an up-to-date `main` with no uncommitted
+   changes:
+
+   ```sh
+   git switch main && git pull --ff-only && git switch -c release/X.Y.Z
+   cargo xtask release prepare X.Y.Z --dry-run   # validates and reports; writes nothing
+   cargo xtask release prepare X.Y.Z             # --date YYYY-MM-DD sets the date (default: today, UTC)
+   git diff
+   ```
+
+   `prepare` changes only the release metadata:
+
+   - `Cargo.toml`: `version` in `[workspace.package]` and the `=X.Y.Z` pins of the internal
+     crates in `[workspace.dependencies]`. Other pins (such as `x-wing`'s) are untouched.
+   - `Cargo.lock`: the workspace packages' versions, through `cargo update --workspace`. It
+     checks that no other dependency changed.
+   - `CHANGELOG.md`: the `[Unreleased]` notes move, verbatim, under `## [X.Y.Z] - <date>`;
+     `[Unreleased]` stays, empty; the links at the bottom compare `vX.Y.Z...HEAD` and
+     `vLAST...vX.Y.Z`. It never writes or rewrites notes.
+   - `README.md`: the demo download (`archive/refs/tags/vX.Y.Z.tar.gz`, `cd afterq-X.Y.Z`).
+     Historical mentions of earlier versions stay.
+
+   It refuses, before writing anything: a version that is not the next patch, minor or major
+   version after the last release (so a duplicate, an older version or a typo), a tag that
+   exists already, a patch release whose notes declare a `**Breaking:**` change, empty
+   `[Unreleased]` notes, uncommitted changes to those four files, and any layout of them it
+   doesn't expect. Running it again on a prepared tree changes nothing. It enforces
+   *declared* breaking changes only; the compatibility review in step 1 is still needed.
+
+   By hand: check that the README's status text (roadmap line, phase badge) still matches.
+   ROADMAP.md is updated by hand too, and only for what has actually happened.
+3. **Check** locally:
 
    ```sh
    cargo xtask ci --strict
-   cargo package -p afterq-core -p afterq-backend-rustcrypto -p afterq -p afterq-cli
-   cargo package --list -p afterq       # repeat per crate: LICENSE-* and README.md present
-   for c in afterq-core afterq-backend-rustcrypto afterq afterq-cli; do
-     cmp LICENSE-APACHE crates/$c/LICENSE-APACHE && cmp LICENSE-MIT crates/$c/LICENSE-MIT
-   done                                 # the crates carry copies, not links: keep them identical
+   cargo --locked xtask release check X.Y.Z
    ```
 
-   `cargo package` builds each crate from its packaged sources, as crates.io will.
-3. Open a PR, let CI pass, and merge it to `main`.
-4. From an up-to-date, clean `main`, tag the merge commit and push the tag:
+   `release check` is described [below](#the-release-preflight).
+4. **Open the release PR** with only the release files:
+
+   ```sh
+   git add Cargo.toml Cargo.lock CHANGELOG.md README.md
+   git commit -m "chore(release): prepare X.Y.Z"
+   git push -u origin release/X.Y.Z
+   ```
+
+   Title it `chore(release): prepare X.Y.Z`. On a pull request from a `release/X.Y.Z` branch,
+   CI also runs the release preflight (the `release preflight (X.Y.Z)` job), and `CI result`
+   requires it to pass. Merge the PR: `main` is then ready to tag, with no further edits. If
+   anything else lands on `main` before the tag, re-check the commit you will tag; a change
+   with notes under `[Unreleased]` makes the preflight on the tag fail, because those notes
+   would ship in X.Y.Z without being in its section.
+5. **Tag** the merge commit from an up-to-date `main` with no uncommitted changes, and push
+   the tag:
 
    ```sh
    git switch main && git pull --ff-only
@@ -137,11 +184,12 @@ Do these in this order, so the workflow can never publish without an approval.
    git push origin vX.Y.Z
    ```
 
-5. Watch the **Release** run in the Actions tab. When CI and the checks pass, it creates the
-   draft release and asks for a review of the `release` environment. Approve it (**Review
-   deployments**) to publish the crates. Cargo publishes them in dependency order and waits
-   for each to appear in the index.
-6. Rewrite the draft's notes, then publish the GitHub release, after the crates are on
+6. Watch the **Release** run in the Actions tab. When CI and the checks pass, it creates the
+   draft release and asks for a review of the `release` environment. Inspect the commit and
+   the draft, then approve it (**Review deployments**) to publish the crates. Cargo
+   publishes them in dependency order and waits for each to appear in the index. The tag is
+   a real publication, not a test.
+7. Rewrite the draft's notes, then publish the GitHub release, after the crates are on
    crates.io so its install commands work. Write the notes for someone seeing the project
    for the first time rather than pasting the CHANGELOG section: GitHub renders every line
    break in release notes, so hard-wrapped CHANGELOG text reads badly there. Use one line per
@@ -150,12 +198,36 @@ Do these in this order, so the workflow can never publish without an approval.
    help wanted and how to report vulnerabilities; a link to the full CHANGELOG. Link to files
    at the tag (`blob/vX.Y.Z/...`), not `main`. The v0.1.0 release is the model. Notes can be
    edited after publishing.
-7. Verify:
+8. Verify:
+   - All four crates are on crates.io at X.Y.Z.
    - docs.rs builds `afterq` (features `rustcrypto` and `std`, from
      `[package.metadata.docs.rs]`).
-   - In an empty directory, `cargo install --locked afterq-cli` installs a working `afterq`, and
-     `afterq --version` reports X.Y.Z.
-   - A new project with `cargo add afterq` builds the README example.
+   - In an empty directory, `cargo install --locked afterq-cli@X.Y.Z` installs a working
+     `afterq`, and `afterq --version` reports X.Y.Z.
+   - A new project with `cargo add afterq@X.Y.Z` builds the README example.
+
+## The release preflight
+
+`cargo --locked xtask release check X.Y.Z` runs locally (step 3), on the release PR and on
+the tag. It reads; it changes nothing outside `target/`. It checks that:
+
+- the workspace version is X.Y.Z, exactly the four crates above are publishable, each is at
+  X.Y.Z, and each internal dependency is pinned to `=X.Y.Z` and published before the crate
+  that uses it; the release workflow's `CRATES` lists the same crates in the same order;
+- `Cargo.lock` has every workspace package at X.Y.Z. `--locked` makes cargo refuse to
+  refresh a stale lockfile while building xtask, before the check could see it;
+- each published crate's license files are identical to the repository's;
+- `CHANGELOG.md` has exactly one `[X.Y.Z]` section, the newest, with a valid date no earlier
+  than the previous release's and with notes; `[Unreleased]` is empty; X.Y.Z is the next
+  patch, minor or major version after the previous release; a patch release declares no
+  `**Breaking:**` change; and the `[Unreleased]` and `[X.Y.Z]` comparison links are right;
+- the README's demo download names X.Y.Z;
+- the four crates pass a locked `cargo publish --dry-run`, which packages each crate and
+  builds it from its packaged sources as crates.io will; the packaged README and license
+  files are then compared with the repository's.
+
+It does not replace the compatibility review, and it cannot tell whether the tag will be on
+`main`: the release workflow checks that separately.
 
 ## Publishing by hand
 
@@ -165,7 +237,7 @@ down, or a crate must be published that the workflow doesn't know about):
 1. On crates.io, create an API token with the scopes `publish-new` and `publish-update`,
    limited to the crate pattern `afterq*`, with a short expiry. Run `cargo login` and paste
    it.
-2. From the tagged commit, with steps 1–3 done:
+2. From the tagged commit, with steps 1–5 done:
 
    ```sh
    cargo publish --dry-run -p afterq-core -p afterq-backend-rustcrypto -p afterq -p afterq-cli
@@ -174,7 +246,7 @@ down, or a crate must be published that the workflow doesn't know about):
 
    If it stops part-way, fix the cause and re-run for the crates not yet published.
 3. Create the GitHub release yourself (`gh release create vX.Y.Z --draft --verify-tag
-   --notes-file notes.md`), finish the notes as in step 6 and publish it. Revoke the token.
+   --notes-file notes.md`), finish the notes as in step 7 and publish it. Revoke the token.
 
 ## Hotfix releases
 
@@ -183,11 +255,14 @@ wait and `main` holds changes that aren't ready to release (or that need a minor
 
 1. Branch from the affected release's tag: `git switch -c hotfix/X.Y.Z+1 vX.Y.Z`.
 2. Apply only the fix there (cherry-pick it from `main`, or make it on the branch and then on
-   `main`), bump the patch version and the `=` pins, and add a CHANGELOG section.
-3. Check as in [Steps](#steps) 2, push the hotfix branch, then tag its last commit and push
-   the tag as in step 4 (from the hotfix branch instead of `main`). The workflow accepts a
-   tag on a pushed `hotfix/` branch; finish with steps 5 to 7. The compatibility rules apply
-   unchanged: a patch release never breaks a caller.
+   `main`) with its notes under `[Unreleased]`, then run
+   `cargo xtask release prepare X.Y.Z+1` on the branch.
+3. Check as in [Steps](#steps) 3. CI runs the release preflight only on `release/` PRs, so
+   run `cargo --locked xtask release check X.Y.Z+1` yourself; the tag run repeats it. Push
+   the hotfix branch, then tag its last commit and push the tag as in step 5 (from the
+   hotfix branch instead of `main`). The workflow accepts a tag on a pushed `hotfix/`
+   branch; finish with steps 6 to 8. The compatibility rules apply unchanged: a patch
+   release never breaks a caller.
 4. Merge the CHANGELOG entry back to `main` so its history stays complete.
 
 Only the latest minor series gets patch releases while the project is `0.x`
@@ -199,6 +274,11 @@ Only the latest minor series gets patch releases while the project is `0.x`
   crates.io yet. Delete the tag and any draft (`gh release delete vX.Y.Z`;
   `git push origin :refs/tags/vX.Y.Z`; `git tag -d vX.Y.Z`; the tag ruleset needs a
   maintainer's bypass), fix the cause through a PR, and tag again.
+- **The publish job can't read the crates.io index** (the summary says "lookup failed"):
+  nothing was published by that run. Re-run the failed jobs once the index is reachable. If
+  the index answers 404 for a whole crate, investigate before anything else: every crate
+  has existed since 0.1.0. A crate's first version is published by hand, since crates.io
+  Trusted Publishing is configured per existing crate.
 - **Publishing fails part-way:** the crates already published can't be taken back. Fix the
   cause (often a crates.io outage or the Trusted Publishing setup) and re-run the failed
   jobs: the publish job skips the crates already on crates.io. If the fix needs a code

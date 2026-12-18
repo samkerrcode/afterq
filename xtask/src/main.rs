@@ -10,6 +10,11 @@
 //! | `features` | Checks the backend-selection rule (no backend, or two, must not build) and that the inert `test-support` feature builds and exposes nothing |
 //! | `targets` | Builds for `thumbv7em-none-eabihf` (`no_std`) and `wasm32-unknown-unknown` |
 //! | `ci [--strict]` | Everything CI runs, in order. Targets, toolchains and tools that are not installed are skipped with a notice, or fail with `--strict` |
+//! | `release prepare X.Y.Z [--dry-run] [--date YYYY-MM-DD]` | Writes the release metadata of a release PR: versions, `=` pins, `Cargo.lock`, the CHANGELOG section and links, the README's demo download (`release.rs`) |
+//! | `release check X.Y.Z` | Release preflight: versions, pins, lockfile, CHANGELOG, README, then a locked publish dry run and the packaged README and license files |
+
+mod json;
+mod release;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -49,10 +54,12 @@ fn main() -> ExitCode {
         Some("features") => features(),
         Some("targets") => targets(true).map(drop),
         Some("ci") => ci(flag("--strict")),
+        Some("release") => release::main(&args[1..]),
         _ => {
             eprintln!(
                 "usage: cargo xtask <kat [--verbose] | vectors [--check] | fuzz [--seconds N] [--seed S] \
-                 | examples | bench | features | targets | ci [--strict]>"
+                 | examples | bench | features | targets | ci [--strict] \
+                 | release <prepare X.Y.Z [--dry-run] [--date YYYY-MM-DD] | check X.Y.Z>>"
             );
             return ExitCode::from(2);
         }
