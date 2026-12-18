@@ -1,6 +1,6 @@
 //! # AfterQ
 //!
-//! Post-quantum envelope encryption with key lifecycle management.
+//! Post-quantum envelope encryption for files and messages.
 //!
 //! > **Experimental, unaudited.** AfterQ is an R&D project in early development and has
 //! > not undergone an independent expert security review or audit. Don't use it to protect

@@ -14,9 +14,9 @@ It is published only because `afterq` depends on it. The items applications need
 re-exported there (`afterq::Error`, `afterq::Suite`, `afterq::registry`, …) and covered by
 `afterq`'s semver rules. Items reached only through `afterq-core` have no stability promise.
 
-The crate is `no_std`. The typed primitive traits, the registry, the secret types and the
-errors need no allocator; the `alloc` feature (on by default) adds the object-safe traits,
-which select algorithms at run time, and the `Backend` trait.
+The crate is `no_std`. The typed primitive traits, the registry, `SharedSecret` and the
+error types need no allocator; the `alloc` feature (on by default) adds `SecretVec`, the
+object-safe traits, which select algorithms at run time, and the `Backend` trait.
 
 > **Experimental, unaudited.** It has not undergone an independent expert security review
 > or audit. Don't use it to protect real data. The `PQE1` wire format's bytes are fixed

@@ -1,6 +1,6 @@
 [package]
 name = "afterq"
-description = "Post-quantum envelope encryption with key lifecycle management (experimental, unaudited)"
+description = "Post-quantum envelope encryption for files and messages with ML-KEM and X-Wing (experimental, unaudited)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

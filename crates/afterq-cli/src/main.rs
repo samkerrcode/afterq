@@ -105,7 +105,7 @@ fn main() -> ExitCode {
 fn version() {
     let info = afterq::backend_info();
     println!(
-        "afterq {} (experimental, unaudited; PQE1 format provisional)",
+        "afterq {} (experimental, unaudited; PQE1)",
         env!("CARGO_PKG_VERSION")
     );
     println!("backend: {} ({})", info.name, info.summary);
