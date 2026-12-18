@@ -19,6 +19,63 @@ L1  Envelope: seal/open (one-shot), Sealer/Opener (streaming), native + COSE_Enc
 L0  Primitive backends behind traits Kem, Aead, Kdf, Mac, Hash, Sig, Rng, plus the algorithm registry
 ```
 
+The target architecture, with what each layer connects to. Most of L2 and L3 is still planned; [ROADMAP.md](../ROADMAP.md) has the status.
+
+```mermaid
+flowchart TB
+    subgraph APPS["Your applications"]
+        direction LR
+        A1[Backup / archive tools]
+        A2[SaaS services]
+        A3[Browser apps]
+        A4[Devices]
+    end
+
+    subgraph L3["L3 · Adapters"]
+        direction LR
+        CLI["afterq CLI"]
+        FFI[C FFI]
+        WASM[WASM]
+        PY[Python]
+    end
+
+    subgraph L2["L2 · Keyring & lifecycle"]
+        direction LR
+        KS[Key versions &<br/>lifecycle states]
+        ROT[Rotation &<br/>header-only rewrap]
+        AUD[Signed key chain &<br/>audit log]
+    end
+
+    subgraph L1["L1 · Envelope"]
+        direction LR
+        SEAL["seal / open<br/>(one-shot & streaming)"]
+        FMT[Native & COSE<br/>wire formats]
+    end
+
+    subgraph L0["L0 · Primitives"]
+        direction LR
+        REG[Algorithm registry]
+        BE["One backend per build:<br/>RustCrypto · libcrux · aws-lc-rs"]
+    end
+
+    subgraph ROOT["Root of trust"]
+        direction LR
+        VAULT[HashiCorp Vault]
+        KMS[AWS KMS]
+        HSM[PKCS#11 HSM]
+    end
+
+    STORE[("Object store / disk<br/>headers + payloads")]
+
+    APPS --> L3
+    APPS -. embed the library .-> L2
+    L3 --> L2
+    L2 --> L1
+    L1 --> L0
+    L2 -- wrap tenant keys --> ROOT
+    L1 -- read / write --> STORE
+```
+
 L0 has to cover **every** primitive the upper layers use, or the layering rule can't hold. `header_mac` needs HMAC (`Mac`), key fingerprints and signature digests need a hash (`Hash`), and sealing needs randomness (`Rng`). HPKE itself (the RFC 9180 key schedule) is implemented once in L1 over the L0 traits and tested against published HPKE vectors; it is a composition, not a primitive.
 
 **Dependency rules:**

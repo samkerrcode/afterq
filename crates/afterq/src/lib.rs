@@ -2,12 +2,12 @@
 //!
 //! Post-quantum envelope encryption with key lifecycle management.
 //!
-//! > **Experimental, unaudited.** AfterQ is an R&D project in early development and
-//! > nothing here has had a security review. Don't use it to protect real data. The wire
-//! > format (`PQE1`, `docs/SPEC.md`) has fixed bytes since 0.1.0, but its cryptographic
-//! > assurance is provisional until its transcript has been reviewed independently
-//! > (decisions D1.3–D1.5, D2.5): a fix would come as a new format (`PQE2`), and a later 0.x
-//! > release may not open files written by this one.
+//! > **Experimental, unaudited.** AfterQ is an R&D project in early development and has
+//! > not undergone an independent expert security review or audit. Don't use it to protect
+//! > real data. The wire format (`PQE1`, `docs/SPEC.md`) has fixed bytes since 0.1.0, but
+//! > its cryptographic assurance is provisional until its transcript has been reviewed
+//! > independently (decisions D1.3–D1.5, D2.5): a fix would come as a new format (`PQE2`),
+//! > and a later 0.x release may not open files written by this one.
 //!
 //! ## Status: Phase 2
 //!

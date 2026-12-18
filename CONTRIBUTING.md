@@ -87,6 +87,14 @@ when every CI job passes. A pull request that changes only Markdown files (other
 `docs/SPEC.md`) skips the build jobs, and CI result passes without them. `just` recipes in
 the `justfile` are optional shortcuts for the same commands.
 
+## Working with AI agents
+
+Most of AfterQ's code is written and reviewed with frontier AI models, and contributors are
+encouraged to work the same way: [AGENTS.md](AGENTS.md) gives an agent the project's rules
+and commands. You remain responsible for what you submit, and the pull request template asks
+which models or tools you used. An AI review is not an expert review: it does not stand in
+for the sign-offs tracked as `expert-review` issues, such as gate G1b.
+
 ## Rules for code
 
 The full list is in [AGENTS.md](AGENTS.md). The ones most often relevant:

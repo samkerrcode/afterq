@@ -166,7 +166,9 @@ commits, pushes, tags or publishes.
    under `[Unreleased]` after preparing, `prepare` stops and says to move them into
    `[X.Y.Z]` or tag a commit from before they landed.
 
-   By hand: check that the README's status text (roadmap line, phase badge) still matches.
+   By hand: update the README's release status, the Status column of the release table
+   under Roadmap (the new version becomes "Current release", the one before it "Released"),
+   and check that the status line above that table still matches.
    ROADMAP.md is updated by hand too, and only for what has actually happened.
 3. **Check** locally:
 

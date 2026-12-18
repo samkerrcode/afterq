@@ -71,6 +71,16 @@ Everything here is **experimental and unaudited**.
   "unstable". A released ID is always recognized; whether a build still opens it depends on
   the migration rule, the backend and the caller's policy. No byte, vector or registry entry
   changed. ([#41](https://github.com/samkerrcode/afterq/issues/41))
+- The README leads with what works today: a quick start whose Rust example is a complete
+  program, a table of current capabilities, one section for security limits and
+  compatibility, and a release roadmap that names 0.2.0's API consolidation. Rotation by
+  rewrap is described as planned (Phase 4); it is to read no payload bytes only when headers
+  are stored apart from payloads, and a compromised key still needs a re-seal. The envelope
+  explanation says that the payload key is derived from the data key, the header and the
+  context. The README and crate notices say "no independent expert security review or
+  audit" instead of "no security review", since the transcript has had an AI review (G1a).
+  The crate READMEs point to `afterq`'s API documentation, and the backend's lists its
+  algorithms. The full architecture diagram moved to DESIGN.md.
 
 ## [0.1.0] - 2026-12-12
 
