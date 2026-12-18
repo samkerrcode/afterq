@@ -246,9 +246,11 @@ jobs:
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
           ARGS: ${{ steps.pending.outputs.args }}
-        # ARGS is `-p crate` pairs from the repository's CRATES: split on purpose.
-        # shellcheck disable=SC2086
-        run: cargo publish --locked $ARGS
+        # ARGS is `-p crate` pairs from the repository's CRATES, split on spaces.
+        run: |
+          set -euo pipefail
+          read -ra args <<< "$ARGS"
+          cargo publish --locked "${args[@]}"
       # Says what this run did, step by step, so that a failure is never reported as
       # "nothing to publish" or blamed on the wrong step.
       - name: Summary

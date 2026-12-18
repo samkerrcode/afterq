@@ -331,7 +331,7 @@ jobs:
             'del(.changes, .release) | to_entries[] | select(.value.result != $want) | "\(.key): \(.value.result)"' \
             <<< "$NEEDS")
           if [ -n "$bad" ]; then
-            echo "::error::expected every check to be $want (docs_only=$docs_only), but: $(echo $bad)"
+            echo "::error::expected every check to be $want (docs_only=$docs_only), but: ${bad//$'\n'/; }"
             exit 1
           fi
           echo "CI result: every check $want (docs_only=$docs_only); release preflight $want_release"
