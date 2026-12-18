@@ -233,7 +233,9 @@ impl fmt::Display for Date {
 
 fn lines_of<'a>(file: &str, text: &'a str) -> Result<Vec<&'a str>, String> {
     if text.contains('\r') {
-        return Err(format!("{file}: has CR line endings; expected LF"));
+        return Err(format!(
+            "{file}: has CR line endings; expected LF, as .gitattributes sets (check it out again)"
+        ));
     }
     Ok(text.split('\n').collect())
 }
