@@ -8,8 +8,12 @@
 #   changes   decides whether the change is docs-only (see the job)
 #   lint, test, msrv, kat, fuzz, backends, deny
 #             the checks; all skipped for a docs-only change, otherwise all run
+#   release   release preflight (`cargo xtask release check X.Y.Z`), only on a pull request
+#             from a `release/X.Y.Z` branch, docs-only or not: it reads CHANGELOG.md and
+#             README.md. The release workflow runs the same check on the tag.
 #   result    "CI result", the only check the main-branch ruleset requires. It passes only
-#             if every check passed, or every check was skipped for a docs-only change.
+#             if every check passed, or every check was skipped for a docs-only change, and
+#             the release preflight passed on a release PR and was skipped otherwise.
 #             A new job must be added to its `needs:`.
 
 name: CI
@@ -40,9 +44,10 @@ env:
 
 jobs:
   # Sets `docs_only` to `true` only on positive proof that every changed file is Markdown
-  # other than docs/SPEC.md (no code reads any other Markdown file; SPEC.md holds the
-  # generated hexdump that `cargo test` checks). Anything else, or anything it can't
-  # determine, gives `false` and every check runs:
+  # other than docs/SPEC.md (no test reads any other Markdown file; SPEC.md holds the
+  # generated hexdump that `cargo test` checks). CHANGELOG.md and README.md are read only by
+  # the release preflight, which runs on a release PR whether or not it is docs-only.
+  # Anything else, or anything it can't determine, gives `false` and every check runs:
   #   pull_request         the PR's merge commit against its first parent (the base branch),
   #                        which is exactly what merging would change
   #   push to a branch     `before` against the pushed commit
@@ -56,6 +61,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       docs_only: ${{ steps.classify.outputs.docs_only }}
+      release_version: ${{ steps.release.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/'))
@@ -114,6 +120,27 @@ jobs:
           fi
           echo "docs_only=$result"
           echo "docs_only=$result" >> "$GITHUB_OUTPUT"
+      # `release/` branches are for release PRs (docs/RELEASING.md › Steps): a PR from one
+      # gets the release preflight for the version in its name. A misnamed one fails here
+      # rather than silently skipping the preflight.
+      - name: Release PR?
+        id: release
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          set -euo pipefail
+          version=""
+          if [ "$EVENT" = pull_request ] && [[ "$HEAD_REF" == release/* ]]; then
+            if [[ "$HEAD_REF" =~ ^release/([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+              version="${BASH_REMATCH[1]}"
+              echo "Release PR for $version: the release preflight runs."
+            else
+              echo "::error::release/ branches are for release PRs and are named release/X.Y.Z, not '$HEAD_REF'"
+              exit 1
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
   lint:
     name: lint (fmt, clippy, rustdoc)
@@ -242,14 +269,37 @@ jobs:
         with:
           command: check
 
+  # The release checks of docs/RELEASING.md, before the tag: versions, `=` pins, lockfile,
+  # CHANGELOG section and links, README, then a locked publish dry run and the packaged
+  # README and license files. `cargo --locked` so that running xtask cannot refresh a stale
+  # Cargo.lock before it is checked.
+  release:
+    # A fixed name: GitHub shows a skipped job's name unevaluated.
+    name: release preflight
+    needs: changes
+    if: needs.changes.outputs.release_version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: cargo xtask release check
+        env:
+          VERSION: ${{ needs.changes.outputs.release_version }}
+        run: cargo --locked xtask release check "$VERSION"
+
   # Fails closed: it passes only if `changes` succeeded with a `docs_only` of `true` or
-  # `false`, and then every other job was skipped (`true`) or succeeded (`false`). Any
-  # failure, cancellation, unexpected skip or missing output fails it. `needs` sees only
-  # direct dependencies, so a new job must be added here.
+  # `false`, and then every other job was skipped (`true`) or succeeded (`false`), except
+  # the release preflight, which must have succeeded on a release PR and been skipped
+  # otherwise. Any failure, cancellation, unexpected skip or missing output fails it.
+  # `needs` sees only direct dependencies, so a new job must be added here.
   result:
     name: CI result
     if: ${{ always() }}
-    needs: [changes, lint, test, msrv, kat, fuzz, backends, deny]
+    needs: [changes, lint, test, msrv, kat, fuzz, backends, deny, release]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -270,11 +320,18 @@ jobs:
             false) want=success ;;
             *) echo "::error::classify changes gave no valid docs_only ('$docs_only')"; exit 1 ;;
           esac
-          bad=$(jq -r --arg want "$want" \
-            'del(.changes) | to_entries[] | select(.value.result != $want) | "\(.key): \(.value.result)"' \
-            <<< "$NEEDS")
-          if [ -n "$bad" ]; then
-            echo "::error::expected every check to be $want (docs_only=$docs_only), but: $(echo $bad)"
+          release_version=$(jq -r '.changes.outputs.release_version // ""' <<< "$NEEDS")
+          release=$(jq -r '.release.result' <<< "$NEEDS")
+          if [ -n "$release_version" ]; then want_release=success; else want_release=skipped; fi
+          if [ "$release" != "$want_release" ]; then
+            echo "::error::expected the release preflight to be $want_release (release_version='$release_version'), but it is $release"
             exit 1
           fi
-          echo "CI result: every check $want (docs_only=$docs_only)"
+          bad=$(jq -r --arg want "$want" \
+            'del(.changes, .release) | to_entries[] | select(.value.result != $want) | "\(.key): \(.value.result)"' \
+            <<< "$NEEDS")
+          if [ -n "$bad" ]; then
+            echo "::error::expected every check to be $want (docs_only=$docs_only), but: ${bad//$'\n'/; }"
+            exit 1
+          fi
+          echo "CI result: every check $want (docs_only=$docs_only); release preflight $want_release"

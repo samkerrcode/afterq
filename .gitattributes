@@ -3,3 +3,9 @@
 tests/vectors/** -text linguist-vendored
 # SPEC.md holds a block generated from the golden vectors and compared by `cargo test`.
 docs/SPEC.md text eol=lf
+# Parsed and rewritten line by line by `cargo xtask release prepare` and `release check`
+# (xtask/src/release.rs), which refuse CR line endings rather than guess.
+Cargo.toml text eol=lf
+Cargo.lock text eol=lf
+CHANGELOG.md text eol=lf
+README.md text eol=lf
