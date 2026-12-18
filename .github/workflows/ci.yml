@@ -46,8 +46,8 @@ jobs:
   # Sets `docs_only` to `true` only on positive proof that every changed file is Markdown
   # other than docs/SPEC.md (no test reads any other Markdown file; SPEC.md holds the
   # generated hexdump that `cargo test` checks). CHANGELOG.md and README.md are read only by
-  # the release preflight, which runs on a release PR whether or not it is docs-only. Anything else, or anything it can't
-  # determine, gives `false` and every check runs:
+  # the release preflight, which runs on a release PR whether or not it is docs-only.
+  # Anything else, or anything it can't determine, gives `false` and every check runs:
   #   pull_request         the PR's merge commit against its first parent (the base branch),
   #                        which is exactly what merging would change
   #   push to a branch     `before` against the pushed commit

@@ -22,7 +22,9 @@ Every other package (`afterq-kat`, `afterq-examples`, `xtask`) has `publish = fa
 ## Compatibility rules
 
 These apply to every release from 0.1.0 on. A **Breaking** entry in the CHANGELOG is a
-bullet that starts with `**Breaking:**`, under Changed or Removed. The reasons are in
+bullet that starts with `**Breaking:**`, under Changed or Removed. Write it exactly so: the
+release commands refuse near misses such as `**Breaking**:` or `**BREAKING:**` rather than
+guess. The reasons are in
 [ROADMAP.md › Stability promises](../ROADMAP.md#stability-promises-for-embedding).
 
 | Change since the last release | Version bump | CHANGELOG |
@@ -126,18 +128,24 @@ commits, pushes, tags or publishes.
    changes:
 
    ```sh
-   git switch main && git pull --ff-only && git switch -c release/X.Y.Z
-   cargo xtask release prepare X.Y.Z --dry-run   # validates and reports; writes nothing
-   cargo xtask release prepare X.Y.Z             # --date YYYY-MM-DD sets the date (default: today, UTC)
+   git switch main && git pull --ff-only && git fetch --tags && git switch -c release/X.Y.Z
+   cargo --locked xtask release prepare X.Y.Z --dry-run   # validates and reports; writes nothing
+   cargo --locked xtask release prepare X.Y.Z             # --date YYYY-MM-DD sets the date (default: today, UTC)
    git diff
    ```
+
+   Run xtask through `cargo --locked`: a plain `cargo xtask` lets cargo refresh a stale
+   `Cargo.lock` while it builds xtask, before `prepare` (even `--dry-run`) or `check` runs.
+   `git fetch --tags` matters because `prepare` checks the tag against local tags only.
 
    `prepare` changes only the release metadata:
 
    - `Cargo.toml`: `version` in `[workspace.package]` and the `=X.Y.Z` pins of the internal
      crates in `[workspace.dependencies]`. Other pins (such as `x-wing`'s) are untouched.
-   - `Cargo.lock`: the workspace packages' versions, through `cargo update --workspace`. It
-     checks that no other dependency changed.
+   - `Cargo.lock`: the workspace packages' versions, through `cargo update --workspace`.
+     `prepare` computes the expected lockfile first (the input with only those version lines
+     changed) and afterwards requires cargo's result to match it byte for byte, so no
+     dependency or other entry can change unnoticed.
    - `CHANGELOG.md`: the `[Unreleased]` notes move, verbatim, under `## [X.Y.Z] - <date>`;
      `[Unreleased]` stays, empty; the links at the bottom compare `vX.Y.Z...HEAD` and
      `vLAST...vX.Y.Z`. It never writes or rewrites notes.
@@ -146,10 +154,17 @@ commits, pushes, tags or publishes.
 
    It refuses, before writing anything: a version that is not the next patch, minor or major
    version after the last release (so a duplicate, an older version or a typo), a tag that
-   exists already, a patch release whose notes declare a `**Breaking:**` change, empty
-   `[Unreleased]` notes, uncommitted changes to those four files, and any layout of them it
-   doesn't expect. Running it again on a prepared tree changes nothing. It enforces
+   exists already, a patch release whose notes declare a `**Breaking:**` change, a near-miss
+   spelling of one, empty `[Unreleased]` notes, a `Cargo.lock` that is not at the current
+   version, uncommitted changes to those four files, and any layout of them it doesn't
+   expect. Only `cargo update --workspace` runs after the writes; if it fails, or its
+   `Cargo.lock` differs from the expected one, all four files are restored. It enforces
    *declared* breaking changes only; the compatibility review in step 1 is still needed.
+
+   `prepare` transforms; `release check` validates. Running `prepare` again on a prepared
+   tree changes nothing and says so, but that is not a check of the release. If notes land
+   under `[Unreleased]` after preparing, `prepare` stops and says to move them into
+   `[X.Y.Z]` or tag a commit from before they landed.
 
    By hand: check that the README's status text (roadmap line, phase badge) still matches.
    ROADMAP.md is updated by hand too, and only for what has actually happened.
@@ -256,14 +271,27 @@ wait and `main` holds changes that aren't ready to release (or that need a minor
 1. Branch from the affected release's tag: `git switch -c hotfix/X.Y.Z+1 vX.Y.Z`.
 2. Apply only the fix there (cherry-pick it from `main`, or make it on the branch and then on
    `main`) with its notes under `[Unreleased]`, then run
-   `cargo xtask release prepare X.Y.Z+1` on the branch.
+   `cargo --locked xtask release prepare X.Y.Z+1` on the branch.
 3. Check as in [Steps](#steps) 3. CI runs the release preflight only on `release/` PRs, so
    run `cargo --locked xtask release check X.Y.Z+1` yourself; the tag run repeats it. Push
    the hotfix branch, then tag its last commit and push the tag as in step 5 (from the
    hotfix branch instead of `main`). The workflow accepts a tag on a pushed `hotfix/`
    branch; finish with steps 6 to 8. The compatibility rules apply unchanged: a patch
    release never breaks a caller.
-4. Merge the CHANGELOG entry back to `main` so its history stays complete.
+4. Bring the release back to `main` through a PR, so that `main` records X.Y.Z+1 as the
+   last release. Merging only the CHANGELOG entry is not enough: `prepare` requires the
+   workspace version, the newest CHANGELOG section and the README's demo download to agree,
+   and refuses otherwise. On a branch from `main`, `git merge hotfix/X.Y.Z+1` and resolve
+   conflicts so that:
+   - `Cargo.toml` has the hotfix's version and `=` pins, and `Cargo.lock` has `main`'s
+     dependencies with the workspace packages at X.Y.Z+1 (take `main`'s `Cargo.lock`, then
+     `cargo update --workspace`);
+   - `README.md`'s demo download names X.Y.Z+1;
+   - `CHANGELOG.md` has the `[X.Y.Z+1]` section and its link under `main`'s `[Unreleased]`,
+     whose notes stay, minus the fix's own note if the fix also landed on `main`.
+
+   Then `cargo test -p xtask` passes, and `cargo --locked xtask release prepare <next>
+   --dry-run` accepts the next version.
 
 Only the latest minor series gets patch releases while the project is `0.x`
 ([SECURITY.md › Supported versions](../SECURITY.md#supported-versions)).
@@ -279,6 +307,10 @@ Only the latest minor series gets patch releases while the project is `0.x`
   the index answers 404 for a whole crate, investigate before anything else: every crate
   has existed since 0.1.0. A crate's first version is published by hand, since crates.io
   Trusted Publishing is configured per existing crate.
+- **The publish job gets no crates.io token** (the summary says "No crates.io token"):
+  nothing was published. Check each crate's Trusted Publishing configuration
+  ([One-time setup](#one-time-setup), step 3: repository, `release.yml`, environment
+  `release`) and re-run the failed jobs.
 - **Publishing fails part-way:** the crates already published can't be taken back. Fix the
   cause (often a crates.io outage or the Trusted Publishing setup) and re-run the failed
   jobs: the publish job skips the crates already on crates.io. If the fix needs a code

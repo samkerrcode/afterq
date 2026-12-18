@@ -553,6 +553,45 @@ fn declares_breaking(body: &[&str]) -> bool {
     })
 }
 
+/// Bullets that look like a breaking-change declaration but are not in the documented form
+/// (`**Breaking**:`, `**BREAKING:**`, `Breaking:` …). Refused rather than guessed at, so that a
+/// near miss cannot slip into a patch release.
+fn breaking_near_misses<'a>(body: &[&'a str]) -> Vec<&'a str> {
+    body.iter()
+        .copied()
+        .filter(|line| {
+            let Some(text) = line
+                .trim_start()
+                .strip_prefix("- ")
+                .or_else(|| line.trim_start().strip_prefix("* "))
+            else {
+                return false;
+            };
+            let markup = |c: char| c == '*' || c == '_' || c.is_whitespace();
+            let lower = text.to_lowercase();
+            let looks_like = lower
+                .trim_start_matches(markup)
+                .strip_prefix("breaking")
+                .is_some_and(|rest| rest.trim_start_matches(markup).starts_with(':'));
+            looks_like && !text.starts_with("**Breaking:**")
+        })
+        .collect()
+}
+
+fn near_miss_problem(section: &str, near_misses: &[&str]) -> Option<String> {
+    (!near_misses.is_empty()).then(|| {
+        format!(
+            "{FILE_CHANGELOG}: [{section}] has bullets that look like breaking-change declarations \
+             but are not written `**Breaking:**` (docs/RELEASING.md › Compatibility rules): {}",
+            near_misses
+                .iter()
+                .map(|line| format!("'{}'", line.trim()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    })
+}
+
 fn compare_url(repository: &str, from: &str, to: &str) -> String {
     format!("{repository}/compare/{from}...{to}")
 }
@@ -625,7 +664,7 @@ fn check_changelog(changelog: &Changelog<'_>, repository: &str, target: Version)
     if release.version != target {
         return vec![format!(
             "{FILE_CHANGELOG}: the newest section is [{}], not [{target}] \
-             (run `cargo xtask release prepare {target}`)",
+             (run `cargo --locked xtask release prepare {target}`)",
             release.version
         )];
     }
@@ -639,6 +678,10 @@ fn check_changelog(changelog: &Changelog<'_>, repository: &str, target: Version)
     if !has_notes(body) {
         problems.push(format!("{FILE_CHANGELOG}: [{target}] has no notes"));
     }
+    problems.extend(near_miss_problem(
+        &target.to_string(),
+        &breaking_near_misses(body),
+    ));
     let expected_unreleased = compare_url(repository, &format!("v{target}"), "HEAD");
     let mut expected_links = vec![("Unreleased".to_owned(), expected_unreleased)];
     match changelog.releases.get(1) {
@@ -795,7 +838,7 @@ struct LockPackage<'a> {
 
 /// The `[[package]]` entries of a `Cargo.lock`, and the text before the first one.
 fn parse_lock(text: &str) -> Result<(&str, Vec<LockPackage<'_>>), String> {
-    let mut blocks = text.split("\n[[package]]\n");
+    let mut blocks = text.split(LOCK_PACKAGE);
     let header = blocks.next().unwrap_or("");
     let mut packages = Vec::new();
     for block in blocks {
@@ -818,45 +861,85 @@ fn workspace_entries<'p, 'a>(packages: &'p [LockPackage<'a>]) -> Vec<&'p LockPac
     packages.iter().filter(|p| p.source.is_none()).collect()
 }
 
-/// After `cargo update --workspace`: the workspace packages are the same and all at `target`,
-/// and every other entry (registry crates, with their versions and checksums) is unchanged.
-fn verify_lock_refresh(before: &str, after: &str, target: Version) -> Result<(), String> {
-    let (header_before, packages_before) = parse_lock(before)?;
-    let (header_after, packages_after) = parse_lock(after)?;
-    if header_before != header_after {
-        return Err("Cargo.lock: the header changed".into());
+const LOCK_PACKAGE: &str = "\n[[package]]\n";
+
+/// `Cargo.lock` with the version of every workspace entry set from `current` to `target`
+/// and every other byte unchanged: exactly what `cargo update --workspace` must produce
+/// after the version bump. An error if a workspace entry is not at `current` (a stale
+/// lockfile) or the layout is unexpected.
+fn bump_lock(text: &str, current: Version, target: Version) -> Result<String, String> {
+    let (_, packages) = parse_lock(text)?;
+    if workspace_entries(&packages).is_empty() {
+        return Err("Cargo.lock: no workspace packages".into());
     }
-    let external = |packages: &[LockPackage<'_>]| -> Vec<String> {
-        packages
-            .iter()
-            .filter(|p| p.source.is_some())
-            .map(|p| p.text.clone())
-            .collect()
-    };
-    if external(&packages_before) != external(&packages_after) {
-        let changed: Vec<String> = packages_after
-            .iter()
-            .filter(|p| p.source.is_some() && !packages_before.contains(p))
-            .map(|p| format!("{} {}", p.name, p.version))
-            .collect();
+    let stale: Vec<String> = workspace_entries(&packages)
+        .iter()
+        .filter(|p| p.version != current.to_string())
+        .map(|p| format!("{} {}", p.name, p.version))
+        .collect();
+    if !stale.is_empty() {
         return Err(format!(
-            "Cargo.lock: dependencies other than the workspace packages changed ({})",
-            changed.join(", ")
+            "Cargo.lock: workspace entries are not at {current} ({}): it is out of date. Run \
+             xtask through `cargo --locked xtask`, restore Cargo.lock and try again",
+            stale.join(", ")
         ));
     }
-    let names = |packages: &[LockPackage<'_>]| -> Vec<String> {
-        workspace_entries(packages)
-            .iter()
-            .map(|p| p.name.to_owned())
-            .collect()
-    };
-    if names(&packages_before) != names(&packages_after) {
-        return Err("Cargo.lock: the set of workspace packages changed".into());
+    let blocks: Vec<String> = text
+        .split(LOCK_PACKAGE)
+        .enumerate()
+        .map(|(i, block)| {
+            let workspace = i > 0 && !block.split('\n').any(|l| key_value(l, "source").is_some());
+            if workspace {
+                replace_once(
+                    "Cargo.lock",
+                    block,
+                    &format!("\nversion = \"{current}\"\n"),
+                    &format!("\nversion = \"{target}\"\n"),
+                )
+            } else {
+                Ok(block.to_owned())
+            }
+        })
+        .collect::<Result<_, String>>()?;
+    Ok(blocks.join(LOCK_PACKAGE))
+}
+
+/// After `cargo update --workspace`: `after` must equal the planned lockfile byte for byte.
+/// Otherwise, says which entries differ.
+fn verify_lock_refresh(expected: &str, after: &str) -> Result<(), String> {
+    if expected == after {
+        return Ok(());
     }
-    check_lock(after, None, target)
-        .into_iter()
-        .next()
-        .map_or(Ok(()), Err)
+    let (header_expected, expected) = parse_lock(expected)?;
+    let (header_after, after) = parse_lock(after)?;
+    let mut differences = Vec::new();
+    if header_expected != header_after {
+        differences.push("the header".to_owned());
+    }
+    let same = |a: &LockPackage<'_>, b: &LockPackage<'_>| {
+        a.name == b.name && a.version == b.version && a.source == b.source
+    };
+    for package in &after {
+        match expected.iter().find(|p| same(p, package)) {
+            None => differences.push(format!("{} {} added", package.name, package.version)),
+            Some(p) if p.text != package.text => {
+                differences.push(format!("{} {} changed", package.name, package.version));
+            }
+            Some(_) => {}
+        }
+    }
+    for package in &expected {
+        if !after.iter().any(|p| same(p, package)) {
+            differences.push(format!("{} {} removed", package.name, package.version));
+        }
+    }
+    if differences.is_empty() {
+        differences.push("spacing or line endings".to_owned());
+    }
+    Err(format!(
+        "Cargo.lock: `cargo update --workspace` changed more than the workspace versions: {}",
+        differences.join(", ")
+    ))
 }
 
 /// Every workspace entry of `Cargo.lock` is at `target` and, if given, the entries are
@@ -925,19 +1008,31 @@ enum Plan {
         manifest: String,
         changelog: String,
         readme: String,
+        /// What `cargo update --workspace` must turn `Cargo.lock` into.
+        lock: String,
         summary: Vec<String>,
     },
 }
 
-/// Validates everything and computes the new `Cargo.toml`, `CHANGELOG.md` and `README.md`.
-/// Pure: an error here means nothing has been written.
-fn plan(
-    manifest_text: &str,
-    changelog_text: &str,
-    readme_text: &str,
-    target: Version,
-    date: Date,
-) -> Result<Plan, String> {
+/// The release files, as read.
+struct Files<'a> {
+    manifest: &'a str,
+    changelog: &'a str,
+    readme: &'a str,
+    lock: &'a str,
+}
+
+/// Validates the inputs and computes every release file's new text, including the exact
+/// `Cargo.lock` that `cargo update --workspace` must produce. Pure: an error here means
+/// nothing has been written. `prepare` only transforms; `release check` is what validates a
+/// release, so `AlreadyPrepared` says nothing about readiness.
+fn plan(files: &Files<'_>, target: Version, date: Date) -> Result<Plan, String> {
+    let Files {
+        manifest: manifest_text,
+        changelog: changelog_text,
+        readme: readme_text,
+        lock: lock_text,
+    } = *files;
     let manifest = Manifest::parse(manifest_text)?;
     let changelog = Changelog::parse(changelog_text)?;
     let current = manifest.version;
@@ -951,6 +1046,18 @@ fn plan(
     {
         return Ok(Plan::AlreadyPrepared);
     }
+    let successors = current.successors();
+    let [patch, minor, major] = successors;
+    if current == target && newest.version == target {
+        return Err(format!(
+            "{target} is already the workspace version and the newest CHANGELOG.md section, \
+             and [Unreleased] has notes. If {target} is released, prepare the next version \
+             instead: {patch} (patch), {minor} (minor) or {major} (major). If it is prepared \
+             but not tagged, the notes landed since: move them into [{target}] by hand if they \
+             belong to this release, or tag a commit from before they landed; then run \
+             `cargo --locked xtask release check {target}`"
+        ));
+    }
     if newest.version != current {
         return Err(format!(
             "Cargo.toml is at {current} but the newest CHANGELOG.md section is [{}]: the files \
@@ -960,9 +1067,7 @@ fn plan(
             RELEASE_FILES.join(" ")
         ));
     }
-    let successors = current.successors();
     if !successors.contains(&target) {
-        let [patch, minor, major] = successors;
         return Err(format!(
             "{target} is not the next release after {current}: expected {patch} (patch), \
              {minor} (minor) or {major} (major)"
@@ -983,18 +1088,26 @@ fn plan(
             successors[1]
         ));
     }
+    if let Some(problem) = near_miss_problem("Unreleased", &breaking_near_misses(notes)) {
+        return Err(problem);
+    }
 
     let repository = &manifest.repository;
     let new_manifest = manifest.bump(manifest_text, target)?;
     let new_changelog = finalize_changelog(&changelog, repository, target, date)?;
     let new_readme = update_readme(readme_text, repository, current, target)?;
+    let new_lock = bump_lock(lock_text, current, target)?;
     let summary = vec![
         format!(
             "Cargo.toml: workspace version {current} -> {target}; pins on {} ={current} -> \
              ={target}",
             manifest.pin_names()
         ),
-        format!("Cargo.lock: workspace packages {current} -> {target} (cargo update --workspace)"),
+        format!(
+            "Cargo.lock: {} workspace packages {current} -> {target} (cargo update --workspace, \
+             checked byte for byte)",
+            parse_lock(lock_text).map_or(0, |(_, p)| workspace_entries(&p).len())
+        ),
         format!(
             "CHANGELOG.md: [Unreleased] ({} lines) -> ## [{target}] - {date}; links \
              [Unreleased] and [{target}]",
@@ -1007,6 +1120,7 @@ fn plan(
         manifest: new_manifest,
         changelog: new_changelog,
         readme: new_readme,
+        lock: new_lock,
         summary,
     })
 }
@@ -1046,24 +1160,24 @@ fn prepare(target: Version, date: Date, dry_run: bool) -> Result<(), String> {
         originals[i].1.as_str()
     };
 
-    let plan = plan(
-        original("Cargo.toml"),
-        original(FILE_CHANGELOG),
-        original(FILE_README),
-        target,
-        date,
-    )?;
+    let files = Files {
+        manifest: original("Cargo.toml"),
+        changelog: original(FILE_CHANGELOG),
+        readme: original(FILE_README),
+        lock: original("Cargo.lock"),
+    };
     let Plan::Write {
         previous,
         manifest,
         changelog,
         readme,
+        lock,
         summary,
-    } = plan
+    } = plan(&files, target, date)?
     else {
         println!(
-            "Already prepared for {target}: nothing changed. Verify with \
-             `cargo --locked xtask release check {target}`."
+            "Already prepared for {target}: nothing changed. This does not check the release; \
+             `cargo --locked xtask release check {target}` does."
         );
         return Ok(());
     };
@@ -1129,7 +1243,7 @@ fn prepare(target: Version, date: Date, dry_run: bool) -> Result<(), String> {
             "refresh the workspace entries of Cargo.lock",
             cargo().args(["update", "--workspace"]),
         )?;
-        verify_lock_refresh(original("Cargo.lock"), &read(&path("Cargo.lock"))?, target)
+        verify_lock_refresh(&lock, &read(&path("Cargo.lock"))?)
     };
     apply().map_err(restore)?;
 
@@ -1212,7 +1326,7 @@ fn check_packages(
             .and_then(Json::as_array)
             .ok_or_else(invalid)?
         {
-            let internal = dependency.get("path").is_some();
+            let internal = matches!(dependency.get("path"), Some(Json::String(_)));
             let dev = dependency.get("kind").and_then(Json::as_str) == Some("dev");
             if !internal || dev {
                 continue;
@@ -1320,7 +1434,7 @@ fn check(target: Version) -> Result<(), String> {
                 "Cargo.toml",
                 &[format!(
                     "the workspace version is {}, not {target}: prepare the release first \
-                     (`cargo xtask release prepare {target}`)",
+                     (`cargo --locked xtask release prepare {target}`)",
                     manifest.version
                 )],
             );

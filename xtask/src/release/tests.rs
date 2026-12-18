@@ -151,6 +151,26 @@ fn d(text: &str) -> Date {
     Date::parse(text).unwrap()
 }
 
+/// `plan` on the given files, with a `Cargo.lock` whose workspace entries are at the
+/// manifest's version.
+fn plan_files(
+    manifest: &str,
+    changelog: &str,
+    readme: &str,
+    target: &str,
+    date: &str,
+) -> Result<Plan, String> {
+    let version = Manifest::parse(manifest).map_or("0.1.0".to_owned(), |m| m.version.to_string());
+    let lock = lock(&version, &version, "1.9.2");
+    let files = Files {
+        manifest,
+        changelog,
+        readme,
+        lock: &lock,
+    };
+    plan(&files, v(target), d(date))
+}
+
 /// `prepare`'s plan for `target` on the given files, as (manifest, changelog, readme).
 fn prepared(
     manifest: &str,
@@ -158,13 +178,18 @@ fn prepared(
     readme: &str,
     target: &str,
 ) -> Result<(String, String, String), String> {
-    match plan(manifest, changelog, readme, v(target), d("2026-12-20"))? {
+    match plan_files(manifest, changelog, readme, target, "2026-12-20")? {
         Plan::Write {
             manifest,
             changelog,
             readme,
+            lock: new_lock,
             ..
-        } => Ok((manifest, changelog, readme)),
+        } => {
+            // The lockfile plan changes only the workspace versions.
+            assert_eq!(new_lock, lock(target, target, "1.9.2"));
+            Ok((manifest, changelog, readme))
+        }
         Plan::AlreadyPrepared => Err("already prepared".into()),
     }
 }
@@ -257,7 +282,12 @@ fn patch_release_with_a_declared_breaking_change_is_refused() {
 
 #[test]
 fn only_the_next_patch_minor_or_major_version_is_accepted() {
-    for target in ["0.1.0", "0.0.9", "0.1.2", "0.1.10", "0.2.1", "2.0.0"] {
+    let error = prepare_fixture("0.1.0").unwrap_err();
+    assert!(
+        error.contains("prepare the next version instead: 0.1.1 (patch), 0.2.0 (minor) or 1.0.0"),
+        "{error}"
+    );
+    for target in ["0.0.9", "0.1.2", "0.1.10", "0.2.1", "2.0.0"] {
         let error = prepare_fixture(target).unwrap_err();
         assert!(
             error.contains("expected 0.1.1 (patch), 0.2.0 (minor) or 1.0.0 (major)"),
@@ -271,12 +301,16 @@ fn only_the_next_patch_minor_or_major_version_is_accepted() {
 fn preparing_again_changes_nothing() {
     let (manifest, changelog, readme) = prepare_fixture("0.1.1").unwrap();
     assert!(matches!(
-        plan(&manifest, &changelog, &readme, v("0.1.1"), d("2026-12-21")),
+        plan_files(&manifest, &changelog, &readme, "0.1.1", "2026-12-21"),
         Ok(Plan::AlreadyPrepared)
     ));
     // The next release needs notes of its own: no empty or duplicate section.
     let error = prepared(&manifest, &changelog, &readme, "0.1.2").unwrap_err();
     assert!(error.contains("[Unreleased] has no notes"), "{error}");
+    // Notes that land after preparing: say what to do with them.
+    let late = changelog.replace("## [Unreleased]\n", "## [Unreleased]\n\n- A late fix.\n");
+    let error = prepared(&manifest, &late, &readme, "0.1.1").unwrap_err();
+    assert!(error.contains("move them into [0.1.1]"), "{error}");
 }
 
 #[test]
@@ -372,17 +406,27 @@ fn bad_input_is_refused_before_anything_is_written() {
         ),
     ];
     for (case, manifest, changelog, readme) in cases {
-        let result = plan(&manifest, &changelog, &readme, v("0.1.1"), d("2026-12-20"));
+        let result = plan_files(&manifest, &changelog, &readme, "0.1.1", "2026-12-20");
         assert!(result.is_err(), "{case}: accepted");
     }
-    let early = plan(
+    let early = plan_files(
         MANIFEST_0_1_0,
         CHANGELOG_0_1_0,
         README_0_1_0,
-        v("0.1.1"),
-        d("2026-12-11"),
+        "0.1.1",
+        "2026-12-11",
     );
     assert!(early.unwrap_err().contains("before the 0.1.0 release"));
+    // A stale lockfile (workspace entries not at the manifest's version) is refused too.
+    let stale = lock("0.0.9", "0.1.0", "1.9.2");
+    let files = Files {
+        manifest: MANIFEST_0_1_0,
+        changelog: CHANGELOG_0_1_0,
+        readme: README_0_1_0,
+        lock: &stale,
+    };
+    let error = plan(&files, v("0.1.1"), d("2026-12-20")).unwrap_err();
+    assert!(error.contains("afterq-core 0.0.9"), "{error}");
 }
 
 #[test]
@@ -494,20 +538,115 @@ fn lock(core: &str, cli: &str, zeroize: &str) -> String {
 #[test]
 fn lock_refresh_changes_only_workspace_versions() {
     let before = lock("0.1.0", "0.1.0", "1.9.2");
-    assert_eq!(
-        verify_lock_refresh(&before, &lock("0.1.1", "0.1.1", "1.9.2"), v("0.1.1")),
-        Ok(())
+    let expected = bump_lock(&before, v("0.1.0"), v("0.1.1")).unwrap();
+    assert_eq!(expected, lock("0.1.1", "0.1.1", "1.9.2"));
+    assert_eq!(verify_lock_refresh(&expected, &expected), Ok(()));
+
+    let upgraded = verify_lock_refresh(&expected, &lock("0.1.1", "0.1.1", "1.9.3"));
+    let error = upgraded.unwrap_err();
+    assert!(error.contains("zeroize 1.9.3 added") && error.contains("zeroize 1.9.2 removed"));
+    let stale = verify_lock_refresh(&expected, &lock("0.1.1", "0.1.0", "1.9.2"));
+    assert!(stale.unwrap_err().contains("afterq-cli 0.1.0 added"));
+    let removed = expected.replace(
+        &expected[expected.find("\n[[package]]\nname = \"zeroize\"").unwrap()..],
+        "\n",
     );
-    let upgraded = verify_lock_refresh(&before, &lock("0.1.1", "0.1.1", "1.9.3"), v("0.1.1"));
-    assert!(upgraded.unwrap_err().contains("zeroize 1.9.3"));
-    let stale = verify_lock_refresh(&before, &lock("0.1.1", "0.1.0", "1.9.2"), v("0.1.1"));
-    assert!(stale.unwrap_err().contains("afterq-cli is at 0.1.0"));
+    assert!(
+        verify_lock_refresh(&expected, &removed)
+            .unwrap_err()
+            .contains("zeroize 1.9.2 removed")
+    );
+    let reordered_deps = expected.replace(" \"zeroize\",\n", " \"zeroize\",\n \"subtle\",\n");
+    assert!(
+        verify_lock_refresh(&expected, &reordered_deps)
+            .unwrap_err()
+            .contains("afterq-core 0.1.1 changed")
+    );
+    let spacing = expected.replace("version = 4", "version = 4\n");
+    assert!(verify_lock_refresh(&expected, &spacing).is_err());
 
     let members = ["afterq-cli".to_owned(), "afterq-core".to_owned()];
-    let current = lock("0.1.1", "0.1.1", "1.9.2");
-    assert!(check_lock(&current, Some(&members), v("0.1.1")).is_empty());
-    assert!(!check_lock(&current, Some(&members[..1]), v("0.1.1")).is_empty());
+    assert!(check_lock(&expected, Some(&members), v("0.1.1")).is_empty());
+    assert!(!check_lock(&expected, Some(&members[..1]), v("0.1.1")).is_empty());
     assert!(!check_lock(&before, Some(&members), v("0.1.1")).is_empty());
+}
+
+#[test]
+fn breaking_near_misses_are_refused() {
+    for near_miss in [
+        "- **Breaking**: the",
+        "- **BREAKING:** the",
+        "- **breaking:** the",
+        "* Breaking: the",
+        "- ** Breaking:** the",
+    ] {
+        let changelog = CHANGELOG_0_1_0.replace("- The `afterq` feature", near_miss);
+        for target in ["0.1.1", "0.2.0"] {
+            let error = prepared(MANIFEST_0_1_0, &changelog, README_0_1_0, target).unwrap_err();
+            assert!(
+                error.contains("not written `**Breaking:**`"),
+                "{near_miss}: {error}"
+            );
+        }
+        let released = CHANGELOG_0_1_1.replace("- The `afterq` feature", near_miss);
+        let problems = changelog_problems(&released, "0.1.1");
+        assert!(
+            problems.iter().any(|p| p.contains(near_miss.trim())),
+            "{problems:?}"
+        );
+    }
+    // Prose about breaking changes is not a declaration.
+    let prose = CHANGELOG_0_1_0.replace("- The `afterq` feature", "- Breaking nothing, the");
+    assert!(prepared(MANIFEST_0_1_0, &prose, README_0_1_0, "0.1.1").is_ok());
+}
+
+#[test]
+fn packaged_files_are_compared_with_the_repository() {
+    let dir = std::env::temp_dir().join(format!("afterq-xtask-package-{}", std::process::id()));
+    let unpacked = dir.join("afterq-core-0.1.1");
+    std::fs::create_dir_all(&unpacked).unwrap();
+    let readme = dir.join("README.md");
+    std::fs::write(&readme, "# afterq-core\n").unwrap();
+    let package = Package {
+        name: "afterq-core".into(),
+        manifest_dir: dir.clone(),
+        readme: Some(readme),
+    };
+    let problems = |files: &[(&str, &[u8])]| {
+        for name in ["README.md", "LICENSE-APACHE", "LICENSE-MIT"] {
+            let _ = std::fs::remove_file(unpacked.join(name));
+        }
+        for (name, bytes) in files {
+            std::fs::write(unpacked.join(name), bytes).unwrap();
+        }
+        let mut problems = Vec::new();
+        check_package_files(&package, &unpacked, &mut problems);
+        problems
+    };
+    let apache = std::fs::read(root().join("LICENSE-APACHE")).unwrap();
+    let mit = std::fs::read(root().join("LICENSE-MIT")).unwrap();
+    let good: [(&str, &[u8]); 3] = [
+        ("README.md", b"# afterq-core\n"),
+        ("LICENSE-APACHE", &apache),
+        ("LICENSE-MIT", &mit),
+    ];
+    assert_eq!(problems(&good), Vec::<String>::new());
+    let wrong_readme = problems(&[good[1], good[2], ("README.md", b"# other\n")]);
+    assert!(
+        wrong_readme[0].contains("packaged README.md differs"),
+        "{wrong_readme:?}"
+    );
+    let wrong_license = problems(&[good[0], good[1], ("LICENSE-MIT", b"MIT\n")]);
+    assert!(
+        wrong_license[0].contains("packaged LICENSE-MIT differs"),
+        "{wrong_license:?}"
+    );
+    let missing = problems(&[good[0], good[2]]);
+    assert!(
+        missing[0].contains("LICENSE-APACHE is not packaged"),
+        "{missing:?}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -546,7 +685,7 @@ fn dates() {
     assert_eq!(Date::from_days(20_801), d("2026-12-14"));
     assert_eq!(Date::from_days(47_540), d("2100-02-28"));
     assert_eq!(Date::from_days(47_541), d("2100-03-01"));
-    assert!(Date::today() >= d("2026-12-17"));
+    assert_eq!(Date::parse(&Date::today().to_string()), Ok(Date::today()));
     for bad in [
         "2026-1-01",
         "2026-13-01",
