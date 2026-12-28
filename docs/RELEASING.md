@@ -54,6 +54,14 @@ What the public API covers: every public item of the four crates, including `aft
 
 A breaking change to an exempt item still goes in the CHANGELOG, under Changed.
 
+**From 0.2.0** (decision R3, [#46](https://github.com/samkerrcode/afterq/issues/46)) the public
+API is what `afterq` exports, in the two public categories of
+[DESIGN.md › Public API surface](DESIGN.md#public-api-surface), plus `afterq-cli`'s commands and
+options. Items reached only through `afterq-core` or `afterq-backend-rustcrypto` are internal:
+changing them is not breaking and needs no CHANGELOG entry. Both exemptions above end, because
+`afterq::hpke` becomes crate-private and `test-support` is removed. The rules above still apply
+to a 0.1.x patch and to 0.2.0 itself, whose removals are all listed under **Breaking**.
+
 Before a release, answer these from `git diff vLAST..HEAD`:
 
 1. Do the committed golden vectors for every released format still pass, byte for byte
@@ -66,6 +74,28 @@ Before a release, answer these from `git diff vLAST..HEAD`:
    bytes, registry assignments and golden vectors are fixed, but it may be superseded by
    `PQE2`
    ([ROADMAP.md › G1](../ROADMAP.md#phase-1-gate-g1-before-the-first-golden-vector-is-committed)).
+
+### Compatibility checks in CI
+
+Decision R4 (2026-12-28), built in
+[#45](https://github.com/samkerrcode/afterq/issues/45). Until then, the questions above are
+answered by hand.
+
+- **Released artifacts.** Each released entry of `tests/vectors/pqe1/vectors.json` (a key, a
+  key-record reject or a vector) is compared with the SHA-256 recorded for its release, by
+  std-only code that does not use the generator. Entries may be added, never changed or
+  removed. The baseline is 0.1.0; the file is the same in 0.1.1.
+- **Public API.** `cargo-semver-checks`, at a pinned version and in CI only, compares with the
+  last release's tag. A trial of 0.52.0 on this repository (2026-12-28) set these constraints:
+  - Name the features (`--default-features --features std`). By default the tool turns on
+    nearly every feature, and `afterq` does not build with more than one backend.
+  - Check `afterq-core` as well as `afterq`. A variant added to `Status` in `afterq-core` was
+    not reported for `afterq`, which re-exports it; checking `afterq-core` reported it. A
+    finding there counts only if `afterq` exports the item.
+  - Don't use `--release-type major` to let intended breaks through: it skips every check.
+    Run it as for a patch and compare the findings with the committed list of accepted
+    breaks. An accepted break also has a **Breaking** entry; the list is emptied after each
+    release.
 
 ## How a release runs
 
