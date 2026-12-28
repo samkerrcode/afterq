@@ -54,7 +54,8 @@ What the public API covers: every public item of the four crates, including `aft
   0.2.0 ([#24](https://github.com/samkerrcode/afterq/issues/24)). Its HPKE internals were
   removed in 0.1.1 under this exemption.
 
-A breaking change to an exempt item still goes in the CHANGELOG, under Changed.
+A breaking change to an exempt item still goes in the CHANGELOG, under Changed or Removed. It
+carries no `**Breaking:**` marker if it ships in a patch, where the marker is refused.
 
 **From 0.2.0** (decision R3, [#46](https://github.com/samkerrcode/afterq/issues/46)) the public
 API is what `afterq` exports, in the two public categories of
@@ -62,13 +63,15 @@ API is what `afterq` exports, in the two public categories of
 options. Items reached only through `afterq-core` or `afterq-backend-rustcrypto` are internal:
 changing them is not breaking and needs no CHANGELOG entry. Both exemptions above end, because
 `afterq::hpke` becomes crate-private and `test-support` is removed. The rules above still apply
-to a 0.1.x patch and to 0.2.0 itself, whose removals are all listed under **Breaking**.
+to a 0.1.x patch and to 0.2.0 itself. As a one-time transition, 0.2.0 marks every removal
+`**Breaking:**`, including the two exempt items, because callers may still have to act.
 
 Before a release, answer these from `git diff vLAST..HEAD`:
 
 1. Do the committed golden vectors for every released format still pass, byte for byte
-   (`cargo xtask vectors --check`), with no file in `tests/vectors/pqe1/` edited or deleted?
-   If a vector had to change, stop: that is a format change and needs a new magic.
+   (`cargo xtask vectors --check`), with every released key, key-record reject and vector
+   still present and unchanged? The generator may add entries. If a released entry had to
+   change, stop: that is a format change and needs a new magic.
 2. Does anything under **Breaking** exist? Then the release is a minor bump, never a patch.
 3. Is every public item that was removed or changed listed, with its replacement?
 4. Do the README and crate docs still describe the format's status correctly? Until G1b
@@ -81,23 +84,64 @@ Before a release, answer these from `git diff vLAST..HEAD`:
 
 Decision R4 (2026-12-28), built in
 [#45](https://github.com/samkerrcode/afterq/issues/45). Until then, the questions above are
-answered by hand.
+answered by hand. These checks don't see changed behavior or defaults, or changes to the CLI,
+so the review of the diff stays.
 
-- **Released artifacts.** Each released entry of `tests/vectors/pqe1/vectors.json` (a key, a
-  key-record reject or a vector) is compared with the SHA-256 recorded for its release, by
-  std-only code that does not use the generator. Entries may be added, never changed or
-  removed. The baseline is 0.1.0; the file is the same in 0.1.1.
-- **Public API.** `cargo-semver-checks`, at a pinned version and in CI only, compares with the
-  last release's tag. A trial of 0.52.0 on this repository (2026-12-28) set these constraints:
-  - Name the features (`--default-features --features std`). By default the tool turns on
-    nearly every feature, and `afterq` does not build with more than one backend.
-  - Check `afterq-core` as well as `afterq`. A variant added to `Status` in `afterq-core` was
-    not reported for `afterq`, which re-exports it; checking `afterq-core` reported it. A
-    finding there counts only if `afterq` exports the item.
-  - Don't use `--release-type major` to let intended breaks through: it skips every check.
-    Run it as for a patch and compare the findings with the committed list of accepted
-    breaks. An accepted break also has a **Breaking** entry; the list is emptied after each
-    release.
+**Released artifacts.** Std-only code that does not use the generator compares each released
+entry of `tests/vectors/pqe1/vectors.json` with a committed baseline.
+
+- An entry is identified by format, collection (`keys`, `key_rejects` or `vectors`) and
+  `name`. A duplicate name fails.
+- The SHA-256 covers the entry's exact bytes in the file, from its opening to its closing
+  brace, without the comma that follows. Reformatting a released entry therefore fails.
+- A changed or missing entry fails. A new entry is allowed, and joins the baseline when the
+  release that first ships it is prepared. Baseline records are only ever added.
+- **The baseline is checked against the release tags.** CI reads the vector file at each
+  released tag and requires the baseline to match it, so changing an entry and its hash in one
+  PR still fails. The tag ruleset keeps a tag from being moved. `cargo test` checks the
+  baseline alone, so it works without tags.
+- Outside the entries, `format` must stay `PQE1`. The descriptive fields (`spec`, `status`,
+  `status_note`, `source`, `fields`) may be corrected.
+- The first baseline is 0.1.0. The file is the same in 0.1.1.
+
+**Public API.** `cargo-semver-checks`, at a pinned version and in CI only, runs three times:
+
+| Crate | Features | Protects |
+|---|---|---|
+| `afterq` | `--default-features` | The default `no_std` API |
+| `afterq` | `--default-features --features std` | The API with `afterq::io` |
+| `afterq-core` | `--default-features` (`alloc`) | The items `afterq` re-exports |
+
+A trial of 0.52.0 on this repository (2026-12-28) showed why each part is needed:
+
+- Left to itself, the tool turns on nearly every feature, and `afterq` does not build with
+  more than one backend.
+- A function that became `std`-only passed the `std` run and failed the default one.
+- A variant added to `Status` in `afterq-core` passed the `afterq` run and failed the
+  `afterq-core` one.
+- `--release-type major` skips every check, so it can't be used to let intended breaks
+  through. The tool always runs as for a patch.
+
+**Every finding fails until it is listed.** A committed list holds two kinds of record, each for
+one exact finding: the baseline release, the release it is for, the crate, the item and the lint.
+
+- An **accepted break** also names its **Breaking** entry in the CHANGELOG.
+- An **internal change** is a finding in `afterq-core` on something `afterq` does not export
+  ([DESIGN.md › Public API surface](DESIGN.md#public-api-surface)), with the reason. A person
+  makes that call; the check does not guess.
+
+A record for the current baseline that matches no finding fails as stale. Records for older
+baselines have no effect, so nothing has to be cleared at release time.
+
+**Which release is the baseline.** The workspace version `V` decides:
+
+| Situation | Baseline |
+|---|---|
+| Tag `vV` exists and is not the commit being checked: a normal PR, `main`, or work on a hotfix branch | `vV` |
+| `vV` does not exist yet, or is the commit being checked: a release PR, or the tag run | The release before `V` in CHANGELOG.md |
+
+A release is thus never compared with itself. The CI checkout is shallow, so the job fetches the
+tags it needs, and fails if one is missing.
 
 ## How a release runs
 
