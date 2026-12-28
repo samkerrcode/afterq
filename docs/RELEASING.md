@@ -1,7 +1,9 @@
 # Releasing
 
-How to publish the Rust crates. Bindings (PyPI, npm, C) get their own sections when they
-exist (Phase 7); their naming and version rules are in [ROADMAP.md › MVP](../ROADMAP.md#mvp-afterq-01-after-phase-2-only-when-the-maintainer-asks).
+How to publish the Rust crates. Bindings (PyPI in Phase 7A, npm and C in Phase 7B) get their
+own sections when they exist. The Python package will have its own workflow and `py-vX.Y.Z`
+tags, which don't match the `vX.Y.Z` tags that release the crates. The bindings' naming and
+version rules are in [ROADMAP.md › MVP](../ROADMAP.md#mvp-afterq-01-after-phase-2-only-when-the-maintainer-asks).
 
 Nothing is published without the maintainer's explicit go-ahead: a maintainer pushes the
 tag and approves the publish job. A published version can never be deleted or re-used, only
