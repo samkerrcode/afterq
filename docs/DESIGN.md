@@ -309,6 +309,29 @@ These are two different properties and the design treats them separately.
 - **Freshness:** "this is the *current* header for that object". Cryptography inside the file can't provide it: an old header was valid once and still verifies. A conditional write prevents a lost update but doesn't detect a restored old header. Detecting rollback needs the expected generation (or header digest) to come from state the storage adversary can't roll back, such as the application's own database.
 - **Position (open question 23):** L1 does not provide rollback protection, and the README says so. L2 offers it as an option: a small manifest trait through which the embedder stores and supplies the expected header digest per object. Without it, the documented consequence is that an adversary who controls storage can restore an old header, which matters most after a recipient has been removed. Tests when the manifest is used: restoring an old header after rotation fails; restoring a log together with its old checkpoint is detected when the expected checkpoint is supplied.
 
+## L3: Adapters
+
+### Python
+
+Decisions D7.1-Py and D7.2-Py (2026-12-28), built in Phase 7A ([#58](https://github.com/samkerrcode/afterq/issues/58)). The names below are the intended shape, not a promise.
+
+| Python | Wraps |
+|---|---|
+| `SecretKey`, `PublicKey`, `Fingerprint`: generate, armor in and out, fingerprint | The same types in `afterq` |
+| `seal(data, recipients, *, context=b"", suite=..., allow_experimental=False)` | `afterq::seal` |
+| `open(data, keys, *, context=b"", ...)` | `afterq::open` |
+| `seal_file`, `open_file` | The `afterq::io` file functions: constant memory, and output under its destination name only when complete (for `open_file`, only when verified) |
+| `Suite`, and exceptions with one base class | `Suite`, `Error` |
+| Package version, wrapped Rust version, formats read and written | `backend_info()` and the crate version |
+
+- **It is an adapter.** It uses only `afterq`'s public API ([Public API surface](#public-api-surface)), adds no cryptography, and has no primitives or deterministic operations. A file sealed from Python is an ordinary `PQE1` file.
+- **The opt-in stays visible.** Every suite is `Experimental` today, so `seal` and `seal_file` fail unless the caller passes `allow_experimental=True`. There is no global switch.
+- **Errors stay opaque.** An exception says what the Rust `Error` says and nothing more about why decryption failed.
+- **Secrets in Python.** `SecretKey` keeps the key in Rust memory, has a redacted `repr` and can't be pickled. Exported keys and opened plaintext become Python objects, which can't be reliably wiped; the package docs say so.
+- **`unsafe` stays forbidden** in our code. PyO3 contains `unsafe`, as any binding to the Python C API must, and becomes part of what a Python user trusts.
+- **A separate Cargo workspace.** `crates/afterq-py` is excluded from the root workspace. PyO3 then never enters the lockfile of the published crates, and building those needs no Python: PyO3 refuses to build an `abi3` wheel for 3.11 when the interpreter it finds is older. The package depends on `afterq` from crates.io, so a wheel wraps a released version and unreleased changes on `main` can't reach it.
+- **Not in the first version:** streaming objects, armored envelopes, format inspection, COSE (U9, Phase 6), an `afterq` command, and wheels for free-threaded Python.
+
 ## Crypto agility
 
 The PQ landscape will keep moving. Expected changes include:

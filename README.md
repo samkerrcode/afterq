@@ -191,15 +191,16 @@ The target architecture, with a diagram: [docs/DESIGN.md › Layered architectur
 
 ## Roadmap
 
-**Status:** Phases 0–2 are done. The next minor release, 0.2.0, consolidates the public API, so it may change it; the second cryptographic backend follows in 0.3.0.
+**Status:** Phases 0–2 are done. The next minor release, 0.2.0, consolidates the public API, so it may change it; a first Python package follows it, and then the second cryptographic backend in 0.3.0.
 
 | Release | What it brings | Status |
 |---|---|---|
 | 0.1.0 | Envelope encryption, streaming, several recipients and the CLI (Phases 0–2) | Released |
 | 0.1.1 | Maintenance: warnings about leftover files, safety fixes, release automation | Current release |
 | 0.2.0 | Public API consolidation, and compatibility checks against the last release in CI | Planned |
+| Python 0.2.0 | A first Python package, `afterq` on PyPI, wrapping Rust 0.2 (Phase 7A) | Planned |
 | 0.3.0 | A second cryptographic backend, libcrux (Phase 3A) | Planned |
-| Later | aws-lc-rs and embedded targets (Phases 3B–3C), key lifecycle and rotation (4), KMS and HSM key stores (5), sender signatures and COSE (6), C, Python and WASM bindings (7), hardening (8) | Planned |
+| Later | aws-lc-rs and embedded targets (Phases 3B–3C), key lifecycle and rotation (4), KMS and HSM key stores (5), sender signatures and COSE (6), C and WASM bindings (7B), hardening (8) | Planned |
 
 Every phase ends with a demo that runs from a clean clone, with no cloud accounts or secrets. Phases, task checklists, use cases and decisions: [ROADMAP.md](ROADMAP.md).
 
