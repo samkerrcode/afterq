@@ -97,7 +97,7 @@ Decision R3 (2026-12-28, with R2 for HPKE), carried out in 0.2.0. `afterq` is a 
 | Category | Items | Promise |
 |---|---|---|
 | **Application API** | `seal`, `open`, `seal_detached`, `open_detached`, `Detached`, `Sealer`, `Opener`; `SealPolicy`, `OpenPolicy`; `PublicKey`, `SecretKey`, `KeySet`, `Keys`, `Fingerprint`, `FINGERPRINT_LEN`; `Suite`, `Status`, `KemId`; `Error`, `Result`; `SecretVec`; `MAX_CONTEXT_LEN`, `MAX_RECIPIENTS`; the `armor` and `io` modules | Semver |
-| **Inspection and advanced integration** | `format`; `registry`, `KeyEncoding`, `Class` and the other identifier types (`AeadId`, `KdfId`, `MacId`, `HashId`, `SigId`, `ProfileId`, `StanzaType`, `ExtensionType`); `backend_info()`, `BackendInfo`, and its field types `Component` and `ValidatedModule`, which move out of `primitives` | Semver. The module docs name the use (`afterq inspect`, checking which backend a build got) and say that these items follow the format and the registry, so they grow more often |
+| **Inspection and advanced integration** | `format`; `registry`, `KeyEncoding`, `Class` and the other identifier types (`AeadId`, `KdfId`, `MacId`, `HashId`, `SigId`, `ProfileId`, `StanzaType`, `ExtensionType`); `VERSION` (new: the crate's version, which a binding can't otherwise read from the crate it wraps); `backend_info()`, `BackendInfo`, and its field types `Component` and `ValidatedModule`, which move out of `primitives` | Semver. The module docs name the use (`afterq inspect`, checking which backend a build got) and say that these items follow the format and the registry, so they grow more often |
 | **Backend and composition** | the `primitives` module (the `Dyn*` traits and `Rng`), `Backend`, `backend()`, `hpke`, the `secret` module (`SharedSecret`, `ct_eq`) | Not exported by `afterq`. The L0 items stay in `afterq-core`, documented as internal; `hpke` is crate-private |
 
 - **The promise follows `afterq`'s exports.** An `afterq-core` item is covered when `afterq` exports it, together with its public methods and fields and the types they name. An item reached only through `afterq-core` or a backend crate has no stability promise, as those crates' docs already say. `afterq` pins the internal crates with `=`, so it always builds against the ones from its own release.
@@ -317,20 +317,26 @@ Decisions D7.1-Py and D7.2-Py (2026-12-28), built in Phase 7A ([#58](https://git
 
 | Python | Wraps |
 |---|---|
-| `SecretKey`, `PublicKey`, `Fingerprint`: generate, armor in and out, fingerprint | The same types in `afterq` |
-| `seal(data, recipients, *, context=b"", suite=..., allow_experimental=False)` | `afterq::seal` |
-| `open(data, keys, *, context=b"", ...)` | `afterq::open` |
-| `seal_file`, `open_file` | The `afterq::io` file functions: constant memory, and output under its destination name only when complete (for `open_file`, only when verified) |
-| `Suite`, and exceptions with one base class | `Suite`, `Error` |
-| Package version, wrapped Rust version, formats read and written | `backend_info()` and the crate version |
+| `SecretKey`, `PublicKey`, `Fingerprint`: generate, armor in and out, fingerprint. Immutable | The same types in `afterq` |
+| `seal(data, recipients, *, context=b"", suite=Suite.DEFAULT, allow_experimental=False)` | `afterq::seal` |
+| `open(data, keys, *, context=b"")` | `afterq::open` with the default `OpenPolicy` |
+| `seal_file(source, destination, recipients, *, context=b"", suite=Suite.DEFAULT, allow_experimental=False, overwrite=False)` | `io::seal_stream` into an `io::StagedFile` |
+| `open_file(source, destination, keys, *, context=b"", overwrite=False)` | `io::open_to_path` |
+| `Suite`; `AfterQError` with one subclass per Rust `Error` variant | `Suite`, `Error` |
+| `__version__`, `rust_version`, `supported_formats` | The package's own version; `afterq::VERSION`; `format::MAGIC` |
 
 - **It is an adapter.** It uses only `afterq`'s public API ([Public API surface](#public-api-surface)), adds no cryptography, and has no primitives or deterministic operations. A file sealed from Python is an ordinary `PQE1` file.
-- **The opt-in stays visible.** Every suite is `Experimental` today, so `seal` and `seal_file` fail unless the caller passes `allow_experimental=True`. There is no global switch.
-- **Errors stay opaque.** An exception says what the Rust `Error` says and nothing more about why decryption failed.
+- **The opt-in stays visible.** Every suite is `Experimental` today, so `seal` and `seal_file` fail unless the caller passes `allow_experimental=True`. Only a real `bool` is accepted, so the string `"false"` is a `TypeError`, not consent. There is no global switch.
+- **Errors keep Rust's classes and stay opaque.** Each `Error` variant has its own exception under `AfterQError`, and a variant the package doesn't know yet raises `AfterQError` itself. An exception says what the Rust error says and nothing more about why decryption failed. Everything else uses Python's own exceptions: `TypeError` and `ValueError` for arguments, and `FileExistsError`, `FileNotFoundError` or `PermissionError` for files. The file functions return an AfterQ error inside an `io::Error`, so the binding takes it out first (`io::afterq_error`); otherwise a tampered file would look like an I/O problem.
+- **Files.** Paths are `str` or `os.PathLike`. The data stays in Rust, in constant memory, and never passes through a Python object. An existing destination is refused unless `overwrite=True`, and the destination is untouched when a call fails. For `open_file` that means *verified before it gets its name*, not *never on disk before it is verified*: the staged file, its cleanup and its permissions have the limits described in [Opening](#opening) and in the `io::open_to_path` docs.
+- **Source and destination must be different files,** even with `overwrite=True`. Otherwise sealing a file onto itself replaces the only plaintext with its ciphertext. The CLI has this check but the library does not, so the package makes its own with `os.path.samefile`, before anything is written.
+- **Concurrency.** Calls release Python's global interpreter lock while Rust works, so other threads keep running, and `asyncio.to_thread` serves async code. The package adds no async API, callbacks or threads of its own.
+- **Memory.** `data` and `context` are `bytes`. They are immutable, so Rust can borrow them without a copy, safely and without `unsafe`, while the lock is released. `bytearray` and `memoryview` are refused for now. The result of a one-shot call is copied once into a Python object; large data belongs in the file functions.
 - **Secrets in Python.** `SecretKey` keeps the key in Rust memory, has a redacted `repr` and can't be pickled. Exported keys and opened plaintext become Python objects, which can't be reliably wiped; the package docs say so.
 - **`unsafe` stays forbidden** in our code. PyO3 contains `unsafe`, as any binding to the Python C API must, and becomes part of what a Python user trusts.
 - **A separate Cargo workspace.** `crates/afterq-py` is excluded from the root workspace. PyO3 then never enters the lockfile of the published crates, and building those needs no Python: PyO3 refuses to build an `abi3` wheel for 3.11 when the interpreter it finds is older. The package depends on `afterq` from crates.io, so a wheel wraps a released version and unreleased changes on `main` can't reach it.
-- **Not in the first version:** streaming objects, armored envelopes, format inspection, COSE (U9, Phase 6), an `afterq` command, and wheels for free-threaded Python.
+- **Not in the first version:** streaming objects, armored envelopes, format inspection, detached headers, open policies other than the default, binary key records, COSE (U9, Phase 6), an async API, an `afterq` command, and wheels for free-threaded Python. Each can be added later without breaking a caller.
+- **What the golden vectors check here.** The package runs every committed entry its public API can express. On 2026-12-28 that is 58 of the 71 vectors and 11 of the 20 key-record rejects. The rest need a detached header (7), another open policy (6) or a binary key record (9). A test accounts for every entry, by result or by a listed reason, so a new vector can't be skipped unnoticed. The Rust harness stays the authority for the full set, and the package gets no test-only API to widen its share.
 
 ## Crypto agility
 
