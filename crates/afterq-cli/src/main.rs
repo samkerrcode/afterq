@@ -76,10 +76,11 @@ Options:
                             are not checked)
   -a, --armor               write the encrypted file as ASCII armor
   -o, --output FILE         write to FILE instead of standard output
-      --force               replace an existing output file. seal and open never replace the
-                            input, a key file given with -r or -k, another file that starts
-                            as a secret key does, or a file they cannot check; keygen replaces
-                            the secret key in FILE, but never one in FILE.pub
+      --force               replace an existing output file, but never a directory, a named
+                            pipe or a device. seal and open never replace the input, a key
+                            file given with -r or -k, another file that starts as a secret
+                            key does, or a file they cannot check; keygen replaces the secret
+                            key in FILE, but never one in FILE.pub
       --provisional         stream unverified plaintext to standard output
       --delete              with leftovers: delete unfinished output, but no secret key
 
@@ -289,16 +290,15 @@ fn keygen(k: &Keygen) -> Result<(), String> {
     warn_leftovers(&k.output, true);
     warn_leftovers(&public_path, false);
     warn_mismatched_pair(&k.output, &public_path, k.force);
+    for path in [&k.output, &public_path] {
+        refuse_not_a_file(path, false)?;
+    }
     // Only FILE is kept aside while it is replaced, so a secret key in FILE.pub would be lost.
     refuse_secret_key(&public_path)?;
     for path in [&k.output, &public_path] {
         if !k.force && exists(path) {
             return Err(exists_message(path));
         }
-    }
-    // `--force` moves an existing secret key aside before replacing it: never a directory.
-    if fs::symlink_metadata(&k.output).is_ok_and(|m| m.is_dir()) {
-        return Err(format!("{} is a directory", k.output.display()));
     }
     let key = SecretKey::generate(kem).map_err(describe)?;
     let secret = key.to_armor().map_err(describe)?;
@@ -506,9 +506,9 @@ pub(crate) fn peek_input(mut raw: Box<dyn Read>) -> Result<(Vec<u8>, Box<dyn Buf
 
 /// Checks the destination of `seal` and `open` before anything is staged: replacing the wrong
 /// file loses it even if the output is correct (issue #67). Refuses `output` if it is the
-/// input, if it holds a secret key, if either cannot be found out, or, without `force`, if it
-/// exists. `input` is the argument, and `handle` is a handle to the open input
-/// ([`raw_input_and_handle`]).
+/// input, if it is not a regular file (issue #74), if it holds a secret key, if any of this
+/// cannot be found out, or, without `force`, if it exists. `input` is the argument, and `handle`
+/// is a handle to the open input ([`raw_input_and_handle`]).
 ///
 /// The key files given to the command are the other half of the check: [`load_public`] and
 /// [`load_secret`] compare each with the output while they have it open. Holding them all open
@@ -520,6 +520,7 @@ fn check_destination(
     force: bool,
 ) -> Result<(), String> {
     refuse_same_file(input_path(input), handle, output, "the input file")?;
+    refuse_not_a_file(output, true)?;
     refuse_secret_key(output)?;
     if !force && exists(output) {
         return Err(exists_message(output));
@@ -570,6 +571,64 @@ fn refuse_same_file(
     }
 }
 
+/// Refuses `dest` if something is there that is not a regular file, or if that cannot be found
+/// out (issue #74). Publishing puts a new file under the name `dest` and never writes into what
+/// is there, so a pipe or a device would be lost and its reader get nothing. A link is judged by
+/// what it leads to; one that leads to nothing may be replaced. `stdout` says whether the
+/// command can write to standard output instead.
+fn refuse_not_a_file(dest: &Path, stdout: bool) -> Result<(), String> {
+    // Never opened: opening a named pipe would block.
+    let file_type = match fs::metadata(dest) {
+        Ok(m) if m.is_file() => return Ok(()),
+        Ok(m) => m.file_type(),
+        Err(e) if is_missing(&e) => return Ok(()),
+        Err(e) => {
+            return Err(format!(
+                "could not check whether {} is a regular file ({e}), so it is not replaced; \
+                 choose another output",
+                dest.display()
+            ));
+        }
+    };
+    let (what, takes_output) = describe_file_type(file_type);
+    let link = if fs::symlink_metadata(dest).is_ok_and(|m| m.is_symlink()) {
+        "a link to "
+    } else {
+        ""
+    };
+    let advice = if takes_output && stdout {
+        "to write into it, leave out -o and redirect standard output to it"
+    } else {
+        "choose another output"
+    };
+    Err(format!(
+        "{} is {link}{what}, and only a regular file is ever replaced; {advice}",
+        dest.display()
+    ))
+}
+
+/// What a file that is not a regular one is, and whether output can be redirected into it.
+fn describe_file_type(t: fs::FileType) -> (&'static str, bool) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        if t.is_fifo() {
+            return ("a named pipe", true);
+        }
+        if t.is_char_device() || t.is_block_device() {
+            return ("a device", true);
+        }
+        if t.is_socket() {
+            return ("a socket", false);
+        }
+    }
+    if t.is_dir() {
+        ("a directory", false)
+    } else {
+        ("something else", false)
+    }
+}
+
 /// Refuses to replace `dest` if it holds a secret key, or if that cannot be found out.
 fn refuse_secret_key(dest: &Path) -> Result<(), String> {
     match holds_secret_key(dest) {
@@ -589,8 +648,7 @@ fn refuse_secret_key(dest: &Path) -> Result<(), String> {
 
 /// Whether the file at `path`, or the one a link there leads to, starts as a secret key file
 /// does: with the armor's `BEGIN` line, whatever ends that line, or with a bare key record.
-/// `Ok(false)` if there is no regular file: a named pipe or a device holds no key, and
-/// `--force` replaces its name as it does a file's.
+/// `Ok(false)` if there is no regular file ([`refuse_not_a_file`] refuses those).
 ///
 /// It reads only the start, so that replacing a large file stays cheap and a document that
 /// quotes a key's label is not taken for a key. A key further inside a file, or one whose
@@ -997,6 +1055,39 @@ mod tests {
         assert!(both_metadata(file(), unknown()).is_err());
         assert!(both_metadata(unknown(), file()).is_err());
         assert!(both_metadata(unknown(), unknown()).is_err());
+    }
+
+    /// Review finding (Phase 2 PR): if the new public key cannot be published after the new
+    /// secret key was, the old secret key is put back, or with no old one the new one is
+    /// removed. A directory makes that fail here; `keygen` refuses one before it stages
+    /// anything (issue #74), but one can still appear later.
+    #[test]
+    fn a_late_failure_puts_the_old_secret_key_back() {
+        let d = Dir::new("late-failure");
+        let public = d.0.join("k.pub");
+        fs::create_dir(&public).unwrap();
+        let secret = d.file("k", b"old");
+        let replace = || {
+            let staged_secret = stage(&secret, Access::OwnerOnly, b"new").unwrap();
+            let staged_public = stage(&public, Access::Default, b"new").unwrap();
+            replace_key_pair(&secret, staged_secret, staged_public).unwrap_err()
+        };
+        let names = || {
+            let entries = fs::read_dir(&d.0).unwrap();
+            let mut names: Vec<_> = entries.map(|e| e.unwrap().file_name()).collect();
+            names.sort();
+            names
+        };
+
+        let why = replace();
+        assert!(why.contains("the existing key pair is unchanged"), "{why}");
+        assert_eq!(fs::read(&secret).unwrap(), b"old");
+        assert_eq!(names(), ["k", "k.pub"]);
+
+        fs::remove_file(&secret).unwrap();
+        let why = replace();
+        assert!(!why.contains("unchanged"), "{why}");
+        assert_eq!(names(), ["k.pub"]);
     }
 
     /// Issues #30 and #68: the warning about a hidden name that may remain names both files.
