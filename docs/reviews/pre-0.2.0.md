@@ -56,6 +56,10 @@ The review did not compare every signature with 0.1.1. That was done afterwards,
 `backend()` and those of `hpke`. All of these have a **Breaking** entry. The rest of the
 compatibility review in #71 is still to do.
 
+The review of [#89](https://github.com/samkerrcode/afterq/pull/89), the fix for #79, found that the
+CHANGELOG listed new refusals of the CLI only under **Fixed**, although RELEASING.md counts its
+options as public API. Those of #38, #67, #70, #73, #74 and #79 are now **Breaking** entries.
+
 ### The design
 
 These hold, as far as a read can show: the layering; `open` verifies `header_mac` before it

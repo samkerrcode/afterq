@@ -36,6 +36,39 @@ Everything here is **experimental and unaudited**.
 
 ### Changed
 
+- **Breaking:** **`afterq seal --force` and `open --force` refuse to replace their input, a key file
+  they were given, or another file they recognize as an AfterQ secret key.** This fixes a bug that
+  could destroy a key. Before, `open` could replace the key it had just used, or the encrypted
+  file, with the plaintext, and `seal` could replace a recipient's key, all with exit status 0.
+  The input includes redirected standard input, and links to these files are refused too. They
+  also refuse an existing output that they cannot read or compare. `keygen --force` still replaces
+  the secret key in `FILE`, but refuses if `FILE.pub` holds a secret key or cannot be read. Choose
+  another output, or move the existing file away first. What is not recognized is in
+  [THREAT_MODEL.md](docs/THREAT_MODEL.md#residual-risks-to-review), risk 10. All 0.1.x versions
+  have this bug and get no fix for it: upgrade the CLI to 0.2.0.
+  ([#67](https://github.com/samkerrcode/afterq/issues/67))
+- **Breaking:** with `--force`, `afterq seal`, `open` and `keygen` replace only the file that was at
+  the output's name when they started. If it was changed, moved or deleted meanwhile, or if a file
+  appeared where there was none, they fail, leave what is there alone and try to delete the new
+  output. Before, a file that took the name during a long run was replaced, whatever it was. Check
+  that file, then run the command again. If `keygen` fails late, it also takes back only its own
+  new secret key, not a file that took its place. What this cannot rule out is in
+  [THREAT_MODEL.md](docs/THREAT_MODEL.md#residual-risks-to-review), risk 10.
+  ([#73](https://github.com/samkerrcode/afterq/issues/73))
+- **Breaking:** `afterq seal`, `open` and `keygen` refuse an existing output that is not a regular
+  file, with or without `--force`: a directory, a named pipe, a socket, a device, or a link to one
+  of these. Before, `--force` replaced all but a directory with a regular file, including a link to
+  a directory, with exit status 0. A directory was refused only after all the work. To write into a
+  pipe, leave out `-o` and redirect standard output. A link to a regular file or to nothing is
+  still replaced. ([#74](https://github.com/samkerrcode/afterq/issues/74))
+- **Breaking:** `afterq seal -o OUT` refuses when `OUT` exists and it cannot find out whether it is
+  the input file. Before, it went on as if the two were different files. Choose another output, or
+  move the existing file away first. Input from a pipe or a terminal is not affected. On Windows,
+  standard input whose file information cannot be read still counts as a pipe.
+  ([#38](https://github.com/samkerrcode/afterq/issues/38))
+- **Breaking:** `afterq --help=x` and `--=x`, whose `x` was ignored, are now usage errors (exit
+  status 2). Write `--help` without a value.
+  ([#70](https://github.com/samkerrcode/afterq/issues/70))
 - **Breaking:** `io::StagedFile::publish` returns `io::PublishOutcome` instead of `()`, and
   `io::open_to_path` returns `io::OpenFileOutcome` instead of the number of bytes. Both now
   report a hidden name (`.NAME.afterq-…`) that the finished file may have kept because it could
@@ -87,34 +120,6 @@ Everything here is **experimental and unaudited**.
 
 ### Fixed
 
-- With `--force`, `afterq seal`, `open` and `keygen` replace only the file that was at the
-  output's name when they started. If it was changed, moved or deleted meanwhile, or if a file
-  appeared where there was none, they fail, leave what is there alone and try to delete the
-  new output. If `keygen` fails late, it also takes back only its own new secret key, not a file
-  that took its place. Before, a file that took the name during a long run was replaced, whatever it was.
-  What this cannot rule out is in
-  [THREAT_MODEL.md](docs/THREAT_MODEL.md#residual-risks-to-review), risk 10.
-  ([#73](https://github.com/samkerrcode/afterq/issues/73))
-- `afterq seal`, `open` and `keygen` refuse an existing output that is not a regular file, with
-  or without `--force`: a directory, a named pipe, a socket, a device, or a link to one of
-  these. Before, `--force` replaced all but a directory with a regular file, including a link
-  to a directory, with exit status 0. A directory was refused only after all the work. To write
-  into a pipe, leave out `-o` and redirect standard output. A link to a regular
-  file or to nothing is still replaced. ([#74](https://github.com/samkerrcode/afterq/issues/74))
-- **`afterq seal --force` and `open --force` refuse to replace their input, a key file they were
-  given, or another file they recognize as an AfterQ secret key.** Before, `open` could replace
-  the key it had just used, or the encrypted file, with the plaintext, and `seal` could replace a
-  recipient's key, all with exit status 0. The input includes redirected standard input, and
-  links to these files are refused too. They also refuse an existing output that they cannot
-  read or compare: move such a file away first. `keygen --force` still replaces the secret key in
-  `FILE`, but refuses if `FILE.pub` holds a secret key or cannot be read. What is not recognized
-  is in [THREAT_MODEL.md](docs/THREAT_MODEL.md#residual-risks-to-review), risk 10. All 0.1.x
-  versions have this bug and get no fix for it: upgrade the CLI to 0.2.0.
-  ([#67](https://github.com/samkerrcode/afterq/issues/67))
-- `afterq seal -o OUT` refuses when `OUT` exists and it cannot find out whether it is the input
-  file. Before, it went on as if the two were different files. Input from a pipe or a terminal
-  is not affected. On Windows, standard input whose file information cannot be read still counts
-  as a pipe. ([#38](https://github.com/samkerrcode/afterq/issues/38))
 - `afterq open -o`, `seal -o` and `keygen` warn if a finished file also keeps its hidden name
   (`.NAME.afterq-…`) because that name could not be removed. After `open -o`, deleting only the
   visible file would leave the plaintext on disk.
@@ -123,8 +128,7 @@ Everything here is **experimental and unaudited**.
   as given, in every place that takes one, including `--output=FILE` on Unix and Windows
   (elsewhere, give a name that is not Unicode as a separate argument). Messages show the part
   that is not Unicode as `�`. Anything else, such as a `--context` or a suite, must be valid
-  Unicode, or it is a usage error (exit status 2); `--context-hex` takes any bytes. `--help=x`
-  and `--=x`, whose `x` was ignored, are now usage errors too.
+  Unicode, or it is a usage error (exit status 2); `--context-hex` takes any bytes.
   ([#70](https://github.com/samkerrcode/afterq/issues/70))
 - When these commands refuse to replace an existing file that is empty, they say that it may be
   a placeholder left by an interrupted command. This can happen on file systems without hard
