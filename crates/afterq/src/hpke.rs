@@ -96,7 +96,7 @@ pub(crate) fn setup_sender_with<'b>(
 }
 
 /// `SetupBaseR(enc, skR, info)` (§5.1.1).
-pub(crate) fn setup_base_receiver<'b>(
+fn setup_base_receiver<'b>(
     backend: &'b dyn Backend,
     suite: Suite,
     key: &dyn DynDecapsulationKey,

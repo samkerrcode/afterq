@@ -20,6 +20,10 @@ use crate::repository::{in_repository, repo_path};
 /// draft-ietf-hpke-pq-05; its source is recorded in `tests/vectors/manifest.json`.
 const VECTORS_PATH: &str = "tests/vectors/hpke-pq/test-vectors.json";
 
+/// Set by `cargo xtask kat`: a test that cannot find the vectors then fails instead of
+/// skipping, so a mistake in [`in_repository`] cannot pass as a successful check.
+const REQUIRE_VECTORS: &str = "AFTERQ_REQUIRE_VECTORS";
+
 /// HPKE `(kem_id, kdf_id, aead_id)` of vectors that must be among the opened ones, so that a
 /// broken selection cannot pass by opening fewer: ML-KEM-1024 and X-Wing.
 const REQUIRED: [(u64, u64, u64); 2] = [(0x0042, 2, 2), (0x647A, 1, 3)];
@@ -48,8 +52,10 @@ impl Parser<'_> {
     }
 
     fn expect(&mut self, c: char) {
-        let next: String = self.0.chars().take(20).collect();
-        assert!(self.take(c), "expected '{c}' at '{next}'");
+        if !self.take(c) {
+            let next: String = self.0.chars().take(20).collect();
+            panic!("expected '{c}' at '{next}'");
+        }
     }
 
     /// The rest of a string whose opening quote was read.
@@ -162,9 +168,14 @@ struct Served {
 }
 
 /// Every base-mode vector whose KEM, KDF and AEAD are registered and served by the compiled
-/// backend. `None` outside the repository, which alone has the file.
+/// backend. `None` outside the repository, which alone has the file, unless
+/// [`REQUIRE_VECTORS`] is set.
 fn served_vectors() -> Option<Vec<Served>> {
     if !in_repository() {
+        assert!(
+            std::env::var_os(REQUIRE_VECTORS).is_none(),
+            "{REQUIRE_VECTORS} is set, but this is not the AfterQ repository"
+        );
         eprintln!("not in the AfterQ repository: {VECTORS_PATH} not checked");
         return None;
     }

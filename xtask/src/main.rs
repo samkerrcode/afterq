@@ -124,15 +124,17 @@ const HPKE_RECEIVER_TESTS: [&str; 2] = [
 ];
 
 /// Runs [`HPKE_RECEIVER_TESTS`]. `cargo test` passes when a name matches no test, so each one
-/// must be reported as passed.
+/// must be reported as passed. The tests skip themselves outside the repository, so that the
+/// published package can be tested; `AFTERQ_REQUIRE_VECTORS` makes that a failure here.
 fn hpke_receiver_tests(verbose: bool) -> Result<(), String> {
     let description = "HPKE vectors through afterq's compiled receiver";
     println!("\n==> {description}");
     let mut command = cargo();
     command
         .args(["test", "--quiet", "--package", "afterq", "--lib", "--"])
-        .args(["--exact", "--format=pretty"])
-        .args(HPKE_RECEIVER_TESTS);
+        .args(["--exact", "--format=pretty", "--color=never"])
+        .args(HPKE_RECEIVER_TESTS)
+        .env("AFTERQ_REQUIRE_VECTORS", "1");
     if verbose {
         command.arg("--show-output");
     }
@@ -148,9 +150,10 @@ fn hpke_receiver_tests(verbose: bool) -> Result<(), String> {
     for test in HPKE_RECEIVER_TESTS {
         let passed = format!("test {test} ... ok");
         if !stdout.lines().any(|line| line == passed) {
-            return Err(format!("{description}: {test} did not run"));
+            return Err(format!("{description}: no passing result for {test}"));
         }
     }
+    println!("PASS: {description}");
     Ok(())
 }
 
