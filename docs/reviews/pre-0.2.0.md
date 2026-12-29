@@ -1,8 +1,8 @@
 # Pre-0.2.0 reviews
 
-> The record of the two reviews of `main` before 0.2.0
-> ([ROADMAP.md › Releases after 0.1](../../ROADMAP.md#releases-after-01)). Both were AI reviews.
-> They are **not** a cryptographic audit and **not** expert assurance: the `expert-review` issues
+> The record of the reviews of `main` before 0.2.0
+> ([ROADMAP.md › Releases after 0.1](../../ROADMAP.md#releases-after-01)): two reviews, and the
+> compatibility review against 0.1.1. All were AI reviews. They are **not** a cryptographic audit and **not** expert assurance: the `expert-review` issues
 > are unaffected by them.
 
 ## Release review
@@ -53,8 +53,8 @@ accepted.
 The review did not compare every signature with 0.1.1. That was done afterwards, for every
 `pub fn` in `afterq` and `afterq-core`. Of the functions that remain, only
 `io::StagedFile::publish` and `io::open_to_path` changed their signature. The removed ones are
-`backend()` and those of `hpke`. All of these have a **Breaking** entry. The rest of the
-compatibility review in #71 is still to do.
+`backend()` and those of `hpke`. All of these have a **Breaking** entry. The rest is in
+[Compatibility review](#compatibility-review-against-011).
 
 The review of [#89](https://github.com/samkerrcode/afterq/pull/89), the fix for #79, found that the
 CHANGELOG listed new refusals of the CLI only under **Fixed**, although RELEASING.md counts its
@@ -86,3 +86,33 @@ demo is therefore a file exchanged with the CLI (U7) and a sealed inbox (U11).
 It is a **draft** milestone: [#85](https://github.com/samkerrcode/afterq/issues/85), with #86, #87
 and the demo, [#88](https://github.com/samkerrcode/afterq/issues/88). Decisions D7.1-Wasm and
 D7.2-Wasm are proposed in ROADMAP.md and not made.
+
+## Compatibility review against 0.1.1
+
+The items of [#71](https://github.com/samkerrcode/afterq/issues/71) that CI does not see
+([RELEASING.md › Compatibility checks in CI](../RELEASING.md#compatibility-checks-in-ci)).
+
+| | |
+|---|---|
+| Date | 2026-12-29 (maintainer's local date) |
+| Revision reviewed | `main` at `523fc02`, against the tag `v0.1.1` |
+| Method | The source diff was read, and both versions were built and run on the same inputs, on macOS (x86-64). The scripts are not kept |
+| Outcome | **No unlisted break.** Two CHANGELOG entries were made more exact. 0.2.0 is a minor release, as planned |
+
+| Item | Result |
+|---|---|
+| CLI behavior and exit statuses | 259 command lines with both CLIs: arguments, normal use, damaged files, and 18 kinds of destination with and without `--force`. The exit status differs in 31, and each has an entry: 27 new refusals with `--force` (#67, #74), the two hex contexts (#79), `--help=x` (#70), and the new command `leftovers`. No other command line that worked in 0.1.1 fails now. `--force` was also run on FAT32, exFAT and HFS+ images, with the same exit statuses in both versions |
+| Signatures and types | Compared earlier (above). The items in the generated docs differ only by the removals and additions in the CHANGELOG |
+| Default policies and errors | `SealPolicy` and `OpenPolicy` defaults, the registry, the suites and the error texts are the same. So is the result of `open`, `open_stream`, `open_to_vec` and `OpenReader` for an envelope with either of two bits flipped in every byte, and cut at every length. Apart from the key lookup call and tests, the code of `envelope.rs`, `stream.rs`, `streaming.rs`, `schedule.rs`, `format.rs` and `error.rs` is unchanged |
+| `Send` and `Sync` | Compared for the main public types, with `Unpin`, `UnwindSafe` and `RefUnwindSafe`. Nothing was lost. `Opener` and `OpenReader` gained `Send`, and also `Sync`, which the CHANGELOG did not say |
+| The `no_std` and `std` API | The default API lost only what the CHANGELOG lists, and gained `VERSION`, `Component` and `ValidatedModule` at the root. `std` gained `io::PublishOutcome` and `io::OpenFileOutcome` |
+| What publishing a file promises | The same results and directory contents for `open_to_path` and `StagedFile::publish` with new, existing and impossible destinations. The promise is now wider in one way: a hidden name that remains is reported. Durability is still not promised |
+| Wire format and golden vectors | All 95 released entries are unchanged against both tags. For every suite, each CLI opens what the other sealed, armored or not. Only `status_note` in `vectors.json` changed |
+
+Not compared by running both versions: Linux and Windows, a destination that changes while a command
+runs (#73), and file names that are not valid Unicode (#70). For these the review relies on the code
+and on the tests in CI, which passed on `523fc02` on all three systems.
+
+Not judged as breaking, because no release promised the text of messages: `inspect` on a key file
+prints one more line (`key pair:`) if the other half exists, and several refusals are worded
+differently.

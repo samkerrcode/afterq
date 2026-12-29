@@ -27,7 +27,8 @@ Everything here is **experimental and unaudited**.
   ([#46](https://github.com/samkerrcode/afterq/issues/46))
 - `Opener` and `io::OpenReader` (over a reader that is `Send`) are now `Send`, as `Sealer`
   already was, so opening a stream can continue on another thread. For this, `Keys` now requires
-  `Sync`, which both types that implement it already are.
+  `Sync`, which both types that implement it already are. With it, `Opener` is also `Sync`, and
+  so is `OpenReader` over a reader that is `Sync`.
   ([#69](https://github.com/samkerrcode/afterq/issues/69))
 - `io::StagedFile::publish_checked` publishes like `publish`, but calls a check of yours just
   before the file is put at the destination, after it is synced. The check can refuse, for
@@ -62,7 +63,8 @@ Everything here is **experimental and unaudited**.
   a directory, with exit status 0. A directory was refused only after all the work. To write into a
   pipe with `seal` or `open`, leave out `-o` and redirect standard output; `open` then holds the
   plaintext in memory until it is verified, up to 64 MiB. `keygen` always needs a file. A link to a
-  regular file or to nothing is still replaced.
+  regular file or to nothing is still replaced, but one that cannot be followed, such as a link to
+  itself, is refused.
   ([#74](https://github.com/samkerrcode/afterq/issues/74))
 - **Breaking:** `afterq seal -o OUT` refuses when `OUT` exists and it cannot find out whether it is
   the input file. Before, it went on as if the two were different files. Choose another output, or
