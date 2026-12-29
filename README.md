@@ -130,8 +130,8 @@ Four runnable demos show what works today. Each is described, with captured outp
 The scripts aren't in the crates.io package, so take them from the source of the matching release and run them against the `afterq` you installed:
 
 ```sh
-curl -fsSL https://github.com/samkerrcode/afterq/archive/refs/tags/v0.1.1.tar.gz | tar xz
-cd afterq-0.1.1
+curl -fsSL https://github.com/samkerrcode/afterq/archive/refs/tags/v0.2.0.tar.gz | tar xz
+cd afterq-0.2.0
 export AFTERQ="$(command -v afterq)"   # unset, the scripts build afterq from the source
 
 demos/archive.sh
@@ -191,13 +191,13 @@ The target architecture, with a diagram: [docs/DESIGN.md › Layered architectur
 
 ## Roadmap
 
-**Status:** Phases 0–2 are done. The next minor release, 0.2.0, consolidates the public API, so it may change it; a first Python package follows it, and then the second cryptographic backend in 0.3.0.
+**Status:** Phases 0–2 are done. The current release, 0.2.0, consolidates the public API. A first Python package follows it, and then the second cryptographic backend in 0.3.0.
 
 | Release | What it brings | Status |
 |---|---|---|
 | 0.1.0 | Envelope encryption, streaming, several recipients and the CLI (Phases 0–2) | Released |
-| 0.1.1 | Maintenance: warnings about leftover files, safety fixes, release automation | Current release |
-| 0.2.0 | Public API consolidation, and compatibility checks against the last release in CI | Planned |
+| 0.1.1 | Maintenance: warnings about leftover files, safety fixes, release automation | Released |
+| 0.2.0 | Public API consolidation, a safer `--force`, cleanup of leftover files, and compatibility checks against the last release in CI | Current release |
 | Python 0.2.0 | A first Python package, `afterq` on PyPI, wrapping Rust 0.2 (Phase 7A) | Planned |
 | 0.3.0 | A second cryptographic backend, libcrux (Phase 3A) | Planned |
 | Later | aws-lc-rs and embedded targets (Phases 3B–3C), key lifecycle and rotation (4), KMS and HSM key stores (5), sender signatures and COSE (6), C and WASM bindings (7B), hardening (8) | Planned |
