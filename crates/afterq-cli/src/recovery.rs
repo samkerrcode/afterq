@@ -598,10 +598,11 @@ mod tests {
             "a/b/missing",
             "a//missing",
             ".missing",
-            "...",
         ] {
             assert!(check_names_a_file(Path::new(good)).is_ok(), "{good}");
         }
+        // Windows drops the dots that end a name, so there this is the current directory.
+        assert_eq!(check_names_a_file(Path::new("...")).is_ok(), !cfg!(windows));
     }
 
     #[test]
