@@ -17,14 +17,14 @@ use afterq::armor::Label;
 use afterq::format::SECRET_KEY_MAGIC;
 use afterq::io::{
     Access, ArmorReader, ArmorWriter, Overwrite, PublishOutcome, SealWriter, StagedFile,
-    afterq_error, is_limit_exceeded, open_stream, open_to_path, open_to_vec, sibling_kept_path,
+    afterq_error, is_limit_exceeded, open_stream, open_to_vec, sibling_kept_path,
 };
 use afterq::{
     Error, KemId, KeySet, OpenPolicy, PublicKey, SealPolicy, SecretKey, SecretVec, Status, Suite,
 };
 
 use args::{Command, Keygen, Open, Seal, Usage};
-use recovery::{warn_leftovers, warn_mismatched_pair};
+use recovery::{same_entry, warn_leftovers, warn_mismatched_pair};
 
 /// The most plaintext `afterq open` holds in memory when it writes verified output to
 /// standard output (decision D2.3). Larger objects need `-o FILE` or `--provisional`.
@@ -164,18 +164,6 @@ fn io_message(what: &str, e: &io::Error) -> String {
     }
 }
 
-/// Why `open -o` failed. An I/O error can come from the input or from `dest`, and nothing
-/// says which, so the message names `dest` without blaming it.
-fn open_to_path_message(dest: &Path, e: &io::Error) -> String {
-    if e.kind() == io::ErrorKind::AlreadyExists {
-        exists_message(dest)
-    } else if afterq_error(e).is_some() {
-        io_message("open", e)
-    } else {
-        format!("open into {}: {e}", dest.display())
-    }
-}
-
 /// Reads at most `limit` bytes into a buffer reserved once, so a secret key file's text is
 /// never copied by a reallocation, and wiped when dropped.
 pub(crate) fn read_key_file(reader: impl Read, limit: u64) -> io::Result<SecretVec> {
@@ -283,10 +271,13 @@ fn stage(dest: &Path, access: Access, bytes: &[u8]) -> Result<StagedFile, String
 /// published, so a failure never loses the key that opens existing files; it is deleted
 /// only once the new pair is in place. If the process is killed in between, it is still
 /// there, as `.FILE.afterq-old-…`, and the next `keygen` for FILE says so. It also says so if
-/// the kill left the new secret key next to the old public key.
+/// the kill left the new secret key next to the old public key. Files that changed or appeared
+/// since the start are not replaced, even with `--force`.
 fn keygen(k: &Keygen) -> Result<(), String> {
     let kem = kem_for(k);
     let public_path = public_path_for(&k.output);
+    let secret_dest = Destination::look(&k.output)?;
+    let public_dest = Destination::look(&public_path)?;
     warn_leftovers(&k.output, true);
     warn_leftovers(&public_path, false);
     warn_mismatched_pair(&k.output, &public_path, k.force);
@@ -308,16 +299,13 @@ fn keygen(k: &Keygen) -> Result<(), String> {
         Access::Default,
         key.public_key().to_armor().as_bytes(),
     )?;
-    if k.force {
-        replace_key_pair(&k.output, staged_secret, staged_public)?;
-    } else {
-        publish_new(staged_secret, Overwrite::Never)?;
-        if let Err(e) = publish_new(staged_public, Overwrite::Never) {
-            // The secret key was published a moment ago, by this command: take it back.
-            let _ = fs::remove_file(&k.output);
-            return Err(e);
-        }
-    }
+    publish_key_pair(
+        &secret_dest,
+        &public_dest,
+        staged_secret,
+        staged_public,
+        k.force,
+    )?;
     let info = kem.expect_info();
     println!(
         "Generated a key pair: {} ({}, {}).",
@@ -339,17 +327,95 @@ fn keygen(k: &Keygen) -> Result<(), String> {
     Ok(())
 }
 
-fn publish_new(staged: StagedFile, overwrite: Overwrite) -> Result<(), String> {
-    let dest = staged.dest().to_owned();
-    let outcome = staged.publish(overwrite).map_err(|e| {
-        if e.kind() == io::ErrorKind::AlreadyExists {
-            exists_message(&dest)
-        } else {
-            format!("{}: {e}", dest.display())
+/// An output file's name, and what was there when the command began. The checks of a
+/// destination come before the work, which can take minutes, so `--force` replaces only what they
+/// saw (issue #73).
+struct Destination<'a> {
+    path: &'a Path,
+    /// What the name itself belonged to: a link, not what it leads to, because publishing
+    /// replaces the link.
+    before: Option<fs::Metadata>,
+}
+
+impl<'a> Destination<'a> {
+    /// Looks at `path`. Must come before every check of it, so that a change after a check is
+    /// noticed.
+    fn look(path: &'a Path) -> Result<Self, String> {
+        let before = match fs::symlink_metadata(path) {
+            Ok(m) => Some(m),
+            Err(e) if is_missing(&e) => None,
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        Ok(Self { path, before })
+    }
+
+    /// Whether the entry seen at the start is now at `path`, not written to since.
+    fn is_at(&self, path: &Path) -> io::Result<bool> {
+        match fs::symlink_metadata(path) {
+            Ok(now) => Ok(self.before.as_ref().is_some_and(|b| same_entry(b, &now))),
+            Err(e) if is_missing(&e) => Ok(self.before.is_none()),
+            Err(e) => Err(e),
         }
-    })?;
-    warn_second_name(&outcome, &dest);
-    Ok(())
+    }
+
+    /// Refuses if the destination is no longer what it was at the start.
+    fn refuse_changed(&self) -> Result<(), String> {
+        match self.is_at(self.path) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(self.changed_message()),
+            Err(e) => Err(format!(
+                "could not check whether {} changed while this command ran ({e}), so it is not \
+                 replaced; the new output is discarded",
+                self.path.display()
+            )),
+        }
+    }
+
+    fn changed_message(&self) -> String {
+        let what = match (&self.before, exists(self.path)) {
+            (None, _) => "appeared",
+            (Some(_), true) => "changed",
+            (Some(_), false) => "was moved or deleted",
+        };
+        format!(
+            "{} {what} while this command ran, so it is not replaced; the new output is \
+             discarded. Check that file, then run the command again",
+            self.path.display()
+        )
+    }
+
+    /// Publishes `staged` here. With `force` it replaces the file seen at the start, and nothing
+    /// else.
+    ///
+    /// If nothing was there, publishing itself refuses a file that has appeared since, in one
+    /// step. Replacing takes two, the check and the rename: `std` cannot do both at once. So the
+    /// check comes last, after the file is synced, which can take long. On a refusal the staged
+    /// file is dropped, which tries to delete it.
+    fn publish(&self, staged: StagedFile, force: bool) -> Result<(), String> {
+        let mut refusal = None;
+        let published = if force && self.before.is_some() {
+            staged.publish_checked(Overwrite::Allow, || {
+                self.refuse_changed().map_err(|why| {
+                    refusal = Some(why);
+                    io::ErrorKind::Other.into()
+                })
+            })
+        } else {
+            staged.publish(Overwrite::Never)
+        };
+        let outcome = published.map_err(|e| match refusal {
+            Some(why) => why,
+            None if e.kind() != io::ErrorKind::AlreadyExists => self.message(&e),
+            None if force => self.changed_message(),
+            None => exists_message(self.path),
+        })?;
+        warn_second_name(&outcome, self.path);
+        Ok(())
+    }
+
+    fn message(&self, e: &io::Error) -> String {
+        format!("{}: {e}", self.path.display())
+    }
 }
 
 /// Warns if `dest` was published but may have kept the hidden name it was staged under
@@ -381,42 +447,120 @@ fn second_name_warning(hidden: &Path, dest: &Path) -> String {
     )
 }
 
-/// `keygen --force`: publishes a staged key pair over an existing one without ever being
-/// left without the old secret key on a failure.
-fn replace_key_pair(
-    secret_path: &Path,
+/// Moves `from` to `to` if that name is free: in one step where the file system has hard links,
+/// otherwise after a look at it.
+fn move_to_free_name(from: &Path, to: &Path) -> io::Result<()> {
+    match fs::hard_link(from, to) {
+        Ok(()) => {
+            // If this fails, the hidden name is a second one for the same file, and the next
+            // command for it says so.
+            let _ = fs::remove_file(from);
+            Ok(())
+        }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(e),
+        Err(_) if exists(to) => Err(io::ErrorKind::AlreadyExists.into()),
+        Err(_) => fs::rename(from, to),
+    }
+}
+
+/// After `keygen` failed because of `why`: puts the old secret key, kept as `backup`, back at
+/// `path`, or with no old one removes the new one. `new` is the new secret key, if it was
+/// published. Whatever else has the name by now is not this command's, and is left alone.
+/// Returns `why`, and where the keys are if that needs saying.
+fn undo_secret_key(
+    path: &Path,
+    new: Option<&Destination<'_>>,
+    backup: Option<&Path>,
+    why: String,
+) -> String {
+    let is_new = new.is_some_and(|new| new.is_at(path).unwrap_or(false));
+    let Some(backup) = backup else {
+        let is_gone = || fs::symlink_metadata(path).is_err_and(|e| is_missing(&e));
+        return if is_new {
+            match fs::remove_file(path) {
+                Ok(()) => why,
+                Err(e) => format!(
+                    "{why}; the new secret key could not be removed ({e}) and is still at {}",
+                    path.display()
+                ),
+            }
+        } else if new.is_none() || is_gone() {
+            why
+        } else {
+            format!(
+                "{why}; {} may no longer be the new secret key, so it is left alone",
+                path.display()
+            )
+        };
+    };
+    let put_back = if is_new {
+        fs::rename(backup, path)
+    } else {
+        move_to_free_name(backup, path)
+    };
+    match put_back {
+        Ok(()) => format!("{why}; the existing secret key is back in place"),
+        Err(e) => format!(
+            "{why}; the previous secret key could not be put back ({e}) and is kept as {}",
+            backup.display()
+        ),
+    }
+}
+
+/// Publishes a staged key pair, over an existing one with `force`, without ever being left
+/// without the old secret key on a failure. A file that is neither the one seen at the start nor
+/// this command's own is not replaced or deleted (issue #73).
+fn publish_key_pair(
+    secret: &Destination<'_>,
+    public: &Destination<'_>,
     staged_secret: StagedFile,
     staged_public: StagedFile,
+    force: bool,
 ) -> Result<(), String> {
-    let backup = if exists(secret_path) {
-        let backup = sibling_kept_path(secret_path)
-            .map_err(|e| format!("{}: {e}", secret_path.display()))?;
-        fs::rename(secret_path, &backup).map_err(|e| format!("{}: {e}", secret_path.display()))?;
+    // To recognize the new secret key once it is published.
+    let new = Destination {
+        path: secret.path,
+        before: Some(
+            staged_secret
+                .file()
+                .metadata()
+                .map_err(|e| secret.message(&e))?,
+        ),
+    };
+    let backup = if force && secret.before.is_some() {
+        let backup = sibling_kept_path(secret.path).map_err(|e| secret.message(&e))?;
+        fs::rename(secret.path, &backup).map_err(|e| {
+            if is_missing(&e) {
+                secret.changed_message()
+            } else {
+                secret.message(&e)
+            }
+        })?;
         Some(backup)
     } else {
         None
     };
-    // After a failure: puts the old secret key back over the new one, or, with no old
-    // one, removes the new one if it was published.
-    let undo = |why: String, published: bool| -> String {
-        match &backup {
-            Some(b) => match fs::rename(b, secret_path) {
-                Ok(()) => format!("{why}; the existing key pair is unchanged"),
-                Err(e) => format!(
-                    "{why}; the previous secret key could not be put back ({e}) and is kept as {}",
-                    b.display()
-                ),
-            },
-            None => {
-                if published {
-                    let _ = fs::remove_file(secret_path);
-                }
-                why
-            }
-        }
+    let undo = |new, why| undo_secret_key(secret.path, new, backup.as_deref(), why);
+    // Checked only now, under its hidden name: this is the file that will be deleted.
+    if let Some(b) = &backup
+        && !secret.is_at(b).unwrap_or(false)
+    {
+        let why = format!(
+            "{} changed while this command ran, so it is not replaced",
+            secret.path.display()
+        );
+        return Err(undo(None, why));
+    }
+    // The name is free now: a file that takes it is not replaced.
+    let free = Destination {
+        path: secret.path,
+        before: None,
     };
-    publish_new(staged_secret, Overwrite::Allow).map_err(|why| undo(why, false))?;
-    publish_new(staged_public, Overwrite::Allow).map_err(|why| undo(why, true))?;
+    free.publish(staged_secret, force)
+        .map_err(|why| undo(None, why))?;
+    public
+        .publish(staged_public, force)
+        .map_err(|why| undo(Some(&new), why))?;
     if let Some(b) = backup
         && let Err(e) = fs::remove_file(&b)
     {
@@ -783,6 +927,7 @@ fn same_canonical_path(input: Option<&Path>, output: &Path) -> io::Result<bool> 
 }
 
 fn seal(s: &Seal) -> Result<(), String> {
+    let dest = s.output.as_deref().map(Destination::look).transpose()?;
     let recipients = s
         .recipients
         .iter()
@@ -828,8 +973,9 @@ fn seal(s: &Seal) -> Result<(), String> {
     }
     let (input, handle) = raw_input_and_handle(s.input.as_deref())?;
     let input = Box::new(BufReader::with_capacity(1 << 16, input));
-    match &s.output {
-        Some(path) => {
+    match &dest {
+        Some(dest) => {
+            let path = dest.path;
             warn_leftovers(path, exists(&public_path_for(path)));
             check_destination(s.input.as_deref(), handle, path, s.force)?;
             let staged = StagedFile::new(path, Access::Default)
@@ -837,12 +983,7 @@ fn seal(s: &Seal) -> Result<(), String> {
             let staged = seal_into(s, &keys, &policy, input, BufWriter::new(staged))
                 .and_then(|w| w.into_inner().map_err(io::IntoInnerError::into_error))
                 .map_err(|e| io_message("seal", &e))?;
-            let overwrite = if s.force {
-                Overwrite::Allow
-            } else {
-                Overwrite::Never
-            };
-            publish_new(staged, overwrite)?;
+            dest.publish(staged, s.force)?;
         }
         None => {
             seal_into(
@@ -891,6 +1032,7 @@ fn allowed_kems(suite: Suite) -> String {
 }
 
 fn open(o: &Open) -> Result<(), String> {
+    let dest = o.output.as_deref().map(Destination::look).transpose()?;
     let mut keys = KeySet::new();
     for path in &o.keys {
         if !keys.insert(load_secret(path, o.output.as_deref())?) {
@@ -915,16 +1057,18 @@ fn open(o: &Open) -> Result<(), String> {
     } else {
         Box::new(input)
     };
-    match &o.output {
-        Some(path) => {
-            let overwrite = if o.force {
-                Overwrite::Allow
-            } else {
-                Overwrite::Never
-            };
-            let outcome = open_to_path(&keys, &o.context, &policy, input, path, overwrite)
-                .map_err(|e| open_to_path_message(path, &e))?;
-            warn_second_name(&outcome.publication, path);
+    match &dest {
+        Some(dest) => {
+            // The steps of `afterq::io::open_to_path`, taken here because the destination is
+            // checked again just before publishing (issue #73). The plaintext is published only
+            // once `open_stream` has returned `Ok`: the whole object is authenticated.
+            let staged =
+                StagedFile::new(dest.path, Access::OwnerOnly).map_err(|e| dest.message(&e))?;
+            let mut writer = BufWriter::new(staged);
+            let staged = open_stream(&keys, &o.context, &policy, input, &mut writer)
+                .and_then(|_| writer.into_inner().map_err(io::IntoInnerError::into_error))
+                .map_err(|e| io_message("open", &e))?;
+            dest.publish(staged, o.force)?;
         }
         None if o.provisional => {
             let stdout = io::stdout().lock();
@@ -1058,37 +1202,212 @@ mod tests {
         assert!(both_metadata(unknown(), unknown()).is_err());
     }
 
+    /// The names in `d`, sorted.
+    fn names(d: &Dir) -> Vec<String> {
+        let entries = fs::read_dir(&d.0).unwrap();
+        let mut names: Vec<_> = entries
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Runs `publish_key_pair` on `k` and `k.pub` in `d`, with `meanwhile` run after the look at
+    /// both, and returns why it failed.
+    fn publish_pair(d: &Dir, force: bool, meanwhile: impl FnOnce()) -> String {
+        let (secret, public) = (d.0.join("k"), d.0.join("k.pub"));
+        let secret_dest = Destination::look(&secret).unwrap();
+        let public_dest = Destination::look(&public).unwrap();
+        let staged_secret = stage(&secret, Access::OwnerOnly, b"new").unwrap();
+        let staged_public = stage(&public, Access::Default, b"new").unwrap();
+        meanwhile();
+        publish_key_pair(
+            &secret_dest,
+            &public_dest,
+            staged_secret,
+            staged_public,
+            force,
+        )
+        .unwrap_err()
+    }
+
     /// Review finding (Phase 2 PR): if the new public key cannot be published after the new
     /// secret key was, the old secret key is put back, or with no old one the new one is
-    /// removed. A directory makes that fail here; `keygen` refuses one before it stages
-    /// anything (issue #74), but one can still appear later.
+    /// removed. A directory makes that fail here; `keygen` itself refuses one (issue #74).
     #[test]
     fn a_late_failure_puts_the_old_secret_key_back() {
         let d = Dir::new("late-failure");
-        let public = d.0.join("k.pub");
-        fs::create_dir(&public).unwrap();
+        fs::create_dir(d.0.join("k.pub")).unwrap();
         let secret = d.file("k", b"old");
-        let replace = || {
-            let staged_secret = stage(&secret, Access::OwnerOnly, b"new").unwrap();
-            let staged_public = stage(&public, Access::Default, b"new").unwrap();
-            replace_key_pair(&secret, staged_secret, staged_public).unwrap_err()
-        };
-        let names = || {
-            let entries = fs::read_dir(&d.0).unwrap();
-            let mut names: Vec<_> = entries.map(|e| e.unwrap().file_name()).collect();
-            names.sort();
-            names
-        };
-
-        let why = replace();
-        assert!(why.contains("the existing key pair is unchanged"), "{why}");
+        let why = publish_pair(&d, true, || ());
+        assert!(
+            why.contains("the existing secret key is back in place"),
+            "{why}"
+        );
         assert_eq!(fs::read(&secret).unwrap(), b"old");
-        assert_eq!(names(), ["k", "k.pub"]);
+        assert_eq!(names(&d), ["k", "k.pub"]);
 
+        for force in [true, false] {
+            let _ = fs::remove_file(&secret);
+            let why = publish_pair(&d, force, || ());
+            assert!(!why.contains("secret key"), "{why}");
+            assert_eq!(names(&d), ["k.pub"]);
+        }
+    }
+
+    /// Issue #73: undoing a failed `keygen` replaces and removes only the new secret key, not a
+    /// file that took its place.
+    #[test]
+    fn undoing_spares_a_file_that_is_not_the_new_key() {
+        let d = Dir::new("undo");
+        let (secret, kept) = (d.0.join("k"), d.0.join("kept"));
+        let undo = |new: Option<&Destination<'_>>, backup: Option<&Path>| {
+            undo_secret_key(&secret, new, backup, "failed".into())
+        };
+        let new_key = || {
+            d.file("k", b"new");
+            Destination::look(&secret).unwrap()
+        };
+
+        // The new key is still there: removed, or replaced by the old one.
+        assert_eq!(undo(Some(&new_key()), None), "failed");
+        assert!(names(&d).is_empty());
+        d.file("kept", b"old");
+        let why = undo(Some(&new_key()), Some(&kept));
+        assert!(why.contains("is back in place"), "{why}");
+        assert_eq!(fs::read(&secret).unwrap(), b"old");
+        assert_eq!(names(&d), ["k"]);
+
+        // Another file took its place.
+        let new = new_key();
+        d.file("k", b"another file");
+        let why = undo(Some(&new), None);
+        assert!(why.contains("k may no longer be the new secret"), "{why}");
+        assert_eq!(fs::read(&secret).unwrap(), b"another file");
+        d.file("kept", b"old");
+        // With or without the new key having been published.
+        for new in [Some(&new), None] {
+            let why = undo(new, Some(&kept));
+            assert!(why.contains("is kept as "), "{why}");
+            assert_eq!(fs::read(&secret).unwrap(), b"another file");
+            assert_eq!(fs::read(&kept).unwrap(), b"old");
+        }
+
+        // The new key is gone: nothing to remove, and the old one can go back.
         fs::remove_file(&secret).unwrap();
-        let why = replace();
-        assert!(!why.contains("unchanged"), "{why}");
-        assert_eq!(names(), ["k.pub"]);
+        assert_eq!(undo(Some(&new), None), "failed");
+        let why = undo(Some(&new), Some(&kept));
+        assert!(why.contains("is back in place"), "{why}");
+        assert_eq!(fs::read(&secret).unwrap(), b"old");
+        assert_eq!(names(&d), ["k"]);
+    }
+
+    /// Issue #73: `keygen --force` neither replaces nor deletes a file that is not the one it
+    /// saw at the start, and keeps the old secret key.
+    #[test]
+    fn a_key_file_that_changed_meanwhile_is_kept() {
+        let d = Dir::new("pair-changed");
+        let (secret, public) = (d.0.join("k"), d.0.join("k.pub"));
+        for (file, before, what) in [
+            (&secret, true, "k changed"),
+            (&secret, false, "k appeared"),
+            (&public, true, "k.pub changed"),
+            (&public, false, "k.pub appeared"),
+        ] {
+            d.file("k", b"old");
+            d.file("k.pub", b"old");
+            if !before {
+                fs::remove_file(file).unwrap();
+            }
+            let why = publish_pair(&d, true, || fs::write(file, b"another file").unwrap());
+            assert!(why.contains(what), "{why}");
+            assert_eq!(fs::read(file).unwrap(), b"another file", "{what}");
+            let other = if *file == secret { &public } else { &secret };
+            assert_eq!(fs::read(other).unwrap(), b"old", "{what}");
+            assert_eq!(names(&d), ["k", "k.pub"], "{what}");
+        }
+        for (file, other, name) in [(&secret, &public, "k"), (&public, &secret, "k.pub")] {
+            d.file("k", b"old");
+            d.file("k.pub", b"old");
+            let why = publish_pair(&d, true, || fs::remove_file(file).unwrap());
+            let what = format!("{name} was moved or deleted while");
+            assert!(why.contains(&what), "{why}");
+            assert!(!file.exists(), "{why}");
+            assert_eq!(fs::read(other).unwrap(), b"old", "{why}");
+            assert_eq!(names(&d).len(), 1, "{why}");
+        }
+    }
+
+    /// Issue #73: only the file seen at the start is replaced, as far as `std` can tell.
+    #[test]
+    fn a_destination_is_recognized_until_it_changes() {
+        let d = Dir::new("recognized");
+        let out = d.file("out", b"one");
+        let seen = Destination::look(&out).unwrap();
+        assert!(seen.refuse_changed().is_ok());
+        // Another file of the same length and time, which only Unix can tell apart.
+        #[cfg(unix)]
+        {
+            let time = fs::metadata(&out).unwrap().modified().unwrap();
+            let other = d.file("other", b"two");
+            let file = File::options().write(true).open(&other).unwrap();
+            file.set_modified(time).unwrap();
+            fs::rename(&out, d.0.join("aside")).unwrap();
+            fs::rename(&other, &out).unwrap();
+            assert!(seen.refuse_changed().unwrap_err().contains("out changed"));
+            fs::rename(d.0.join("aside"), &out).unwrap();
+            assert!(seen.refuse_changed().is_ok());
+        }
+        // The same length, written at another time.
+        let file = File::options().write(true).open(&out).unwrap();
+        let time = file.metadata().unwrap().modified().unwrap();
+        file.set_modified(time + std::time::Duration::from_secs(10))
+            .unwrap();
+        drop(file);
+        assert!(seen.refuse_changed().unwrap_err().contains("out changed"));
+        d.file("out", b"longer");
+        assert!(seen.refuse_changed().unwrap_err().contains("out changed"));
+        fs::remove_file(&out).unwrap();
+        let why = seen.refuse_changed().unwrap_err();
+        assert!(why.contains("out was moved or deleted"), "{why}");
+
+        let seen = Destination::look(&out).unwrap();
+        assert!(seen.refuse_changed().is_ok());
+        d.file("out", b"");
+        assert!(seen.refuse_changed().unwrap_err().contains("out appeared"));
+    }
+
+    /// Issue #73: a link is compared itself, not what it leads to, and a destination that cannot
+    /// be compared is not replaced.
+    #[cfg(unix)]
+    #[test]
+    fn a_changed_link_and_an_unknown_destination_are_refused() {
+        use std::os::unix::fs::symlink;
+        let d = Dir::new("link-changed");
+        let out = d.0.join("out");
+        let targets = [d.file("a", b"a"), d.file("b", b"b")];
+        symlink("a", &out).unwrap();
+        let seen = Destination::look(&out).unwrap();
+        // Made before the first is gone, so that it cannot get the same inode.
+        symlink("b", d.0.join("other")).unwrap();
+        fs::rename(d.0.join("other"), &out).unwrap();
+        let staged = stage(&out, Access::Default, b"new").unwrap();
+        let why = seen.publish(staged, true).unwrap_err();
+        assert!(why.contains("out changed"), "{why}");
+        assert_eq!(fs::read_link(&out).unwrap(), Path::new("b"));
+        assert_eq!(targets.map(|t| fs::read(t).unwrap()), [b"a", b"b"]);
+        assert_eq!(names(&d), ["a", "b", "out"]);
+
+        // The directory becomes a link to itself, so nothing in it can be looked at.
+        let dir = d.0.join("dir");
+        fs::create_dir(&dir).unwrap();
+        let below = d.file("dir/out", b"old");
+        let seen = Destination::look(&below).unwrap();
+        fs::rename(&dir, d.0.join("moved")).unwrap();
+        symlink("dir", &dir).unwrap();
+        let why = seen.refuse_changed().unwrap_err();
+        assert!(why.starts_with("could not check whether"), "{why}");
+        assert!(why.contains("so it is not replaced"), "{why}");
     }
 
     /// Issues #30 and #68: the warning about a hidden name that may remain names both files.
@@ -1099,17 +1418,5 @@ mod tests {
             second_name_warning(Path::new(".out.afterq-0123456789abcdef"), "out".as_ref());
         assert!(warning.starts_with("out is complete, but .out.afterq-0123456789abcdef, "));
         assert!(warning.contains("could not be removed"), "{warning}");
-    }
-
-    /// An I/O error names the output, whichever side it came from; AfterQ's own errors and an
-    /// output that appeared meanwhile keep their messages.
-    #[test]
-    fn open_failures_are_described() {
-        let message = |e| open_to_path_message(Path::new("no-such-dir/out"), &e);
-        assert_eq!(message(failure()), "open into no-such-dir/out: no handle");
-        let crypto = message(afterq::io::io_error(Error::Crypto));
-        assert_eq!(crypto, format!("open: {}", describe(Error::Crypto)));
-        let exists = message(io::ErrorKind::AlreadyExists.into());
-        assert!(exists.contains("pass --force"), "{exists}");
     }
 }

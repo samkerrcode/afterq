@@ -29,6 +29,10 @@ Everything here is **experimental and unaudited**.
   already was, so opening a stream can continue on another thread. For this, `Keys` now requires
   `Sync`, which both types that implement it already are.
   ([#69](https://github.com/samkerrcode/afterq/issues/69))
+- `io::StagedFile::publish_checked` publishes like `publish`, but calls a check of yours just
+  before the file is put at the destination, after it is synced. The check can refuse, for
+  example if the destination is no longer the file you meant to replace.
+  ([#73](https://github.com/samkerrcode/afterq/issues/73))
 
 ### Changed
 
@@ -40,8 +44,6 @@ Everything here is **experimental and unaudited**.
   (`#[must_use]`): look at `leftover` (`.publication.leftover` after `open_to_path`), because
   while that name exists, deleting only the destination leaves the contents on disk.
   ([#68](https://github.com/samkerrcode/afterq/issues/68))
-- `afterq open -o` names the output file in the message for any I/O error, also one from
-  reading the input: `open into OUT: …`. (#68)
 - `afterq open -o`, `seal -o` and `keygen` describe at most 3 leftover hidden files for each
   output and count the rest, which `afterq leftovers` lists. Files that may be an earlier secret
   key are always described: those kept aside, and any next to a key file. (#28)
@@ -84,6 +86,14 @@ Everything here is **experimental and unaudited**.
 
 ### Fixed
 
+- With `--force`, `afterq seal`, `open` and `keygen` replace only the file that was at the
+  output's name when they started. If it was changed, moved or deleted meanwhile, or if a file
+  appeared where there was none, they fail, leave what is there alone and try to delete the
+  new output. If `keygen` fails late, it also takes back only its own new secret key, not a file
+  that took its place. Before, a file that took the name during a long run was replaced, whatever it was.
+  What this cannot rule out is in
+  [THREAT_MODEL.md](docs/THREAT_MODEL.md#residual-risks-to-review), risk 10.
+  ([#73](https://github.com/samkerrcode/afterq/issues/73))
 - `afterq seal`, `open` and `keygen` refuse an existing output that is not a regular file, with
   or without `--force`: a directory, a named pipe, a socket, a device, or a link to one of
   these. Before, `--force` replaced all but a directory with a regular file, including a link

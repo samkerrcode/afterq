@@ -666,13 +666,36 @@ impl StagedFile {
     /// deletes the reservation and puts its own file there in between would have it
     /// replaced.
     pub fn publish(self, overwrite: Overwrite) -> io::Result<PublishOutcome> {
-        self.publish_with(overwrite, &FileOps::STD)
+        self.publish_with(overwrite, &FileOps::STD, || Ok(()))
     }
 
-    fn publish_with(mut self, overwrite: Overwrite, ops: &FileOps) -> io::Result<PublishOutcome> {
+    /// Like [`publish`](StagedFile::publish), but calls `check` once the file is synced and
+    /// closed, just before it is put at the destination. If `check` fails, its error is
+    /// returned, the destination is untouched, and removal of the staged file is attempted
+    /// (best effort, as on drop).
+    ///
+    /// For example, `check` can refuse unless the destination is still the file that you
+    /// decided to replace. This narrows the race with [`Overwrite::Allow`] but does not close
+    /// it: a file that takes the name after `check` returns is replaced.
+    pub fn publish_checked(
+        self,
+        overwrite: Overwrite,
+        check: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<PublishOutcome> {
+        self.publish_with(overwrite, &FileOps::STD, check)
+    }
+
+    fn publish_with(
+        mut self,
+        overwrite: Overwrite,
+        ops: &FileOps,
+        check: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<PublishOutcome> {
         let file = self.file.take().expect("present until published");
         file.sync_all()?;
         drop(file);
+        // Last, with nothing slow after it.
+        check()?;
         let outcome = publish(&self.temp, &self.dest, overwrite, ops)?;
         // Published: nothing for `Drop` to remove.
         self.temp = PathBuf::new();
@@ -850,7 +873,7 @@ fn open_to_path_with(
     let staged = writer
         .into_inner()
         .map_err(io::IntoInnerError::into_error)?;
-    let publication = staged.publish_with(overwrite, ops)?;
+    let publication = staged.publish_with(overwrite, ops, || Ok(()))?;
     Ok(OpenFileOutcome {
         bytes_written,
         publication,
@@ -1451,7 +1474,9 @@ mod tests {
 
         let f = staged("staged");
         let hidden = f.temp_path().to_path_buf();
-        let outcome = f.publish_with(Overwrite::Never, &REFUSED).unwrap();
+        let outcome = f
+            .publish_with(Overwrite::Never, &REFUSED, || Ok(()))
+            .unwrap();
         assert_eq!(outcome.leftover.as_ref(), Some(&hidden));
         // Dropping the staged file did not remove the name after all.
         assert_eq!(fs::read(&hidden).unwrap(), b"contents");
@@ -1478,7 +1503,7 @@ mod tests {
             link: |_, _| Err(io::ErrorKind::Unsupported.into()),
             ..REFUSED
         };
-        let outcome = staged("renamed").publish_with(Overwrite::Never, &no_links);
+        let outcome = staged("renamed").publish_with(Overwrite::Never, &no_links, || Ok(()));
         assert_eq!(outcome.unwrap().leftover, None);
 
         // Already gone is as good as removed.
@@ -1489,7 +1514,7 @@ mod tests {
             },
             ..FileOps::STD
         };
-        let outcome = staged("gone").publish_with(Overwrite::Never, &gone);
+        let outcome = staged("gone").publish_with(Overwrite::Never, &gone, || Ok(()));
         assert_eq!(outcome.unwrap().leftover, None);
     }
 
@@ -1525,6 +1550,44 @@ mod tests {
         assert_eq!(outcome.leftover, None);
         assert_eq!(fs::read(&dest).unwrap(), b"three");
         assert_eq!(dir.names(), ["f"]);
+    }
+
+    /// Issue #73: the check comes before the destination changes, and its error stops that.
+    #[test]
+    fn a_check_can_refuse_to_publish() {
+        let dir = Scratch::new("checked");
+        let dest = dir.0.join("f");
+        for overwrite in [Overwrite::Allow, Overwrite::Never] {
+            let stage = || {
+                let mut staged = StagedFile::new(&dest, Access::Default).unwrap();
+                staged.write_all(b"new").unwrap();
+                staged
+            };
+            let before = match overwrite {
+                Overwrite::Allow => Some(&b"old"[..]),
+                Overwrite::Never => None,
+            };
+            let _ = fs::remove_file(&dest);
+            if let Some(bytes) = before {
+                fs::write(&dest, bytes).unwrap();
+            }
+            let unchanged = || assert_eq!(fs::read(&dest).ok().as_deref(), before);
+            let refused = stage().publish_checked(overwrite, || {
+                unchanged();
+                Err(io::Error::other("refused"))
+            });
+            assert_eq!(refused.unwrap_err().to_string(), "refused");
+            unchanged();
+            assert_eq!(dir.names().len(), usize::from(before.is_some()));
+
+            let published = stage().publish_checked(overwrite, || {
+                unchanged();
+                Ok(())
+            });
+            assert_eq!(published.unwrap().leftover, None);
+            assert_eq!(fs::read(&dest).unwrap(), b"new");
+            assert_eq!(dir.names(), ["f"]);
+        }
     }
 
     /// Issue #13: hidden files a killed process left behind can be found, and a file

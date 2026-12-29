@@ -253,9 +253,14 @@ fn examine(f: &LeftoverFile) -> io::Result<Contents> {
     Ok(Contents::Unfinished)
 }
 
-/// Whether `now` describes the regular file that `before` did, not written to since, as far
-/// as `std` can tell: outside Unix it has no stable file identity (issue #14).
+/// Whether `now` describes the regular file that `before` did, not written to since.
 fn unchanged(before: &fs::Metadata, now: &fs::Metadata) -> bool {
+    now.is_file() && same_entry(before, now)
+}
+
+/// Whether `now` describes the file or symbolic link that `before` did, not written to since, as
+/// far as `std` can tell: outside Unix it has no stable file identity (issue #14).
+pub(crate) fn same_entry(before: &fs::Metadata, now: &fs::Metadata) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -263,7 +268,7 @@ fn unchanged(before: &fs::Metadata, now: &fs::Metadata) -> bool {
             return false;
         }
     }
-    now.is_file()
+    before.file_type() == now.file_type()
         && before.len() == now.len()
         && matches!((before.modified(), now.modified()), (Ok(a), Ok(b)) if a == b)
 }
