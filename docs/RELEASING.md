@@ -231,7 +231,9 @@ commits, pushes, tags or publishes.
 
 1. **Finish the milestone.** Merge the remaining changes for the release, then check them
    against the [compatibility rules](#compatibility-rules) (`git diff vLAST..HEAD`) and
-   choose the version.
+   choose the version. Look through the
+   [watch list](STANDARDS.md#watch-list-and-triggers) in STANDARDS.md for triggers that are
+   due, and record what was checked.
 2. **Prepare** on a branch `release/X.Y.Z`, from an up-to-date `main` with no uncommitted
    changes:
 
