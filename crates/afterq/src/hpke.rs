@@ -1,21 +1,21 @@
 //! HPKE base mode ([RFC 9180]) over the L0 traits.
 //!
-//! > **Low level, not covered by any stability promise.** Use [`seal`](crate::seal) and
-//! > [`open`](crate::open). Whether this module stays public in 0.2 is an open decision
-//! > (R2, issue #25).
-//! >
-//! > Since 0.1.1 no build of `afterq` exposes the raw key schedule or its intermediate
-//! > secrets (the AEAD key, base nonce and exporter secret), and a [`KeySchedule`] keeps no
-//! > second copy of the AEAD key. The `test-support` feature, which used to expose them to
-//! > the known-answer harness, has no effect and goes away in 0.2.0 (issues #19, #24).
+//! Private to the crate since 0.2.0 (decision R2, issue #25): applications use
+//! [`seal`](crate::seal) and [`open`](crate::open). No build of `afterq` exposes the key
+//! schedule's intermediate secrets (the AEAD key, base nonce and exporter secret), and a
+//! [`KeySchedule`] keeps no second copy of the AEAD key (issue #19).
 //!
 //! Implemented once, from the RFC: the labelled KDF functions (§4), the base-mode key
 //! schedule (§5.1), the encryption context with its sequence number (§5.2), the secret
-//! export (§5.3) and the single-shot API (§6.1). The KEM, KDF and AEAD are chosen by
-//! registry identifier at run time and reached only through the backend's `dyn` traits;
-//! nothing here imports a cryptography library or hard-codes an algorithm. HPKE always uses
-//! the **HPKE codepoint** recorded in the registry, which for a draft algorithm differs from
-//! its private-use wire ID (DESIGN.md › Draft tracking).
+//! export (§5.3) and the single-shot open (§6.1). The sender side starts from an
+//! encapsulation that has already happened, because `seal` encapsulates through its own
+//! entropy interface.
+//!
+//! The KEM, KDF and AEAD are chosen by registry identifier at run time and reached only
+//! through the backend's `dyn` traits; nothing here imports a cryptography library or
+//! hard-codes an algorithm. HPKE always uses the **HPKE codepoint** recorded in the registry,
+//! which for a draft algorithm differs from its private-use wire ID (DESIGN.md › Draft
+//! tracking).
 //!
 //! Only the base mode and two-stage (HKDF-style) KDFs are implemented. The PQ KEMs come from
 //! draft-ietf-hpke-pq-05, which is written against the HPKE revision
@@ -27,43 +27,51 @@
 //! **How it is tested.** The key schedule and contexts live in `hpke/rfc9180.rs`. The
 //! known-answer harness (`afterq-kat`, unpublished) compiles that same file privately to
 //! compare every intermediate value with the published vectors, starting from the vectors'
-//! shared secrets. The compiled code is checked directly in two ways. HPKE vectors whose KEM
-//! AfterQ serves (today 2, from the HPKE-PQ draft) are also opened through this module's
-//! public [`setup_base_receiver`]. The `PQE1` golden vectors open through
-//! [`open`](crate::open), which calls [`open_base`]. The RFC 9180 vectors use classical
-//! KEMs, so they cannot be opened this way.
-//! Deterministic encapsulation is not available here: the harness obtains
-//! `(enc, shared_secret)` from `afterq_core::hazmat` itself.
+//! shared secrets. The compiled code is checked directly in two ways. The unit tests in
+//! `hpke/vectors.rs` open the HPKE vectors whose KEM AfterQ serves (today 2, from the HPKE-PQ
+//! draft) with [`setup_base_receiver`]; `cargo xtask kat` runs them too. The `PQE1` golden
+//! vectors open through [`open`](crate::open), which calls [`open_base`]. The RFC 9180
+//! vectors use classical KEMs, so they cannot be opened this way.
 //!
 //! [RFC 9180]: https://www.rfc-editor.org/rfc/rfc9180
 
 use alloc::vec::Vec;
 
 use afterq_core::backend::Backend;
-use afterq_core::dynamic::{DynDecapsulationKey, DynEncapsulationKey};
+use afterq_core::dynamic::DynDecapsulationKey;
 use afterq_core::{AeadId, Error, KdfId, KemId, Result, SharedSecret};
 
-// Compiled again, privately, by the known-answer harness: see that file's docs.
+// Compiled again, privately, by the known-answer harness: see that file's docs. It has the
+// whole context of RFC 9180, including the secret export (§5.3), which the vectors check but
+// the envelope does not need. The harness fails on anything that it does not use either.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the secret export is used only by the vector tests"
+    )
+)]
 mod rfc9180;
+#[cfg(test)]
+mod vectors;
 
 #[cfg(test)]
 pub(crate) use rfc9180::derive_key_schedule;
-use rfc9180::run_key_schedule;
-pub use rfc9180::{KeySchedule, ReceiverContext, SenderContext};
+use rfc9180::{KeySchedule, ReceiverContext, SenderContext, run_key_schedule};
 
 /// The algorithms of one HPKE use, as registry (wire) identifiers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Suite {
+pub(crate) struct Suite {
     /// The KEM.
-    pub kem: KemId,
+    pub(crate) kem: KemId,
     /// The KDF (two-stage).
-    pub kdf: KdfId,
+    pub(crate) kdf: KdfId,
     /// The AEAD.
-    pub aead: AeadId,
+    pub(crate) aead: AeadId,
 }
 
 /// The HPKE codepoint of a registered KEM, or [`Error::UnknownAlgorithm`].
-pub fn kem_hpke_id(kem: KemId) -> Result<u16> {
+pub(crate) fn kem_hpke_id(kem: KemId) -> Result<u16> {
     kem.info()
         .and_then(|info| info.hpke_id)
         .ok_or(Error::UnknownAlgorithm)
@@ -87,24 +95,8 @@ pub(crate) fn setup_sender_with<'b>(
     .map(KeySchedule::into_sender)
 }
 
-/// `SetupBaseS(pkR, info)` (§5.1.1): encapsulates to `recipient` with the backend's RNG.
-/// Returns `enc` and the sender context.
-pub fn setup_base_sender<'b>(
-    backend: &'b dyn Backend,
-    suite: Suite,
-    recipient: &dyn DynEncapsulationKey,
-    info: &[u8],
-) -> Result<(Vec<u8>, SenderContext<'b>)> {
-    if recipient.info().id != suite.kem {
-        return Err(Error::InvalidPublicKey);
-    }
-    let (enc, shared_secret) = recipient.encapsulate()?;
-    let context = setup_sender_with(backend, suite, &shared_secret, info)?;
-    Ok((enc, context))
-}
-
 /// `SetupBaseR(enc, skR, info)` (§5.1.1).
-pub fn setup_base_receiver<'b>(
+fn setup_base_receiver<'b>(
     backend: &'b dyn Backend,
     suite: Suite,
     key: &dyn DynDecapsulationKey,
@@ -129,21 +121,8 @@ pub fn setup_base_receiver<'b>(
     .map(KeySchedule::into_receiver)
 }
 
-/// `Seal<MODE_BASE>(pkR, info, aad, pt)` (§6.1): returns `(enc, ct)`.
-pub fn seal_base(
-    backend: &dyn Backend,
-    suite: Suite,
-    recipient: &dyn DynEncapsulationKey,
-    info: &[u8],
-    aad: &[u8],
-    plaintext: &[u8],
-) -> Result<(Vec<u8>, Vec<u8>)> {
-    let (enc, mut context) = setup_base_sender(backend, suite, recipient, info)?;
-    Ok((enc, context.seal(aad, plaintext)?))
-}
-
 /// `Open<MODE_BASE>(enc, skR, info, aad, ct)` (§6.1).
-pub fn open_base(
+pub(crate) fn open_base(
     backend: &dyn Backend,
     suite: Suite,
     key: &dyn DynDecapsulationKey,
@@ -154,50 +133,6 @@ pub fn open_base(
 ) -> Result<Vec<u8>> {
     setup_base_receiver(backend, suite, key, enc, info)?.open(aad, ciphertext)
 }
-
-/// The known-answer internals that the `test-support` feature exposed in 0.1.0 are gone,
-/// with or without that feature (issue #19). Each snippet below must fail to compile;
-/// `cargo xtask features` also runs them with the feature on.
-///
-/// The raw key schedule from a shared secret:
-///
-/// ```compile_fail
-/// let _ = afterq::hpke::key_schedule;
-/// ```
-///
-/// ```compile_fail
-/// let _ = afterq::hpke::run_key_schedule;
-/// ```
-///
-/// ```compile_fail
-/// let _ = afterq::hpke::derive_key_schedule;
-/// ```
-///
-/// The getters for the AEAD key, the base nonce and the exporter secret:
-///
-/// ```compile_fail
-/// fn f(ks: &afterq::hpke::KeySchedule<'_>) { let _ = ks.key(); }
-/// ```
-///
-/// ```compile_fail
-/// fn f(ks: &afterq::hpke::KeySchedule<'_>) { let _ = ks.base_nonce(); }
-/// ```
-///
-/// ```compile_fail
-/// fn f(ks: &afterq::hpke::KeySchedule<'_>) { let _ = ks.exporter_secret(); }
-/// ```
-///
-/// The same shapes with public items compile, so the snippets above fail for the right
-/// reason:
-///
-/// ```no_run
-/// fn f(ks: afterq::hpke::KeySchedule<'_>) -> afterq::hpke::SenderContext<'_> {
-///     ks.into_sender()
-/// }
-/// let _ = afterq::hpke::setup_base_receiver;
-/// ```
-#[cfg(doctest)]
-pub struct RemovedTestSupport;
 
 #[cfg(test)]
 mod tests {
@@ -214,8 +149,9 @@ mod tests {
     fn single_shot_round_trip_and_tamper() {
         let b = backend();
         let sk = b.kem(KemId::X_WING).unwrap().generate().unwrap();
-        let pk = sk.encapsulation_key().unwrap();
-        let (enc, ct) = seal_base(b, SUITE, &*pk, b"info", b"aad", b"hello").unwrap();
+        let (enc, ss) = sk.encapsulation_key().unwrap().encapsulate().unwrap();
+        let mut sender = setup_sender_with(b, SUITE, &ss, b"info").unwrap();
+        let ct = sender.seal(b"aad", b"hello").unwrap();
         assert_eq!(ct.len(), 5 + 16);
         let pt = open_base(b, SUITE, &*sk, &enc, b"info", b"aad", &ct).unwrap();
         assert_eq!(pt, b"hello");
@@ -348,9 +284,8 @@ mod tests {
             Error::UnknownAlgorithm
         );
         let sk = b.kem(KemId::ML_KEM_768).unwrap().generate().unwrap();
-        let pk = sk.encapsulation_key().unwrap();
         assert_eq!(
-            seal_base(b, SUITE, &*pk, b"", b"", b"").unwrap_err(),
+            open_base(b, SUITE, &*sk, b"", b"", b"", b"").unwrap_err(),
             Error::InvalidPublicKey
         );
     }

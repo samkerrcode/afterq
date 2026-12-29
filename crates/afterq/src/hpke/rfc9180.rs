@@ -21,7 +21,9 @@
 //! Both builds run `clippy -D warnings`, and `afterq-kat` calls only part of this file. An
 //! item added here that `afterq-kat` does not use therefore fails as `dead_code` in the
 //! harness. Before allowing it in `afterq-kat`'s `mod` declaration, either use the item in
-//! the harness (better: test it there) or put it in `hpke.rs` instead.
+//! the harness (better: test it there) or put it in `hpke.rs` instead. `afterq` itself does
+//! not use the secret export, so its `mod` declaration expects `dead_code`; the harness is
+//! therefore the build that notices an unused item.
 //!
 //! [RFC 9180]: https://www.rfc-editor.org/rfc/rfc9180
 

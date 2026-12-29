@@ -45,14 +45,11 @@ change to any re-exported `afterq-core` item is a change to `afterq`'s public AP
 judged by the table above.
 
 What the public API covers: every public item of the four crates, including `afterq::format`,
-`afterq::armor` and `afterq::registry`, except
-
-- `afterq::hpke`, which is low level and whose module docs say it is not covered by any
-  stability promise (whether it stays public in 0.2 is decision R2,
-  [#25](https://github.com/samkerrcode/afterq/issues/25)), and
-- `afterq`'s `test-support` feature, which has no effect since 0.1.1 and is removed in
-  0.2.0 ([#24](https://github.com/samkerrcode/afterq/issues/24)). Its HPKE internals were
-  removed in 0.1.1 under this exemption.
+`afterq::armor` and `afterq::registry`, except `afterq`'s `test-support` feature, which has no
+effect since 0.1.1 and is removed in 0.2.0
+([#24](https://github.com/samkerrcode/afterq/issues/24)). Its HPKE internals were removed in
+0.1.1 under this exemption. (`afterq::hpke` was exempt too until it became crate-private for
+0.2.0: decision R2, [#25](https://github.com/samkerrcode/afterq/issues/25).)
 
 A breaking change to an exempt item still goes in the CHANGELOG, under Changed or Removed. It
 carries no `**Breaking:**` marker if it ships in a patch, where the marker is refused.
@@ -61,10 +58,10 @@ carries no `**Breaking:**` marker if it ships in a patch, where the marker is re
 API is what `afterq` exports, in the two public categories of
 [DESIGN.md › Public API surface](DESIGN.md#public-api-surface), plus `afterq-cli`'s commands and
 options. Items reached only through `afterq-core` or `afterq-backend-rustcrypto` are internal:
-changing them is not breaking and needs no CHANGELOG entry. Both exemptions above end, because
-`afterq::hpke` becomes crate-private and `test-support` is removed. The rules above still apply
-to a 0.1.x patch and to 0.2.0 itself. As a one-time transition, 0.2.0 marks every removal
-`**Breaking:**`, including the two exempt items, because callers may still have to act.
+changing them is not breaking and needs no CHANGELOG entry. The exemption above ends, because
+`test-support` is removed. The rules above still apply to a 0.1.x patch and to 0.2.0 itself. As
+a one-time transition, 0.2.0 marks every removal `**Breaking:**`, including `afterq::hpke` and
+`test-support`, which were exempt in 0.1, because callers may still have to act.
 
 Before a release, answer these from `git diff vLAST..HEAD`:
 

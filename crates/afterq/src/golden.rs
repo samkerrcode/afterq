@@ -34,6 +34,7 @@ use crate::format::{
 };
 use crate::hpke;
 use crate::keys::{PublicKey, SecretKey};
+use crate::repository::{in_repository, repo_path};
 use crate::schedule;
 
 const VECTORS_PATH: &str = "tests/vectors/pqe1/vectors.json";
@@ -1926,21 +1927,6 @@ fn generate() -> Generated {
 }
 
 // ---- Files -------------------------------------------------------------------------------
-
-fn repo_path(relative: &str) -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(relative)
-}
-
-/// Whether this crate is being built inside the AfterQ repository, where `docs/SPEC.md`
-/// and `tests/vectors/` exist. False for the published package unpacked on its own (for
-/// example by a distribution packager running `cargo test`), which ships neither.
-fn in_repository() -> bool {
-    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).canonicalize();
-    let in_repo = repo_path("crates/afterq").canonicalize();
-    matches!((here, in_repo), (Ok(a), Ok(b)) if a == b)
-}
 
 /// The text between the markers of the generated SPEC.md block, and its byte range.
 fn find_block(spec: &str) -> (usize, usize) {

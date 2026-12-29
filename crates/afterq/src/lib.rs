@@ -93,10 +93,12 @@ compile_error!("afterq: the `aws-lc-rs` backend is planned for Phase 3 and does 
 pub mod armor;
 mod envelope;
 pub mod format;
-pub mod hpke;
+mod hpke;
 #[cfg(feature = "std")]
 pub mod io;
 mod keys;
+#[cfg(test)]
+mod repository;
 mod schedule;
 mod stream;
 mod streaming;

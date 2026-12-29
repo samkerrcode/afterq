@@ -59,14 +59,14 @@ cargo deny check                              # advisories, licenses, sources (d
 
 | Command | Does |
 |---|---|
-| `cargo xtask kat [--verbose]` | KAT and negative-test report from `tests/vectors/manifest.json`; exit 1 on failure |
+| `cargo xtask kat [--verbose]` | KAT and negative-test report from `tests/vectors/manifest.json`, then the `afterq` unit tests that open the HPKE-PQ vectors with its compiled receiver (`crates/afterq/src/hpke/vectors.rs`); exit 1 on failure |
 | `cargo xtask vectors [--check]` | Regenerates the `PQE1` golden vectors (`tests/vectors/pqe1/`), the hexdump block in `docs/SPEC.md` and the manifest; `--check` fails if they are out of date (`cargo test` checks too) |
 | `cargo xtask artifacts [--tags]` | Checks every released entry of the golden vectors against `compat/released-artifacts.txt`, independently of the generator (`cargo test` does too); `--tags`, as in CI, also checks that file against the release tags (`git fetch --tags` first; needs a full clone). Never edit that file: `release prepare` adds to it |
 | `cargo xtask api` | Compares the public API with the last release and fails on every finding not listed in `compat/api-findings.json`; prints the record to add. Needs `cargo install cargo-semver-checks --version 0.52.0 --locked` and the release tags. Rules: docs/RELEASING.md › Compatibility checks in CI |
 | `cargo xtask fuzz [--seconds N] [--seed S]` | Std-only mutation fuzzer on the header parser and `open` (default 60 s); findings go to `target/fuzz-findings/` |
 | `cargo xtask examples` | Runs every example in release mode, then the shell demos in `demos/` with the release CLI (skipped without bash) |
 | `cargo xtask bench` | Runs `crates/afterq/benches/primitives.rs` and `envelope.rs`, rewrites `docs/benchmarks.md` |
-| `cargo xtask features` | Checks that no backend, or two backends, fails to build, and that the inert `test-support` feature builds and exposes none of the removed HPKE internals |
+| `cargo xtask features` | Checks that no backend, or two backends, fails to build, and that the inert `test-support` feature builds |
 | `cargo xtask targets` | `no_std` build for `thumbv7em-none-eabihf`, WASM build for `wasm32-unknown-unknown` |
 | `cargo xtask ci [--strict]` | Everything CI runs; missing targets/toolchains/tools are skipped unless `--strict` |
 | `cargo --locked xtask release prepare X.Y.Z [--dry-run] [--date YYYY-MM-DD]` | Writes a release PR's metadata and nothing else: workspace version and `=` pins (`Cargo.toml`), the workspace entries of `Cargo.lock` (checked byte for byte), the `[Unreleased]` notes moved to `[X.Y.Z]` with its links (`CHANGELOG.md`), the README's demo download, the records of newly shipped golden vectors (`compat/released-artifacts.txt`). Refuses a version that is not the next patch, minor or major, and a patch with a `**Breaking:**` entry (or a near-miss spelling); `--dry-run` writes nothing; running it again changes nothing. It transforms; `release check` validates |
