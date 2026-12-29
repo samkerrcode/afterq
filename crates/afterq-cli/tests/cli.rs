@@ -1,6 +1,8 @@
 //! End-to-end tests of the `afterq` binary: the U1, U2 and U3 behaviour the demos show.
 
 use std::collections::hash_map::RandomState;
+use std::ffi::{OsStr, OsString};
+use std::fmt::Debug;
 use std::fs;
 use std::hash::{BuildHasher, Hasher};
 use std::io::Write;
@@ -47,7 +49,7 @@ impl Drop for Dir {
     }
 }
 
-fn afterq(dir: &Path, args: &[&str], stdin: Option<&[u8]>) -> Output {
+fn afterq(dir: &Path, args: &[impl AsRef<OsStr>], stdin: Option<&[u8]>) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_afterq"))
         .args(args)
         .current_dir(dir)
@@ -64,7 +66,7 @@ fn afterq(dir: &Path, args: &[&str], stdin: Option<&[u8]>) -> Output {
     child.wait_with_output().unwrap()
 }
 
-fn ok(dir: &Path, args: &[&str]) -> Output {
+fn ok(dir: &Path, args: &[impl AsRef<OsStr> + Debug]) -> Output {
     let out = afterq(dir, args, None);
     assert!(
         out.status.success(),
@@ -74,7 +76,7 @@ fn ok(dir: &Path, args: &[&str]) -> Output {
     out
 }
 
-fn fails(dir: &Path, args: &[&str], code: i32, message: &str) {
+fn fails(dir: &Path, args: &[impl AsRef<OsStr> + Debug], code: i32, message: &str) {
     let out = afterq(dir, args, None);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(code), "afterq {args:?}: {stderr}");
@@ -1982,4 +1984,153 @@ fn an_unlisted_directory_is_reported_and_not_fatal() {
     assert!(stderr.contains("could not check"), "{stderr}");
     ok(dir, &["open", "-k", "k.key", "-o", "msg.out", "sub/s.pqe"]);
     assert_eq!(fs::read(d.path("msg.out")).unwrap(), b"hello");
+}
+
+/// `before` and `after` around something that is not valid Unicode. `which` (0 or 1) chooses
+/// between two, which look the same when they are printed.
+#[cfg(any(unix, windows))]
+fn not_unicode(before: &str, which: u8, after: &str) -> OsString {
+    #[cfg(unix)]
+    let middle = <OsString as std::os::unix::ffi::OsStringExt>::from_vec(vec![0xfe + which]);
+    // A surrogate without its other half.
+    #[cfg(windows)]
+    let middle =
+        <OsString as std::os::windows::ffi::OsStringExt>::from_wide(&[0xd800 + u16::from(which)]);
+    let mut s = OsString::from(before);
+    s.push(middle);
+    s.push(after);
+    s
+}
+
+/// Issue #70: an argument that is not valid Unicode made every command panic. This holds on every
+/// file system: none of these files exists.
+#[cfg(any(unix, windows))]
+#[test]
+fn arguments_that_are_not_unicode_do_not_panic() {
+    let d = Dir::new("not-unicode-args");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    let odd = not_unicode("x", 1, "");
+    let s = OsStr::new;
+    let (key, public) = (s("k.key"), s("k.key.pub"));
+
+    // Text: a usage error.
+    let usage: [&[&OsStr]; 7] = [
+        &[&odd],
+        &[s("inspect"), &not_unicode("--x", 1, "")],
+        &[s("keygen"), s("--kem"), &odd],
+        &[s("seal"), &not_unicode("--suite=", 1, "")],
+        &[s("seal"), s("-r"), public, s("-c"), &odd],
+        &[s("open"), s("-k"), key, s("--context-hex"), &odd],
+        &[s("open"), s("-k"), key, s("--require-suite"), &odd],
+    ];
+    for args in usage {
+        fails(dir, args, 2, "Run `afterq --help` for usage.");
+    }
+    // Files: looked for, and not found.
+    let files: [&[&OsStr]; 5] = [
+        &[s("inspect"), &odd],
+        &[s("inspect"), s("--"), &not_unicode("-", 1, "")],
+        &[s("seal"), s("-r"), &odd],
+        &[s("open"), s("-k"), &odd],
+        &[s("open"), &not_unicode("--key=", 1, "")],
+    ];
+    for args in files {
+        fails(dir, args, 1, "os error");
+    }
+    assert_eq!(d.names(), ["k.key", "k.key.pub"]);
+}
+
+/// Issue #70: every command works on files whose names are not valid Unicode, and only on those
+/// files, not on ones whose names look the same when they are printed.
+#[cfg(any(unix, windows))]
+#[test]
+fn files_whose_names_are_not_unicode() {
+    let d = Dir::new("not-unicode-files");
+    let dir = &d.0;
+    let listed = || {
+        let mut names: Vec<OsString> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    // Some file systems refuse such names (APFS) or change them (HFS+).
+    let probe = not_unicode("probe", 0, "");
+    let written = fs::write(dir.join(&probe), b"");
+    let stored = written.is_ok() && listed() == [probe.clone()];
+    let expected_here = cfg!(any(target_os = "linux", windows));
+    assert!(stored || !expected_here, "not tested: {written:?}");
+    if !stored {
+        return;
+    }
+    fs::remove_file(dir.join(&probe)).unwrap();
+
+    let s = OsStr::new;
+    let read = |name: &OsStr| fs::read(dir.join(name)).unwrap();
+    let mut expected = Vec::new();
+    // A dash comes first in some, so that only `--` or the option before it makes it a name.
+    for (which, message) in [(0, b"first message "), (1, b"second message")] {
+        let key = not_unicode("-k", which, ".key");
+        let public = not_unicode("-k", which, ".key.pub");
+        let plain = not_unicode("-m", which, ".txt");
+        let sealed = not_unicode("m", which, ".pqe");
+        let opened = not_unicode("o", which, "");
+        let inline = |option: &str, rest: &str| not_unicode(option, which, rest);
+        fs::write(dir.join(&plain), message).unwrap();
+
+        ok(dir, &[s("keygen"), &inline("--output=-k", ".key")]);
+        let seal = [
+            s("seal"),
+            s("--allow-experimental"),
+            s("-r"),
+            &public,
+            &inline("--output=m", ".pqe"),
+            s("--"),
+            &plain,
+        ];
+        ok(dir, &seal);
+        ok(dir, &[s("open"), s("-k"), &key, s("-o"), &opened, &sealed]);
+        assert_eq!(read(&opened), message);
+        let open = [s("open"), &inline("--key=-k", ".key"), &sealed];
+        assert_eq!(ok(dir, &open).stdout, message);
+
+        // The file itself is recognized: nothing is replaced without --force, nor the input with.
+        fails(dir, &seal, 1, "exists; pass --force");
+        fails(
+            dir,
+            &[
+                s("open"),
+                s("--force"),
+                s("-k"),
+                &key,
+                s("-o"),
+                &sealed,
+                &sealed,
+            ],
+            1,
+            "is the input file",
+        );
+        let inspected = ok(dir, &[s("inspect"), s("--"), &key]);
+        let inspected = String::from_utf8_lossy(&inspected.stdout);
+        assert!(inspected.contains("key pair:    matches"), "{inspected}");
+        expected.extend([key, public, plain, sealed, opened]);
+    }
+    expected.sort();
+    assert_eq!(listed(), expected);
+    let keys = [0, 1].map(|which| read(&not_unicode("-k", which, ".key")));
+    assert_ne!(keys[0], keys[1]);
+
+    // `leftovers` finds and deletes only the files of the name it is given.
+    let hidden = [0, 1].map(|which| not_unicode(".m", which, ".pqe.afterq-0123456789abcdef"));
+    for name in &hidden {
+        fs::write(dir.join(name), b"unfinished").unwrap();
+    }
+    let file = not_unicode("m", 1, ".pqe");
+    let out = ok(dir, &[s("leftovers"), &file]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains(": 1. This goes by"));
+    ok(dir, &[s("leftovers"), s("--delete"), &file]);
+    assert!(dir.join(&hidden[0]).exists());
+    assert!(!dir.join(&hidden[1]).exists());
 }
