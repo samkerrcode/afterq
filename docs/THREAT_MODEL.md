@@ -194,12 +194,17 @@ These are outside what layer 1 gives. The README states them (decision D2.4).
      replaces it.
    - These checks come before the work, so the command also remembers what was at the
      destination, and with `--force` compares again just before publishing (issue #73). If that
-     is no longer the same, unchanged file, it refuses and deletes the new output. If nothing was
+     is no longer the same, unchanged file, it refuses and tries to delete the new output. As
+     after any failure, that can fail and leave the hidden file, which for `open` holds
+     decrypted data (risk 8). If nothing was
      there, publishing itself refuses a file that has appeared, in one step (risk 9 has the
      exception, on file systems without hard links). To replace a file takes two steps, the
      comparison and the rename, and `std` cannot join them: a file that takes the name between
      them, after the output has been synced, is still replaced. `keygen` moves the old secret key
-     aside before it compares it, so it deletes no other file.
+     aside before it compares it, so it deletes no other file. If it fails after publishing the
+     new secret key, it compares `FILE` with that key before it removes it or puts the old one
+     over it, with the same gap between the two steps. If another file is there, it leaves that
+     file, and says where it keeps the old key.
    - "The same file" is judged by device and inode (on Unix), size and modification time. A
      change that keeps all of these, made by someone who sets the time back, is not noticed.
      Elsewhere only size and time are compared.
@@ -210,8 +215,9 @@ These are outside what layer 1 gives. The README states them (decision D2.4).
    - `seal`, `open` and `keygen` replace only a regular file, a link to one, or a link to
      nothing (issue #74). They refuse anything else, such as a named pipe, a device or a link
      to a directory.
-   - Only the CLI checks. `io::open_to_path` and `StagedFile` with `Overwrite::Allow` replace
-     whatever is there.
+   - Only the CLI checks. `io::open_to_path` and `StagedFile::publish` with `Overwrite::Allow`
+     replace whatever is there. An application can make its own check with
+     `StagedFile::publish_checked`.
 
 ## What later phases add
 

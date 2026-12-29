@@ -143,6 +143,8 @@ fn publishing_keeps_its_signatures() {
     type OpenToPath =
         fn(&dyn Keys, &[u8], &OpenPolicy, Empty, &Path, Overwrite) -> io::Result<OpenFileOutcome>;
     let _: Publish = StagedFile::publish;
+    type Checked = fn(StagedFile, Overwrite, fn() -> io::Result<()>) -> io::Result<PublishOutcome>;
+    let _: Checked = StagedFile::publish_checked;
     let _: OpenToPath = open_to_path;
     let _ = |outcome: OpenFileOutcome| -> (u64, Option<PathBuf>) {
         (outcome.bytes_written, outcome.publication.leftover)
