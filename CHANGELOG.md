@@ -17,6 +17,19 @@ Everything here is **experimental and unaudited**.
   0.1.1. When upgrading to 0.2.0, remove it from your dependency's feature list. No replacement
   is needed. ([#24](https://github.com/samkerrcode/afterq/issues/24))
 
+### Fixed
+
+- `afterq seal -o OUT` refuses when `OUT` exists and it cannot find out whether it is the input
+  file. Before, it went on as if the two were different files. Input from a pipe or a terminal
+  is not affected. ([#38](https://github.com/samkerrcode/afterq/issues/38))
+- `afterq open -o`, `seal -o` and `keygen` warn if a finished file also keeps its hidden name
+  (`.NAME.afterq-…`) because that name could not be removed. After `open -o`, deleting only the
+  visible file would leave the plaintext on disk.
+  ([#30](https://github.com/samkerrcode/afterq/issues/30))
+- When these commands refuse to replace an existing file that is empty, they say that it may be
+  a placeholder left by an interrupted command. This can happen on file systems without hard
+  links. ([#30](https://github.com/samkerrcode/afterq/issues/30))
+
 ## [0.1.1] - 2026-12-17
 
 ### Added

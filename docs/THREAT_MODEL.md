@@ -142,8 +142,9 @@ These are outside what layer 1 gives. The README states them (decision D2.4).
    and `afterq open -o`, `seal -o` and `keygen` warn about any they find for their output.
    This goes by name only. A match does not show that a file is abandoned, that AfterQ made
    it, or what it holds: a running command's files match too, and so does a published
-   file's second name if removing that name after the hard link failed. No warning is
-   no guarantee either: a directory that cannot be listed is reported, but names are
+   file's second name if removing that name after the hard link failed. The CLI command that
+   published the file reports that at the time (issue #30), because only it knows that the
+   name is safe to remove. No warning is no guarantee either: a directory that cannot be listed is reported, but names are
    compared exactly (not case-insensitively). Nothing deletes or restores these files,
    because a kept-aside key may be the only copy of a key that existing files need. The
    CLI says to check a kept-aside key's fingerprint with `afterq inspect` before restoring
@@ -153,7 +154,9 @@ These are outside what layer 1 gives. The README states them (decision D2.4).
    name by exclusive creation and renames over the reservation: a process that deletes the
    reservation and puts its own file there in that moment would have it replaced. A
    process killed between the reservation and the rename leaves it as an empty
-   file (owner-only on Unix) under the destination name.
+   file (owner-only on Unix) under the destination name. Later commands refuse that name
+   without `--force`, and the CLI says that an empty file there may be such a placeholder
+   (issue #30).
 
 ## What later phases add
 
