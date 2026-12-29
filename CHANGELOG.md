@@ -40,8 +40,6 @@ Everything here is **experimental and unaudited**.
   (`#[must_use]`): look at `leftover` (`.publication.leftover` after `open_to_path`), because
   while that name exists, deleting only the destination leaves the contents on disk.
   ([#68](https://github.com/samkerrcode/afterq/issues/68))
-- `afterq open -o` names the output file in the message for any I/O error, also one from
-  reading the input: `open into OUT: …`. (#68)
 - `afterq open -o`, `seal -o` and `keygen` describe at most 3 leftover hidden files for each
   output and count the rest, which `afterq leftovers` lists. Files that may be an earlier secret
   key are always described: those kept aside, and any next to a key file. (#28)
@@ -84,6 +82,13 @@ Everything here is **experimental and unaudited**.
 
 ### Fixed
 
+- With `--force`, `afterq seal`, `open` and `keygen` replace only the file that was at the
+  output's name when they started. If it was changed, moved or deleted meanwhile, or if a file
+  appeared where there was none, they fail, leave what is there alone and delete the new
+  output. Before, a file that took the name during a long run was replaced, whatever it was.
+  What this cannot rule out is in
+  [THREAT_MODEL.md](docs/THREAT_MODEL.md#residual-risks-to-review), risk 10.
+  ([#73](https://github.com/samkerrcode/afterq/issues/73))
 - `afterq seal`, `open` and `keygen` refuse an existing output that is not a regular file, with
   or without `--force`: a directory, a named pipe, a socket, a device, or a link to one of
   these. Before, `--force` replaced all but a directory with a regular file, including a link

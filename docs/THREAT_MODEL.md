@@ -192,15 +192,24 @@ These are outside what layer 1 gives. The README states them (decision D2.4).
      armor's `BEGIN` line or the start of a key record. A key with a damaged start, or further
      inside another file (an archive, a note, another tool's format), is not, and `--force`
      replaces it.
-   - The check comes before the work, and publishing is a later step. A file that takes the
-     destination's name in between is replaced.
+   - These checks come before the work, so the command also remembers what was at the
+     destination, and with `--force` compares again just before publishing (issue #73). If that
+     is no longer the same, unchanged file, it refuses and deletes the new output. If nothing was
+     there, publishing itself refuses a file that has appeared, in one step (risk 9 has the
+     exception, on file systems without hard links). To replace a file takes two steps, the
+     comparison and the rename, and `std` cannot join them: a file that takes the name between
+     them, after the output has been synced, is still replaced. `keygen` moves the old secret key
+     aside before it compares it, so it deletes no other file.
+   - "The same file" is judged by device and inode (on Unix), size and modification time. A
+     change that keeps all of these, made by someone who sets the time back, is not noticed.
+     Elsewhere only size and time are compared.
    - On Windows, `std` gives no file identity (issue #14), so two names count as one file if
      their size, times and attributes agree and the output cannot be opened exclusively while
      the input is open. Standard input whose file information cannot be read counts as a pipe
      or a console, so if it is a redirected file after all, it is not protected.
    - `seal`, `open` and `keygen` replace only a regular file, a link to one, or a link to
      nothing (issue #74). They refuse anything else, such as a named pipe, a device or a link
-     to a directory. Like the other checks, this one comes before the work.
+     to a directory.
    - Only the CLI checks. `io::open_to_path` and `StagedFile` with `Overwrite::Allow` replace
      whatever is there.
 

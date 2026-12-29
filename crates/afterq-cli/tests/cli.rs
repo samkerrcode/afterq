@@ -1004,6 +1004,102 @@ fn only_a_regular_file_is_ever_replaced() {
     assert!(!d.path("missing").exists());
 }
 
+/// Runs a command that writes `out` from standard input, and calls `meanwhile` while it waits for
+/// the second half of `input`, after it has checked and staged its output.
+fn afterq_interrupted(d: &Dir, args: &[&str], input: &[u8], meanwhile: impl FnOnce()) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_afterq"))
+        .args(args)
+        .current_dir(&d.0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let (first, second) = input.split_at(input.len() / 2);
+    stdin.write_all(first).unwrap();
+    let staged = || d.names().iter().any(|n| n.starts_with(".out.afterq-"));
+    let start = std::time::Instant::now();
+    while !staged() {
+        assert!(start.elapsed() < Duration::from_secs(30), "nothing staged");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    meanwhile();
+    stdin.write_all(second).unwrap();
+    drop(stdin);
+    child.wait_with_output().unwrap()
+}
+
+/// Issue #73: `--force` replaced whatever had taken the destination's name while the command
+/// ran, although only the file there at the start was checked.
+#[test]
+fn force_replaces_only_the_file_it_checked() {
+    let d = Dir::new("recheck");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    ok(dir, &["keygen", "-o", "stray.key"]);
+    let stray = fs::read(d.path("stray.key")).unwrap();
+    let message = [b'm'; 1000];
+    fs::write(d.path("msg"), message).unwrap();
+    ok(dir, &[&SEAL[..], &["-o", "m.pqe", "msg"]].concat());
+    let sealed = fs::read(d.path("m.pqe")).unwrap();
+    let out = d.path("out");
+
+    let seal = [&SEAL[..], &["--force", "-o", "out"]].concat();
+    let open = vec!["open", "-k", "k.key", "--force", "-o", "out"];
+    for (args, input) in [(&seal, &message[..]), (&open, &sealed[..])] {
+        let old = Some(&b"old output"[..]);
+        // What is there before and after `meanwhile`, and what the refusal says.
+        type Case<'a> = (Option<&'a [u8]>, Option<&'a [u8]>, &'a str);
+        let cases: [Case<'_>; 4] = [
+            (old, Some(&stray), "out changed while"),
+            (old, Some(b"written to in place"), "out changed while"),
+            (old, None, "out was moved or deleted while"),
+            (None, Some(&stray), "out appeared while"),
+        ];
+        for (before, after, refusal) in cases {
+            let _ = fs::remove_file(&out);
+            if let Some(bytes) = before {
+                fs::write(&out, bytes).unwrap();
+            }
+            let result = afterq_interrupted(&d, args, input, || match after {
+                Some(bytes) if bytes == stray => {
+                    fs::write(d.path("moved"), bytes).unwrap();
+                    fs::rename(d.path("moved"), &out).unwrap();
+                }
+                Some(bytes) => fs::write(&out, bytes).unwrap(),
+                None => fs::remove_file(&out).unwrap(),
+            });
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            assert_eq!(
+                result.status.code(),
+                Some(1),
+                "{args:?} {refusal}: {stderr}"
+            );
+            assert!(stderr.contains(refusal), "{args:?}: {stderr}");
+            assert_eq!(fs::read(&out).ok().as_deref(), after, "{args:?} {refusal}");
+            // The new output is gone, its hidden name included.
+            assert!(!d.names().iter().any(|n| n.starts_with('.')), "{args:?}");
+        }
+        // Nothing changed: replaced, or created, as before.
+        for before in [old, None] {
+            let _ = fs::remove_file(&out);
+            if let Some(bytes) = before {
+                fs::write(&out, bytes).unwrap();
+            }
+            let result = afterq_interrupted(&d, args, input, || ());
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            assert!(result.status.success(), "{args:?}: {stderr}");
+            let written = fs::read(&out).unwrap();
+            if args[0] == "open" {
+                assert_eq!(written, message);
+            } else {
+                assert_eq!(ok(dir, &["open", "-k", "k.key", "out"]).stdout, message);
+            }
+        }
+    }
+}
+
 /// Issue #38: a pipe is never refused as "could not compare", on any platform.
 #[test]
 fn seal_force_from_a_pipe_replaces_an_existing_output() {
