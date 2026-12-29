@@ -959,6 +959,225 @@ fn leftovers_lists_hidden_files_and_changes_nothing() {
     );
 }
 
+/// Issue #28, decision R5: `leftovers --delete` deletes unfinished output, and nothing that
+/// may be a secret key, that belongs to another destination or that is not a regular file.
+#[test]
+fn leftovers_delete_keeps_every_possible_secret_key() {
+    let d = Dir::new("delete");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    let key = fs::read(d.path("k.key")).unwrap();
+    let hidden = |n: u8| format!(".k.key.afterq-{n:016x}");
+    let kept_aside = ".k.key.afterq-old-0123456789abcdef";
+    // Kept by name alone, whatever it holds.
+    fs::write(d.path(kept_aside), b"anything").unwrap();
+    // The name 0.1.0 gave an earlier key; the same, damaged; a new key cut short.
+    fs::write(d.path(&hidden(1)), &key).unwrap();
+    fs::write(d.path(&hidden(2)), &key[20..]).unwrap();
+    fs::write(d.path(&hidden(3)), &key[..50]).unwrap();
+    fs::create_dir(d.path(&hidden(4))).unwrap();
+    // Of other destinations, or not a generated name.
+    for name in [
+        ".other.afterq-0123456789abcdef",
+        ".k.key.afterq-notes",
+        ".K.KEY.afterq-00000000000000ff",
+        "k.key.bak",
+    ] {
+        fs::write(d.path(name), b"unverified").unwrap();
+    }
+    let before = d.names();
+
+    // Unfinished output, a file too large to be a key, and an unpublished public key.
+    let public = ".k.key.pub.afterq-0011223344556677".to_owned();
+    fs::write(d.path(&hidden(5)), b"unverified plaintext").unwrap();
+    fs::write(d.path(&hidden(6)), b"").unwrap();
+    fs::write(d.path(&hidden(7)), vec![0; (4 << 20) + 1]).unwrap();
+    fs::copy(d.path("k.key.pub"), d.path(&public)).unwrap();
+    let unfinished = [hidden(5), hidden(6), hidden(7), public];
+
+    // Without the flag nothing is deleted, and the report names the command that does.
+    let all = d.names();
+    let out = ok(dir, &["leftovers", "k.key"]);
+    let report = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        report.contains("afterq leftovers --delete k.key"),
+        "{report}"
+    );
+    assert_eq!(d.names(), all);
+
+    let out = ok(dir, &["leftovers", "--delete", "k.key"]);
+    assert!(out.stderr.is_empty());
+    let report = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(d.names(), before);
+    assert!(report.starts_with("Deleted 4 of"), "{report}");
+    for name in &unfinished {
+        assert!(report.contains(&format!("\n  {name}\n")), "{report}");
+    }
+    let kept = |name: &str| {
+        let start = format!("Kept: {name} ");
+        let line = report.lines().find(|l| l.starts_with(&start));
+        line.unwrap_or_else(|| panic!("{name}: {report}"))
+    };
+    assert!(kept(kept_aside).contains("keep it"), "{report}");
+    for n in 1..=3 {
+        assert!(kept(&hidden(n)).contains("secret key"), "{report}");
+    }
+    assert!(kept(&hidden(4)).contains("not a regular file"), "{report}");
+    assert_eq!(fs::read(d.path("k.key")).unwrap(), key);
+    assert_eq!(fs::read(d.path(&hidden(1))).unwrap(), key);
+
+    // Again: nothing left to delete, and that is no failure.
+    let out = ok(dir, &["leftovers", "--delete", "k.key"]);
+    let report = String::from_utf8(out.stdout).unwrap();
+    assert!(report.starts_with("Deleted 0 of"), "{report}");
+    assert_eq!(d.names(), before);
+}
+
+/// Decision R5: no link is followed, and a file that cannot be examined is kept and makes the
+/// command fail, after it has dealt with the others.
+#[cfg(unix)]
+#[test]
+fn leftovers_delete_keeps_what_it_cannot_examine() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let d = Dir::new("examine");
+    let dir = &d.0;
+    let [link, dangling, locked, plain] = [1, 2, 3, 4].map(|n| format!(".f.afterq-{n:016x}"));
+    fs::write(d.path("target"), b"precious").unwrap();
+    symlink("target", d.path(&link)).unwrap();
+    symlink("missing", d.path(&dangling)).unwrap();
+    fs::write(d.path(&locked), b"unknown").unwrap();
+    fs::write(d.path(&plain), b"unverified").unwrap();
+    fs::set_permissions(d.path(&locked), fs::Permissions::from_mode(0o000)).unwrap();
+    let readable = fs::read(d.path(&locked)).is_ok(); // as root, for example
+
+    let out = afterq(dir, &["leftovers", "--delete", "f"], None);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!d.path(&plain).exists());
+    assert_eq!(fs::read(d.path("target")).unwrap(), b"precious");
+    for name in [&link, &dangling] {
+        assert!(fs::symlink_metadata(d.path(name)).is_ok(), "{name}");
+        assert!(stdout.contains(&format!("Kept: {name} is not")), "{stdout}");
+    }
+    if !readable {
+        assert_eq!(out.status.code(), Some(1));
+        assert!(d.path(&locked).exists());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("still there"), "{stderr}");
+        assert!(stderr.contains(&locked), "{stderr}");
+    }
+}
+
+/// Decision R5: a running command's file cannot be told from an abandoned one. Deleting it
+/// makes that command fail, and leaves its destination as it was.
+#[test]
+fn leftovers_delete_only_fails_a_running_command() {
+    let d = Dir::new("running");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    for force in [true, false] {
+        let mut args = vec!["seal", "-r", "k.key.pub", "--allow-experimental"];
+        args.extend(["-o", "out"]);
+        if force {
+            args.push("--force");
+            fs::write(d.path("out"), b"earlier output").unwrap();
+        } else {
+            fs::remove_file(d.path("out")).unwrap();
+        }
+        let before = d.names();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_afterq"))
+            .args(&args)
+            .current_dir(dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // It has staged its output and waits for input.
+        for _ in 0..1000 {
+            if d.names() != before {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_ne!(d.names(), before, "nothing was staged");
+        let out = ok(dir, &["leftovers", "--delete", "out"]);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.starts_with("Deleted 1 of"), "{stdout}");
+
+        let mut input = child.stdin.take().unwrap();
+        // It may have failed already, and closed the pipe.
+        let _ = input.write_all(b"new contents");
+        drop(input);
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "force: {force}");
+        assert_eq!(d.names(), before, "force: {force}");
+        if force {
+            assert_eq!(fs::read(d.path("out")).unwrap(), b"earlier output");
+        }
+    }
+}
+
+/// Issue #28: many leftover files give a few warnings and a count, but a possible earlier
+/// secret key is always named.
+#[test]
+fn many_leftovers_give_few_warnings() {
+    let d = Dir::new("many");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    fs::write(d.path("msg"), b"hello").unwrap();
+    let names = |dest: &str| -> Vec<String> {
+        (0..6).map(|n| format!(".{dest}.afterq-{n:016x}")).collect()
+    };
+    let old = [
+        ".out.afterq-old-00000000000000aa",
+        ".out.afterq-old-00000000000000bb",
+    ];
+    for name in names("out").iter().chain(&names("k.key")) {
+        fs::write(d.path(name), b"x").unwrap();
+    }
+    for name in old {
+        fs::write(d.path(name), b"x").unwrap();
+    }
+    let warnings = |args: &[&str]| {
+        let out = afterq(dir, args, None);
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let seal = |out| {
+        warnings(&[
+            "seal",
+            "-r",
+            "k.key.pub",
+            "--allow-experimental",
+            "-o",
+            out,
+            "msg",
+        ])
+    };
+    let stderr = seal("out");
+    let staged = names("out");
+    for name in staged[..3].iter().map(String::as_str).chain(old) {
+        assert!(stderr.contains(name), "{name}: {stderr}");
+    }
+    for name in &staged[3..] {
+        assert!(!stderr.contains(name.as_str()), "{name}: {stderr}");
+    }
+    assert!(stderr.contains("3 more hidden files"), "{stderr}");
+    assert!(stderr.contains("`afterq leftovers out`"), "{stderr}");
+    // The list itself is complete.
+    let out = ok(dir, &["leftovers", "out"]);
+    let report = String::from_utf8(out.stdout).unwrap();
+    for name in &staged {
+        assert!(report.contains(name.as_str()), "{name}: {report}");
+    }
+    // Next to a key file, each may be a key that 0.1.0 kept aside: all are named.
+    for stderr in [warnings(&["keygen", "-o", "k.key"]), seal("k.key")] {
+        for name in names("k.key") {
+            assert!(stderr.contains(&name), "{name}: {stderr}");
+        }
+        assert!(!stderr.contains("more hidden files"), "{stderr}");
+    }
+}
+
 /// Issue #28: a `keygen --force` killed after it published the new secret key and before the
 /// new public key leaves FILE and FILE.pub from different pairs. `inspect` says so from
 /// either half, and so does the next `keygen`.

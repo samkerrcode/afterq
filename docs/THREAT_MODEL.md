@@ -146,11 +146,19 @@ These are outside what layer 1 gives. The README states them (decision D2.4).
    published the file reports that at the time (issue #30), because only it knows which
    hidden name it used. It checks that the name exists, not what it holds, so it says to
    check the published file before removing the hidden name. No warning is no guarantee either: a directory that cannot be listed is reported, but names are
-   compared exactly (not case-insensitively). Nothing deletes or restores these files,
-   because a kept-aside key may be the only copy of a key that existing files need. The
+   compared exactly (not case-insensitively). Nothing restores these files, and only
+   `afterq leftovers --delete` deletes any (below), because a kept-aside key may be the only
+   copy of a key that existing files need. The
    CLI says to check a kept-aside key's fingerprint with `afterq inspect` before restoring
    it, and never to delete either key until it is known to be unneeded.
    `afterq leftovers FILE` gives the same report without writing anything (issue #28).
+   `afterq leftovers --delete FILE` (decision R5) deletes the regular files among them whose
+   names are not the kept-aside form and whose contents show no sign of a secret key: neither
+   the armor label anywhere, nor the start of a key record. It does not read a file larger than
+   the largest key file AfterQ reads, which is no usable key. It keeps what it cannot examine,
+   and follows no links. Two limits: it only removes the name, so the contents may be
+   recoverable from the disk; and it cannot tell a running command's file from an abandoned
+   one. Deleting that file makes the command fail with its destination unchanged.
    A `keygen --force` killed after it published the new secret key and before the new public
    key leaves `FILE` and `FILE.pub` from different pairs: data sealed to that `FILE.pub` needs
    the kept-aside key. `afterq inspect` on either file and the next `keygen` compare the two

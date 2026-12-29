@@ -16,7 +16,7 @@ pub enum Command {
     Seal(Seal),
     Open(Open),
     Inspect(Option<PathBuf>),
-    Leftovers(PathBuf),
+    Leftovers(Leftovers),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -48,6 +48,12 @@ pub struct Open {
     pub output: Option<PathBuf>,
     pub force: bool,
     pub input: Option<PathBuf>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Leftovers {
+    pub file: PathBuf,
+    pub delete: bool,
 }
 
 fn usage<T>(message: impl Into<String>) -> Result<T, Usage> {
@@ -108,6 +114,7 @@ struct Raw {
     output: Option<PathBuf>,
     force: bool,
     provisional: bool,
+    delete: bool,
     positional: Vec<PathBuf>,
 }
 
@@ -171,12 +178,13 @@ pub fn parse(args: &[String]) -> Result<Command, Usage> {
             "-o" | "--output" => raw.output = Some(PathBuf::from(value()?)),
             "--force" => raw.force = true,
             "--provisional" => raw.provisional = true,
+            "--delete" => raw.delete = true,
             other => return usage(format!("unknown option {other:?} for {command}")),
         }
         if inline.is_some()
             && matches!(
                 name,
-                "--allow-experimental" | "--armor" | "--force" | "--provisional"
+                "--allow-experimental" | "--armor" | "--force" | "--provisional" | "--delete"
             )
         {
             return usage(format!("{name} takes no value"));
@@ -216,6 +224,7 @@ pub fn parse(args: &[String]) -> Result<Command, Usage> {
             "force",
             "input",
         ],
+        "leftovers" => &["delete", "input"],
         _ => &["input"],
     };
     let given = [
@@ -230,6 +239,7 @@ pub fn parse(args: &[String]) -> Result<Command, Usage> {
         ("output", raw.output.is_some()),
         ("force", raw.force),
         ("provisional", raw.provisional),
+        ("delete", raw.delete),
         ("input", input.is_some()),
     ];
     if let Some((name, _)) = given.iter().find(|(n, g)| *g && !allowed.contains(n)) {
@@ -285,7 +295,10 @@ pub fn parse(args: &[String]) -> Result<Command, Usage> {
             })
         }
         "leftovers" => match input {
-            Some(file) if file.as_os_str() != "-" => Command::Leftovers(file),
+            Some(file) if file.as_os_str() != "-" => Command::Leftovers(Leftovers {
+                file,
+                delete: raw.delete,
+            }),
             _ => return usage("leftovers needs a FILE"),
         },
         _ => Command::Inspect(input),
@@ -342,7 +355,15 @@ mod tests {
             })
         );
         assert_eq!(p("inspect f").unwrap(), Command::Inspect(Some("f".into())));
-        assert_eq!(p("leftovers f").unwrap(), Command::Leftovers("f".into()));
+        for (args, delete) in [("leftovers f", false), ("leftovers --delete f", true)] {
+            assert_eq!(
+                p(args).unwrap(),
+                Command::Leftovers(Leftovers {
+                    file: "f".into(),
+                    delete,
+                })
+            );
+        }
     }
 
     #[test]
@@ -367,6 +388,10 @@ mod tests {
             "leftovers -",
             "leftovers a b",
             "leftovers a --force",
+            "leftovers --delete",
+            "leftovers --delete=yes a",
+            "open -k a --delete",
+            "inspect --delete a",
             "seal -r",
         ] {
             assert!(p(bad).is_err(), "{bad}");

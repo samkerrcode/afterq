@@ -39,7 +39,7 @@ Usage:
   afterq seal -r PUBKEY... [-s SUITE] [-c CONTEXT] --allow-experimental [-a] [-o OUT] [--force] [IN]
   afterq open -k KEY... [-c CONTEXT] [--require-suite SUITE] [--provisional] [-o OUT] [--force] [IN]
   afterq inspect [IN]
-  afterq leftovers FILE
+  afterq leftovers [--delete] FILE
   afterq --version | --help
 
 keygen   Writes a secret key to FILE and its public key to FILE.pub. On Unix the secret
@@ -56,7 +56,10 @@ inspect  Describes an encrypted file or key file, and the status of every algori
          and says whether the two belong together.
 leftovers
          Lists hidden files that an interrupted command may have left next to FILE or
-         FILE.pub. It goes by their names: it opens, changes and deletes nothing.
+         FILE.pub. It goes by their names: it opens, changes and deletes nothing. With
+         --delete it reads them, and deletes those that show no sign of a secret key. It
+         never deletes a file that holds or may hold one. First make sure that no other
+         afterq command is writing FILE: it would fail.
 
 Options:
   -s, --suite SUITE         default, default-xchacha, cnsa2, embedded (default: default)
@@ -73,6 +76,7 @@ Options:
   -o, --output FILE         write to FILE instead of standard output
       --force               replace an existing output file (never the input file)
       --provisional         stream unverified plaintext to standard output
+      --delete              with leftovers: delete unfinished output, but no secret key
 
 Exit status: 0 success, 1 failure, 2 usage error.
 ";
@@ -99,7 +103,7 @@ fn main() -> ExitCode {
         Command::Seal(s) => seal(&s),
         Command::Open(o) => open(&o),
         Command::Inspect(input) => inspect::run(input.as_deref()),
-        Command::Leftovers(file) => recovery::leftovers(&file),
+        Command::Leftovers(l) => recovery::leftovers(&l.file, l.delete),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -253,8 +257,8 @@ fn stage(dest: &Path, access: Access, bytes: &[u8]) -> Result<StagedFile, String
 fn keygen(k: &Keygen) -> Result<(), String> {
     let kem = kem_for(k);
     let public_path = public_path_for(&k.output);
-    warn_leftovers(&k.output);
-    warn_leftovers(&public_path);
+    warn_leftovers(&k.output, true);
+    warn_leftovers(&public_path, false);
     warn_mismatched_pair(&k.output, &public_path, k.force);
     for path in [&k.output, &public_path] {
         if !k.force && exists(path) {
@@ -624,7 +628,7 @@ fn seal(s: &Seal) -> Result<(), String> {
     let input = Box::new(BufReader::with_capacity(1 << 16, input));
     match &s.output {
         Some(path) => {
-            warn_leftovers(path);
+            warn_leftovers(path, exists(&public_path_for(path)));
             // Publishing replaces the output only once it is complete, but replacing the
             // input with its own ciphertext would still lose the plaintext.
             match is_input(s.input.as_deref(), handle, path) {
@@ -726,7 +730,7 @@ fn open(o: &Open) -> Result<(), String> {
     };
     match &o.output {
         Some(path) => {
-            warn_leftovers(path);
+            warn_leftovers(path, exists(&public_path_for(path)));
             // Saves the work when the answer is already known; publishing decides.
             if !o.force && exists(path) {
                 return Err(exists_message(path));

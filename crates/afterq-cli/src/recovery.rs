@@ -1,17 +1,20 @@
 //! What an interrupted `afterq` command leaves behind, and how to see it: hidden files next to
 //! an output (issue #13), and a key pair whose halves don't belong together (issue #28).
 //!
-//! Everything here reports. Nothing is changed, restored or deleted, because a file found
-//! here may be the only copy of a key that existing files need.
+//! Everything here only reports, except `afterq leftovers --delete`. A file found here may be
+//! the only copy of a key that existing files need, so that command deletes unfinished output
+//! only, and nothing here restores or deletes a secret key (decision R5).
 
-use std::fs;
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use afterq::armor::Label;
+use afterq::format::SECRET_KEY_MAGIC;
 use afterq::io::{LeftoverFile, leftover_files};
 use afterq::{Fingerprint, PublicKey, SecretKey};
 
-use crate::{MAX_KEY_FILE, describe, input_path, public_path_for, read_bounded};
+use crate::{MAX_KEY_FILE, describe, input_path, public_path_for, read_bounded, read_key_file};
 
 /// What to say about a hidden file next to `dest`. A name is all it goes by, so it claims
 /// nothing about what the file holds and never says to delete one: it may be in use, or the
@@ -45,14 +48,36 @@ fn leftover_text(f: &LeftoverFile, dest: &Path) -> String {
     }
 }
 
+/// The most hidden files that [`warn_leftovers`] describes, besides possible secret keys.
+const MAX_WARNINGS: usize = 3;
+
 /// Warns about hidden files next to `dest` that an interrupted `afterq` command may have
 /// left (issue #13): nothing else finds them unless the user runs `afterq leftovers`.
 /// Never fails the command: if the directory cannot be read, it says so and goes on.
-pub fn warn_leftovers(dest: &Path) {
+///
+/// Describes every file that may be an earlier secret key, and the first [`MAX_WARNINGS`]
+/// others; the rest are counted. `is_key` is whether `dest` is a secret key file as far as
+/// the caller knows: next to one, a staged file's name may be a key that 0.1.0 kept aside.
+pub fn warn_leftovers(dest: &Path, is_key: bool) {
     match leftover_files(dest) {
         Ok(found) => {
+            let (mut shown, mut rest) = (0, 0);
             for f in found {
+                if !(is_key || f.kept_aside) {
+                    if shown == MAX_WARNINGS {
+                        rest += 1;
+                        continue;
+                    }
+                    shown += 1;
+                }
                 eprintln!("afterq: warning: {}", leftover_text(&f, dest));
+            }
+            if rest > 0 {
+                eprintln!(
+                    "afterq: warning: {rest} more hidden files have the name of one staged for \
+                     {0}. `afterq leftovers {0}` lists them all.",
+                    dest.display()
+                );
             }
         }
         // No directory, or no file name: nothing can be there, and the command itself
@@ -70,16 +95,19 @@ pub fn warn_leftovers(dest: &Path) {
     }
 }
 
-/// `afterq leftovers FILE`: the hidden files [`warn_leftovers`] would warn about, without
-/// running a command that writes there. FILE.pub is included, because `keygen -o FILE` writes
-/// both. Unlike the warning, this fails if the directory cannot be read: the user asked, and
-/// an empty answer would be wrong.
-pub fn leftovers(file: &Path) -> Result<(), String> {
+/// `afterq leftovers FILE`: the hidden files [`warn_leftovers`] would warn about, all of
+/// them, without running a command that writes there. FILE.pub is included, because
+/// `keygen -o FILE` writes both. Unlike the warning, this fails if the directory cannot be
+/// read: the user asked, and an empty answer would be wrong.
+///
+/// With `delete`, deletes those that [`examine`] finds to be unfinished output, and says what
+/// it kept (decision R5).
+pub fn leftovers(file: &Path, delete: bool) -> Result<(), String> {
     let public = public_path_for(file);
     let scan = |dest: &Path| {
         leftover_files(dest).map_err(|e| format!("could not check next to {}: {e}", dest.display()))
     };
-    // Both before anything is printed, so a failure never follows a partial list.
+    // Both before anything is printed or deleted, so a failure never follows a partial list.
     let found = [(file, scan(file)?), (public.as_path(), scan(&public)?)];
     let count: usize = found.iter().map(|(_, files)| files.len()).sum();
     if count == 0 {
@@ -90,18 +118,125 @@ pub fn leftovers(file: &Path) -> Result<(), String> {
         );
         return Ok(());
     }
+    let found = found
+        .iter()
+        .flat_map(|(dest, files)| files.iter().map(move |f| (f, *dest)));
+    if delete {
+        return delete_unfinished(file, found);
+    }
     println!(
         "Hidden files that an interrupted `afterq` command may have left next to {}: {}. This \
          goes by their names only; none was opened.",
         file.display(),
         count
     );
-    for (dest, files) in &found {
-        for f in files {
-            println!("\n{}", leftover_text(f, dest));
+    for (f, dest) in found {
+        println!("\n{}", leftover_text(f, dest));
+    }
+    println!(
+        "\n`afterq leftovers --delete {}` reads these files and deletes unfinished output. It \
+         keeps every file that holds or may hold a secret key.",
+        file.display()
+    );
+    Ok(())
+}
+
+/// Deletes the files that are unfinished output, keeps the others, and reports both once it
+/// is done. Fails, after trying every file, if one could not be examined or deleted.
+fn delete_unfinished<'a>(
+    file: &Path,
+    found: impl Iterator<Item = (&'a LeftoverFile, &'a Path)>,
+) -> Result<(), String> {
+    let (mut deleted, mut kept, mut failed) = (Vec::new(), Vec::new(), Vec::new());
+    for (f, dest) in found {
+        let path = f.path.display();
+        let result = examine(f).and_then(|contents| {
+            if contents == Contents::Unfinished {
+                // Removes the name itself, never what a link points to.
+                fs::remove_file(&f.path)?;
+            }
+            Ok(contents)
+        });
+        match result {
+            Ok(Contents::Unfinished) => deleted.push(path.to_string()),
+            Ok(Contents::KeptAside) => kept.push(leftover_text(f, dest)),
+            Ok(Contents::SecretKey) => kept.push(format!(
+                "{path} seems to hold a secret key: one that `keygen` had not published yet, or \
+                 an earlier one for {} that afterq 0.1.0 kept aside. That may be the only key \
+                 that opens files sealed to it: keep it until you know that no file you need is \
+                 sealed to it. `afterq inspect` shows its fingerprint.",
+                dest.display()
+            )),
+            Ok(Contents::NotAFile) => kept.push(format!(
+                "{path} is not a regular file, so `afterq` did not make it."
+            )),
+            // Published or removed since the directory was read.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => failed.push(format!("{path}: {e}")),
         }
     }
-    Ok(())
+    println!(
+        "Deleted {} of the hidden files that an interrupted `afterq` command may have left next \
+         to {}.",
+        deleted.len(),
+        file.display()
+    );
+    for path in deleted {
+        println!("  {path}");
+    }
+    for text in kept {
+        println!("\nKept: {text}");
+    }
+    if failed.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "could not examine or delete, so still there:\n  {}",
+        failed.join("\n  ")
+    ))
+}
+
+/// What a hidden file is, as far as deleting it goes.
+#[derive(Debug, PartialEq, Eq)]
+enum Contents {
+    /// Kept aside by `keygen --force`, going by its name: never opened, never deleted.
+    KeptAside,
+    /// Shows signs of a secret key.
+    SecretKey,
+    /// A directory, a symbolic link or another entry that `afterq` never makes.
+    NotAFile,
+    /// A regular file with no sign of a secret key.
+    Unfinished,
+}
+
+/// Looks into a hidden file, because its name does not say enough: 0.1.0 kept the earlier
+/// secret key under a staged file's name. An error means that it is not known what it is.
+fn examine(f: &LeftoverFile) -> io::Result<Contents> {
+    if f.kept_aside {
+        return Ok(Contents::KeptAside);
+    }
+    let meta = fs::symlink_metadata(&f.path)?;
+    if !meta.is_file() {
+        return Ok(Contents::NotAFile);
+    }
+    // Too large to be a key file that any command reads: not worth reading gigabytes.
+    if meta.len() > MAX_KEY_FILE {
+        return Ok(Contents::Unfinished);
+    }
+    // Fails if the file has grown past the limit since: then a command is writing it.
+    let text = read_key_file(File::open(&f.path)?, MAX_KEY_FILE)?;
+    Ok(if shows_secret_key(text.expose_secret()) {
+        Contents::SecretKey
+    } else {
+        Contents::Unfinished
+    })
+}
+
+/// Whether `bytes` could be a secret key file: the armor label anywhere in it, so that a
+/// damaged or edited file counts too, or the start of a bare key record.
+fn shows_secret_key(bytes: &[u8]) -> bool {
+    let label = Label::SecretKey.as_str().as_bytes();
+    bytes.starts_with(&SECRET_KEY_MAGIC) || bytes.windows(label.len()).any(|w| w == label)
 }
 
 /// Which half of a key pair a file holds.
@@ -303,6 +438,27 @@ mod tests {
         assert_eq!(secret("dir.pub/alice.pub"), Some("dir.pub/alice".into()));
         for other in ["alice.key", "alice.PUB", ".pub", "dir.pub/alice", "pub", ""] {
             assert_eq!(secret(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn signs_of_a_secret_key_are_found_anywhere() {
+        let key = SecretKey::generate(afterq::KemId::X_WING).unwrap();
+        let armor = key.to_armor().unwrap();
+        let armor = armor.expose_secret();
+        assert!(shows_secret_key(armor));
+        assert!(shows_secret_key(key.to_record().unwrap().expose_secret()));
+        assert!(shows_secret_key(&[b"# my key\r\n", armor].concat()));
+        // The END line is enough, if the start is damaged.
+        assert!(shows_secret_key(&armor[40..]));
+        for other in [
+            &b""[..],
+            b"-----BEGIN AFTERQ SECRET",
+            key.public_key().to_armor().as_bytes(),
+            &key.public_key().to_record(),
+            b"-----BEGIN AFTERQ ENCRYPTED FILE-----\n",
+        ] {
+            assert!(!shows_secret_key(other));
         }
     }
 
