@@ -6,15 +6,15 @@
 //! only, and nothing here restores or deletes a secret key (decision R5).
 
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use afterq::armor::Label;
 use afterq::format::SECRET_KEY_MAGIC;
 use afterq::io::{LeftoverFile, leftover_files};
-use afterq::{Fingerprint, PublicKey, SecretKey};
+use afterq::{Fingerprint, PublicKey, SecretKey, SecretVec};
 
-use crate::{MAX_KEY_FILE, describe, input_path, public_path_for, read_bounded, read_key_file};
+use crate::{MAX_KEY_FILE, describe, input_path, public_path_for, read_bounded};
 
 /// What to say about a hidden file next to `dest`. A name is all it goes by, so it claims
 /// nothing about what the file holds and never says to delete one: it may be in use, or the
@@ -103,6 +103,7 @@ pub fn warn_leftovers(dest: &Path, is_key: bool) {
 /// With `delete`, deletes those that [`examine`] finds to be unfinished output, and says what
 /// it kept (decision R5).
 pub fn leftovers(file: &Path, delete: bool) -> Result<(), String> {
+    check_names_a_file(file)?;
     let public = public_path_for(file);
     let scan = |dest: &Path| {
         leftover_files(dest).map_err(|e| format!("could not check next to {}: {e}", dest.display()))
@@ -134,11 +135,28 @@ pub fn leftovers(file: &Path, delete: bool) -> Result<(), String> {
         println!("\n{}", leftover_text(f, dest));
     }
     println!(
-        "\n`afterq leftovers --delete {}` reads these files and deletes unfinished output. It \
-         keeps every file that holds or may hold a secret key.",
-        file.display()
+        "\nTo delete unfinished output, run `afterq leftovers --delete -- FILE` with the same \
+         FILE. It reads these files, and keeps every one that shows signs of a secret key."
     );
     Ok(())
+}
+
+/// Refuses a path that ends in a separator or a dot, or that names a directory. `Path` reads
+/// `dir/` as `dir`, but `dir/` with `.pub` added is a file inside `dir`, so the two scans would
+/// look in different directories. FILE need not exist.
+fn check_names_a_file(file: &Path) -> Result<(), String> {
+    let path = file.as_os_str().as_encoded_bytes();
+    let ends_in_name = file
+        .file_name()
+        .is_some_and(|name| path.ends_with(name.as_encoded_bytes()));
+    if ends_in_name && !file.is_dir() {
+        return Ok(());
+    }
+    Err(format!(
+        "{} is a directory, not a file: give the output or key file that the interrupted \
+         command was writing",
+        file.display()
+    ))
 }
 
 /// Deletes the files that are unfinished output, keeps the others, and reports both once it
@@ -211,32 +229,77 @@ enum Contents {
 
 /// Looks into a hidden file, because its name does not say enough: 0.1.0 kept the earlier
 /// secret key under a staged file's name. An error means that it is not known what it is.
+///
+/// The answer is about the file that `f.path` named when this returned, unchanged since it
+/// was read. That catches a command that is still writing the file. It is no protection
+/// from someone who can write to the directory and swaps the file before it is deleted.
 fn examine(f: &LeftoverFile) -> io::Result<Contents> {
     if f.kept_aside {
         return Ok(Contents::KeptAside);
     }
-    let meta = fs::symlink_metadata(&f.path)?;
-    if !meta.is_file() {
+    // Before opening: opening a named pipe would block.
+    if !fs::symlink_metadata(&f.path)?.is_file() {
         return Ok(Contents::NotAFile);
     }
-    // Too large to be a key file that any command reads: not worth reading gigabytes.
-    if meta.len() > MAX_KEY_FILE {
-        return Ok(Contents::Unfinished);
+    let file = File::open(&f.path)?;
+    let opened = file.metadata()?;
+    // No further than its length now, or a command that keeps writing could keep this busy.
+    if shows_secret_key((&file).take(opened.len()))? {
+        return Ok(Contents::SecretKey);
     }
-    // Fails if the file has grown past the limit since: then a command is writing it.
-    let text = read_key_file(File::open(&f.path)?, MAX_KEY_FILE)?;
-    Ok(if shows_secret_key(text.expose_secret()) {
-        Contents::SecretKey
-    } else {
-        Contents::Unfinished
-    })
+    if !unchanged(&opened, &fs::symlink_metadata(&f.path)?) {
+        return Err(io::Error::other("it changed while it was examined"));
+    }
+    Ok(Contents::Unfinished)
 }
 
-/// Whether `bytes` could be a secret key file: the armor label anywhere in it, so that a
-/// damaged or edited file counts too, or the start of a bare key record.
-fn shows_secret_key(bytes: &[u8]) -> bool {
+/// Whether `now` describes the regular file that `before` did, not written to since, as far
+/// as `std` can tell: outside Unix it has no stable file identity (issue #14).
+fn unchanged(before: &fs::Metadata, now: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (before.dev(), before.ino()) != (now.dev(), now.ino()) {
+            return false;
+        }
+    }
+    now.is_file()
+        && before.len() == now.len()
+        && matches!((before.modified(), now.modified()), (Ok(a), Ok(b)) if a == b)
+}
+
+/// How much of a file [`shows_secret_key`] holds at a time.
+const SCAN_LEN: usize = 1 << 16;
+
+/// Whether `input` shows signs of a secret key: the armor label anywhere in it, so that a
+/// damaged or edited key file counts too, or the start of a bare key record. Reads in
+/// constant memory, which is wiped.
+fn shows_secret_key(mut input: impl Read) -> io::Result<bool> {
     let label = Label::SecretKey.as_str().as_bytes();
-    bytes.starts_with(&SECRET_KEY_MAGIC) || bytes.windows(label.len()).any(|w| w == label)
+    let mut buffer = SecretVec::zeroed(SCAN_LEN);
+    let buffer = buffer.expose_secret_mut();
+    // The bytes at the start of `buffer` kept from earlier reads, and all bytes read.
+    let (mut kept, mut total) = (0, 0);
+    loop {
+        let n = match input.read(&mut buffer[kept..]) {
+            Ok(0) => return Ok(false),
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        total += n as u64;
+        let len = kept + n;
+        let window = &buffer[..len];
+        let at_start = total == len as u64;
+        if at_start && window.starts_with(&SECRET_KEY_MAGIC)
+            || window.windows(label.len()).any(|w| w == label)
+        {
+            return Ok(true);
+        }
+        // Enough for a label, or the start of a record, that the next read completes.
+        kept = len.min(label.len() - 1);
+        buffer.copy_within(len - kept..len, 0);
+    }
 }
 
 /// Which half of a key pair a file holds.
@@ -441,24 +504,103 @@ mod tests {
         }
     }
 
+    /// Gives at most `.1` bytes for each read.
+    struct Pieces<'a>(&'a [u8], usize);
+
+    impl Read for Pieces<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = self.0.len().min(self.1).min(buf.len());
+            self.0.read(&mut buf[..n])
+        }
+    }
+
     #[test]
     fn signs_of_a_secret_key_are_found_anywhere() {
+        let shows = |bytes: &[u8]| {
+            let whole = shows_secret_key(bytes).unwrap();
+            for piece in [1, 3, 16, 17, 1000] {
+                assert_eq!(shows_secret_key(Pieces(bytes, piece)).unwrap(), whole);
+            }
+            whole
+        };
         let key = SecretKey::generate(afterq::KemId::X_WING).unwrap();
         let armor = key.to_armor().unwrap();
         let armor = armor.expose_secret();
-        assert!(shows_secret_key(armor));
-        assert!(shows_secret_key(key.to_record().unwrap().expose_secret()));
-        assert!(shows_secret_key(&[b"# my key\r\n", armor].concat()));
+        let record = key.to_record().unwrap();
+        assert!(shows(armor));
+        assert!(shows(record.expose_secret()));
+        assert!(shows(&[b"# my key\r\n", armor].concat()));
         // The END line is enough, if the start is damaged.
-        assert!(shows_secret_key(&armor[40..]));
+        assert!(shows(&armor[40..]));
         for other in [
             &b""[..],
             b"-----BEGIN AFTERQ SECRET",
+            b"xPQS1",
             key.public_key().to_armor().as_bytes(),
             &key.public_key().to_record(),
             b"-----BEGIN AFTERQ ENCRYPTED FILE-----\n",
         ] {
-            assert!(!shows_secret_key(other));
+            assert!(!shows(other));
+        }
+        // Wherever the label falls around the end of what is held at a time.
+        let label = Label::SecretKey.as_str().as_bytes();
+        for start in SCAN_LEN - label.len() - 1..=SCAN_LEN + 1 {
+            let mut bytes = vec![b'x'; start];
+            bytes.extend_from_slice(label);
+            assert!(shows_secret_key(&bytes[..]).unwrap(), "{start}");
+            bytes.pop();
+            assert!(!shows_secret_key(&bytes[..]).unwrap(), "{start}");
+        }
+    }
+
+    #[test]
+    fn a_changed_file_is_noticed() {
+        let base = std::env::temp_dir().join("afterq-cli-unit-changed");
+        let path = afterq::io::sibling_temp_path(&base).unwrap();
+        let other = afterq::io::sibling_temp_path(&base).unwrap();
+        fs::write(&path, b"one").unwrap();
+        let before = fs::metadata(&path).unwrap();
+        let same = unchanged(&before, &fs::symlink_metadata(&path).unwrap());
+        fs::write(&path, b"longer").unwrap();
+        let written = unchanged(&before, &fs::symlink_metadata(&path).unwrap());
+        // Another file under the same name, alike in length and time.
+        let before = fs::metadata(&path).unwrap();
+        fs::write(&other, b"longer").unwrap();
+        let file = File::options().write(true).open(&other).unwrap();
+        file.set_modified(before.modified().unwrap()).unwrap();
+        drop(file);
+        let replaced = unchanged(&before, &fs::symlink_metadata(&other).unwrap());
+        fs::remove_file(&path).unwrap();
+        fs::remove_file(&other).unwrap();
+        assert!(same);
+        assert!(!written);
+        // Without a stable file identity, this one cannot be told apart.
+        assert_eq!(replaced, cfg!(not(unix)));
+    }
+
+    #[test]
+    fn a_destination_must_name_a_file() {
+        for bad in [
+            "",
+            "/",
+            ".",
+            "..",
+            "missing/",
+            "missing/.",
+            "missing/..",
+            "src",
+        ] {
+            assert!(check_names_a_file(Path::new(bad)).is_err(), "{bad}");
+        }
+        for good in [
+            "missing",
+            "./missing",
+            "a/b/missing",
+            "a//missing",
+            ".missing",
+            "...",
+        ] {
+            assert!(check_names_a_file(Path::new(good)).is_ok(), "{good}");
         }
     }
 

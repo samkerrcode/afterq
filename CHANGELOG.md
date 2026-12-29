@@ -14,10 +14,10 @@ Everything here is **experimental and unaudited**.
   only, and opens, changes and deletes nothing.
   ([#28](https://github.com/samkerrcode/afterq/issues/28))
 - `afterq leftovers --delete FILE` deletes those of these files that are unfinished output. It
-  reads them first, and keeps every file that holds or may hold a secret key, including one that
-  0.1.0 kept aside under the name of unfinished output. It follows no links. If it cannot examine
-  or delete a file, it goes on with the others and then fails. Make sure that no other `afterq`
-  command is writing `FILE`: that command would fail, with `FILE` unchanged. (#28)
+  reads them first, and keeps every file that shows signs of a secret key, including one that
+  0.1.0 kept aside under the name of unfinished output. If it cannot examine or delete a file, it
+  goes on with the others and then fails. Do not run it while another `afterq` command is writing
+  `FILE` or `FILE.pub`: it may make that command fail. (#28)
 - `afterq inspect` on a key file, and `afterq keygen`, say if `FILE` and `FILE.pub` do not belong
   together. A `keygen --force` killed between publishing the two files leaves them so, and files
   sealed to that `FILE.pub` cannot be opened with that `FILE`. To compare them, `inspect FILE.pub`

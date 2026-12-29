@@ -57,9 +57,10 @@ inspect  Describes an encrypted file or key file, and the status of every algori
 leftovers
          Lists hidden files that an interrupted command may have left next to FILE or
          FILE.pub. It goes by their names: it opens, changes and deletes nothing. With
-         --delete it reads them, and deletes those that show no sign of a secret key. It
-         never deletes a file that holds or may hold one. First make sure that no other
-         afterq command is writing FILE: it would fail.
+         --delete it reads them, deletes those that show no sign of a secret key, and keeps
+         the others and whatever it cannot examine. The deletion is not a secure erase. Do
+         not run it while another afterq command is writing FILE or FILE.pub: it cannot tell
+         that command's hidden file from an abandoned one, and may make the command fail.
 
 Options:
   -s, --suite SUITE         default, default-xchacha, cnsa2, embedded (default: default)

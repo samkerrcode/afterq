@@ -976,6 +976,10 @@ fn leftovers_delete_keeps_every_possible_secret_key() {
     fs::write(d.path(&hidden(2)), &key[20..]).unwrap();
     fs::write(d.path(&hidden(3)), &key[..50]).unwrap();
     fs::create_dir(d.path(&hidden(4))).unwrap();
+    // A key in a file larger than any key file, and a bare key record.
+    let large = [&vec![b'x'; 5 << 20][..], &key].concat();
+    fs::write(d.path(&hidden(8)), large).unwrap();
+    fs::write(d.path(&hidden(9)), b"PQS1 and the rest of a record").unwrap();
     // Of other destinations, or not a generated name.
     for name in [
         ".other.afterq-0123456789abcdef",
@@ -987,11 +991,11 @@ fn leftovers_delete_keeps_every_possible_secret_key() {
     }
     let before = d.names();
 
-    // Unfinished output, a file too large to be a key, and an unpublished public key.
+    // Unfinished output, also larger than any key file, and an unpublished public key.
     let public = ".k.key.pub.afterq-0011223344556677".to_owned();
     fs::write(d.path(&hidden(5)), b"unverified plaintext").unwrap();
     fs::write(d.path(&hidden(6)), b"").unwrap();
-    fs::write(d.path(&hidden(7)), vec![0; (4 << 20) + 1]).unwrap();
+    fs::write(d.path(&hidden(7)), vec![0; 5 << 20]).unwrap();
     fs::copy(d.path("k.key.pub"), d.path(&public)).unwrap();
     let unfinished = [hidden(5), hidden(6), hidden(7), public];
 
@@ -1000,7 +1004,7 @@ fn leftovers_delete_keeps_every_possible_secret_key() {
     let out = ok(dir, &["leftovers", "k.key"]);
     let report = String::from_utf8(out.stdout).unwrap();
     assert!(
-        report.contains("afterq leftovers --delete k.key"),
+        report.contains("afterq leftovers --delete -- FILE"),
         "{report}"
     );
     assert_eq!(d.names(), all);
@@ -1019,7 +1023,7 @@ fn leftovers_delete_keeps_every_possible_secret_key() {
         line.unwrap_or_else(|| panic!("{name}: {report}"))
     };
     assert!(kept(kept_aside).contains("keep it"), "{report}");
-    for n in 1..=3 {
+    for n in [1, 2, 3, 8, 9] {
         assert!(kept(&hidden(n)).contains("secret key"), "{report}");
     }
     assert!(kept(&hidden(4)).contains("not a regular file"), "{report}");
@@ -1067,10 +1071,113 @@ fn leftovers_delete_keeps_what_it_cannot_examine() {
     }
 }
 
-/// Decision R5: a running command's file cannot be told from an abandoned one. Deleting it
-/// makes that command fail, and leaves its destination as it was.
+/// Decision R5: a readable file that cannot be deleted is named and makes the command fail,
+/// after it has dealt with the others.
+#[cfg(any(target_os = "macos", windows))]
 #[test]
-fn leftovers_delete_only_fails_a_running_command() {
+fn leftovers_delete_goes_on_after_a_failure() {
+    let d = Dir::new("undeletable");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    let key = fs::read(d.path("k.key")).unwrap();
+    let [first, stuck, last, old] = [1, 2, 3, 4].map(|n| format!(".k.key.afterq-{n:016x}"));
+    for name in [&first, &stuck, &last] {
+        fs::write(d.path(name), b"unverified").unwrap();
+    }
+    fs::write(d.path(&old), &key).unwrap();
+    #[cfg(target_os = "macos")]
+    let chflags = |flag: &str| {
+        let mut command = Command::new("/usr/bin/chflags");
+        let status = command.arg(flag).arg(d.path(&stuck)).status();
+        assert!(status.unwrap().success());
+    };
+    #[cfg(target_os = "macos")]
+    chflags("uchg");
+    // Open here in a way that lets others read it, but not delete it.
+    #[cfg(windows)]
+    let held = {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        let mut options = fs::OpenOptions::new();
+        let options = options.read(true).share_mode(FILE_SHARE_READ);
+        options.open(d.path(&stuck)).unwrap()
+    };
+
+    let out = afterq(dir, &["leftovers", "--delete", "k.key"], None);
+    #[cfg(target_os = "macos")]
+    chflags("nouchg");
+    #[cfg(windows)]
+    drop(held);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stdout.starts_with("Deleted 2 of"), "{stdout}");
+    assert!(stderr.contains(&stuck), "{stderr}");
+    for name in [&first, &last] {
+        assert!(!d.path(name).exists(), "{name}");
+        assert!(!stderr.contains(name.as_str()), "{stderr}");
+    }
+    assert_eq!(fs::read(d.path(&stuck)).unwrap(), b"unverified");
+    for name in ["k.key", &old] {
+        assert_eq!(fs::read(d.path(name)).unwrap(), key, "{name}");
+    }
+}
+
+/// The same where nothing in the directory can be deleted, which needs no special flags.
+#[cfg(unix)]
+#[test]
+fn leftovers_delete_reports_a_read_only_directory() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = Dir::new("readonly");
+    let names = [1, 2].map(|n| format!(".f.afterq-{n:016x}"));
+    for name in &names {
+        fs::write(d.path(name), b"unverified").unwrap();
+    }
+    let mode = |mode| fs::set_permissions(&d.0, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o500);
+    let writable = fs::write(d.path("probe"), b"").is_ok(); // as root, for example
+    let out = (!writable).then(|| afterq(&d.0, &["leftovers", "--delete", "f"], None));
+    mode(0o700);
+    let Some(out) = out else {
+        return;
+    };
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.starts_with(b"Deleted 0 of"));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    for name in &names {
+        assert!(stderr.contains(name.as_str()), "{stderr}");
+        assert_eq!(fs::read(d.path(name)).unwrap(), b"unverified");
+    }
+}
+
+/// PR #66 review: `dir/` once meant `dir` for one scan and a file inside it for the other, so
+/// `--delete` reached into two directories. FILE has to name a file.
+#[test]
+fn leftovers_refuses_a_directory() {
+    let d = Dir::new("scope");
+    let dir = &d.0;
+    fs::create_dir(d.path("dir")).unwrap();
+    let hidden = [
+        ".dir.afterq-0000000000000001",
+        "dir/..pub.afterq-0000000000000002",
+        ".gone.afterq-0000000000000003",
+    ];
+    for name in hidden {
+        fs::write(d.path(name), b"unverified").unwrap();
+    }
+    for file in ["dir/", "dir/.", "dir", "gone/", ".", ".."] {
+        fails(dir, &["leftovers", "--delete", file], 1, "is a directory");
+        fails(dir, &["leftovers", file], 1, "is a directory");
+    }
+    for name in hidden {
+        assert_eq!(fs::read(d.path(name)).unwrap(), b"unverified", "{name}");
+    }
+}
+
+/// Decision R5: a running command's file cannot be told from an abandoned one. Deleting it
+/// before it is published makes that command fail, and leaves its destination as it was.
+#[test]
+fn leftovers_delete_fails_a_command_that_is_still_writing() {
     let d = Dir::new("running");
     let dir = &d.0;
     ok(dir, &["keygen", "-o", "k.key"]);
