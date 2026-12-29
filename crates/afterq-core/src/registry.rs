@@ -133,7 +133,11 @@ impl Class {
     /// Whether the algorithm counts as post-quantum for the PQ-recipient rule
     /// (DESIGN.md › Sealing, step 4). Hybrids count; classical-only algorithms don't.
     pub const fn counts_as_post_quantum(self) -> bool {
-        !matches!(self, Class::Classical)
+        // Exhaustive on purpose: whoever adds a class has to decide this for it.
+        match self {
+            Class::PostQuantum | Class::Hybrid => true,
+            Class::Classical => false,
+        }
     }
 
     /// A short name.

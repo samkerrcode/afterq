@@ -49,6 +49,18 @@
 //!
 //! What a sealed object is, byte for byte, is in `docs/SPEC.md`.
 //!
+//! ## Where to start
+//!
+//! | To | Use |
+//! |---|---|
+//! | Generate a recipient key | [`SecretKey::generate_for`] |
+//! | Encrypt and decrypt data that fits in memory | [`seal`] and [`open`] |
+//! | Encrypt and decrypt large data | [`Sealer`] and [`Opener`], or `afterq::io` for readers, writers and files |
+//! | Open with any of several keys | [`KeySet`] |
+//! | Read or write keys as text | [`PublicKey::to_armor`], [`SecretKey::to_armor`] and their `from_armor` |
+//! | See what is in an envelope, without authenticating it | [`format::Header::parse`] |
+//! | Check which backend a build contains | [`backend_info()`] |
+//!
 //! ## Public API
 //!
 //! Semver covers what this crate exports: before 1.0, only a minor release (0.2 to 0.3) may
@@ -153,7 +165,6 @@ pub(crate) fn backend() -> &'static dyn afterq_core::Backend {
 ///
 /// ```
 /// let info = afterq::backend_info();
-/// assert_eq!(info.name, "rustcrypto");
 /// println!("afterq {} on {}", afterq::VERSION, info.name);
 /// for library in info.components {
 ///     println!("  {} {}", library.name, library.version);

@@ -33,6 +33,8 @@ zeroize = { workspace = true, features = ["alloc"] }
 [[bench]]
 name = "primitives"
 harness = false
+# It calls this backend's crate directly.
+required-features = ["rustcrypto"]
 
 [[bench]]
 name = "envelope"

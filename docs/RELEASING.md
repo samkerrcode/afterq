@@ -125,6 +125,21 @@ A trial of 0.52.0 on this repository (2026-12-28) showed why each part is needed
 - `--release-type major` skips every check, so it can't be used to let intended breaks
   through. The tool always runs as for a patch.
 
+**What it does not see.** Three kinds of break passed all three runs on this repository
+(0.52.0, 2026-12-28):
+
+- `afterq` no longer re-exports an item that `afterq-core` still has (`Backend`, `SharedSecret`,
+  and in a trial `SecretVec`).
+- A constant changes its type (`Suite::ALL`, from an array to a slice).
+- A function changes the type of a parameter (in a trial, `seal_detached`).
+
+[`crates/afterq/tests/public_api.rs`](../crates/afterq/tests/public_api.rs) covers part of this.
+It uses `afterq` as another crate does: it names every item re-exported at the crate root, fixes
+the types of the main constants and functions, and fails to compile if the backend interface, the
+primitives or HPKE are exported again. It does not cover every signature, so the review of the
+diff has to. If that file must change to compile, the change is a breaking one: it needs a
+**Breaking** entry, and there is no finding to record in `compat/api-findings.json`.
+
 **Every finding fails until it is listed.** A committed list,
 [`compat/api-findings.json`](../compat/api-findings.json), holds two kinds of record, each for
 one exact finding: the baseline release, the release it is for, the crate, the configurations it

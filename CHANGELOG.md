@@ -29,8 +29,9 @@ Everything here is **experimental and unaudited**.
   `Suite::ALL.iter().copied()`.
   ([#46](https://github.com/samkerrcode/afterq/issues/46))
 - **Breaking:** `Keys` is only an argument type: its method `find` can no longer be called from
-  other crates. Pass a `SecretKey` or a `KeySet` to `open` as before. To look a key up yourself,
-  compare `kem()` and `key_id()` over `KeySet::iter()`.
+  other crates. Pass a `SecretKey` or a `KeySet` to `open` as before, which keeps the indexed
+  lookup. To look a key up yourself, compare `kem()` and `key_id()` over `KeySet::iter()`, which
+  is a linear scan.
   ([#46](https://github.com/samkerrcode/afterq/issues/46))
 
 ### Removed
