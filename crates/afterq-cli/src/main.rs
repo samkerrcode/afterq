@@ -361,28 +361,36 @@ fn publish_new(staged: StagedFile, overwrite: Overwrite) -> Result<(), String> {
             format!("{}: {e}", dest.display())
         }
     })?;
-    if let Some(warning) = second_name_warning(&hidden, &dest) {
-        eprintln!("afterq: warning: {warning}");
+    // `Allow` renames, which leaves no second name.
+    if overwrite == Overwrite::Never
+        && let Some(warning) = second_name_warning(&hidden, &dest)
+    {
+        // Not `eprintln!`, which panics if it cannot write: `dest` is published, and `keygen`
+        // may still have its public key to publish.
+        let _ = writeln!(io::stderr(), "afterq: warning: {warning}");
     }
     Ok(())
 }
 
 /// What to say if `hidden`, the name `dest` was staged under, still exists after publishing
-/// (issue #30). `Overwrite::Never` links the finished file into place and then removes the
-/// hidden name; the library treats a failure of that removal as success, because `dest` is
-/// complete. Here it is known what the file is, unlike in [`warn_leftovers`], so this can say
-/// that the hidden name may be removed.
+/// with `Overwrite::Never` (issue #30), or if that cannot be found out. `Never` links the
+/// finished file into place and then removes the hidden name; the library treats a failure of
+/// that removal as success, because `dest` is complete. Only the names are looked at here, so
+/// this says what the hidden one should be, and to check `dest` before removing it.
 fn second_name_warning(hidden: &Path, dest: &Path) -> Option<String> {
-    exists(hidden).then(|| {
-        format!(
-            "{} is complete, but its hidden name {} could not be removed. Both are names of the \
-             same file, so its contents stay on disk until both are gone. Remove the hidden one \
-             by hand; {} is not affected.",
-            dest.display(),
-            hidden.display(),
-            dest.display()
-        )
-    })
+    let found = match fs::symlink_metadata(hidden) {
+        Ok(_) => "still exists".to_owned(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
+        Err(e) => format!("may still exist (could not check: {e})"),
+    };
+    Some(format!(
+        "{} is complete, but {}, the hidden name it was written under, {found}. That should be a \
+         second name for the same file, so its contents stay on disk until both are gone. Check \
+         that {} is there and is what you expect, then remove the hidden one by hand.",
+        dest.display(),
+        hidden.display(),
+        dest.display()
+    ))
 }
 
 /// `keygen --force`: publishes a staged key pair over an existing one without ever being
@@ -897,6 +905,12 @@ mod tests {
         fs::hard_link(&dest, &hidden).unwrap();
         let warning = second_name_warning(&hidden, &dest).unwrap();
         assert!(warning.contains(&*hidden.to_string_lossy()), "{warning}");
-        assert!(warning.contains("same file"), "{warning}");
+        assert!(warning.contains("still exists"), "{warning}");
+        // Not knowing is not the same as the name being gone.
+        #[cfg(unix)]
+        {
+            let warning = second_name_warning(&dest.join("below-a-file"), &dest).unwrap();
+            assert!(warning.contains("could not check"), "{warning}");
+        }
     }
 }

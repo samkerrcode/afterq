@@ -143,8 +143,9 @@ These are outside what layer 1 gives. The README states them (decision D2.4).
    This goes by name only. A match does not show that a file is abandoned, that AfterQ made
    it, or what it holds: a running command's files match too, and so does a published
    file's second name if removing that name after the hard link failed. The CLI command that
-   published the file reports that at the time (issue #30), because only it knows that the
-   name is safe to remove. No warning is no guarantee either: a directory that cannot be listed is reported, but names are
+   published the file reports that at the time (issue #30), because only it knows which
+   hidden name it used. It checks that the name exists, not what it holds, so it says to
+   check the published file before removing the hidden name. No warning is no guarantee either: a directory that cannot be listed is reported, but names are
    compared exactly (not case-insensitively). Nothing deletes or restores these files,
    because a kept-aside key may be the only copy of a key that existing files need. The
    CLI says to check a kept-aside key's fingerprint with `afterq inspect` before restoring

@@ -21,7 +21,8 @@ Everything here is **experimental and unaudited**.
 
 - `afterq seal -o OUT` refuses when `OUT` exists and it cannot find out whether it is the input
   file. Before, it went on as if the two were different files. Input from a pipe or a terminal
-  is not affected. ([#38](https://github.com/samkerrcode/afterq/issues/38))
+  is not affected. On Windows, standard input whose file information cannot be read still counts
+  as a pipe. ([#38](https://github.com/samkerrcode/afterq/issues/38))
 - `afterq open -o`, `seal -o` and `keygen` warn if a finished file also keeps its hidden name
   (`.NAME.afterq-…`) because that name could not be removed. After `open -o`, deleting only the
   visible file would leave the plaintext on disk.

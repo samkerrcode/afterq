@@ -293,6 +293,7 @@ fn tampering_leaves_no_output() {
     cases.push(sealed[..sealed.len() - 1].to_vec());
     cases.push(sealed[..header_len + 65_552].to_vec());
     cases.push([&sealed[..], b"extra"].concat());
+    fs::write(d.path("old.bin"), b"previous contents").unwrap();
     for (i, case) in cases.iter().enumerate() {
         fs::write(d.path("bad.pqe"), case).unwrap();
         let out = afterq(
@@ -304,6 +305,18 @@ fn tampering_leaves_no_output() {
         assert!(
             !d.path("out.bin").exists(),
             "case {i} left plaintext behind"
+        );
+        // Not even --force replaces an existing output before everything is verified.
+        let out = afterq(
+            dir,
+            &["open", "-k", "k.key", "--force", "-o", "old.bin", "bad.pqe"],
+            None,
+        );
+        assert_eq!(out.status.code(), Some(1), "case {i}");
+        assert_eq!(
+            fs::read(d.path("old.bin")).unwrap(),
+            b"previous contents",
+            "case {i}"
         );
         let out = afterq(dir, &["open", "-k", "k.key", "bad.pqe"], None);
         assert_eq!(out.status.code(), Some(1), "case {i}");
@@ -656,6 +669,15 @@ fn a_hidden_name_left_after_publishing_is_reported() {
         ),
         afterq(dir, &["keygen", "-o", "sub/new.key"], None),
     ];
+    // A warning that cannot be written must not stop `keygen` between its two files.
+    let (reader, unread) = std::io::pipe().unwrap();
+    drop(reader);
+    let unwarned = Command::new(env!("CARGO_BIN_EXE_afterq"))
+        .args(["keygen", "-o", "sub/quiet.key"])
+        .current_dir(dir)
+        .stderr(unread)
+        .output()
+        .unwrap();
     // Before any assertion, so that the directory can be removed.
     chmod(&["-N"], &d.path("sub"));
     let published = [
@@ -680,6 +702,9 @@ fn a_hidden_name_left_after_publishing_is_reported() {
         }
     }
     assert_eq!(fs::read(d.path("sub/msg.out")).unwrap(), b"hello");
+    assert!(unwarned.status.success(), "{:?}", unwarned.status);
+    assert!(d.path("sub/quiet.key").exists());
+    assert!(d.path("sub/quiet.key.pub").exists());
 }
 
 /// Review finding (Phase 2 PR): `keygen --force` deleted the old secret key before the new
