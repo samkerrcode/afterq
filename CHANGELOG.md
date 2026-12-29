@@ -70,15 +70,15 @@ Everything here is **experimental and unaudited**.
 
 ### Fixed
 
-- **`--force` no longer destroys a secret key or the command's own input.** Before, `afterq open`
-  could replace the key it had just used, or the encrypted file, with the plaintext, `seal` could
-  replace a recipient's key, and `keygen` a secret key in `FILE.pub`, all with exit status 0. Now
-  `open -o` and `seal -o` refuse an output that is the input (redirected standard input
-  included), a key file given with `-k` or `-r`, a link to one of these, or any other file that
-  starts as a secret key file does. `keygen` refuses if `FILE.pub` holds a secret key;
-  `keygen --force` still replaces the secret key in `FILE`.
-  **`--force` also no longer replaces a file that `afterq` cannot read or compare:** move such a
-  file away first. ([#67](https://github.com/samkerrcode/afterq/issues/67))
+- **`afterq seal --force` and `open --force` refuse to replace their input, a key file they were
+  given, or another file they recognize as an AfterQ secret key.** Before, `open` could replace
+  the key it had just used, or the encrypted file, with the plaintext, and `seal` could replace a
+  recipient's key, all with exit status 0. The input includes redirected standard input, and
+  links to these files are refused too. They also refuse an existing output that they cannot
+  read or compare: move such a file away first. `keygen --force` still replaces the secret key in
+  `FILE`, but refuses if `FILE.pub` holds a secret key or cannot be read. What is not recognized
+  is in [THREAT_MODEL.md](docs/THREAT_MODEL.md#residual-risks-to-review), risk 10.
+  ([#67](https://github.com/samkerrcode/afterq/issues/67))
 - `afterq seal -o OUT` refuses when `OUT` exists and it cannot find out whether it is the input
   file. Before, it went on as if the two were different files. Input from a pipe or a terminal
   is not affected. On Windows, standard input whose file information cannot be read still counts

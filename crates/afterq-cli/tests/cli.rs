@@ -675,6 +675,11 @@ fn open_force_never_replaces_its_input_or_a_key() {
     ok(dir, &["keygen", "-o", "stray.key"]);
     let mut outputs = links(&d, "stray.key");
     outputs.push("stray.key".to_owned());
+    // As a bare record too, which the library writes and the command does not.
+    let stray = afterq::SecretKey::from_armor(fs::read(d.path("stray.key")).unwrap()).unwrap();
+    let record = stray.to_record().unwrap();
+    fs::write(d.path("stray.bin"), record.expose_secret()).unwrap();
+    outputs.push("stray.bin".to_owned());
     for output in &outputs {
         let message = format!("{output} holds a secret key");
         refuses(
@@ -820,11 +825,51 @@ fn force_still_replaces_an_unrelated_file() {
         );
         assert_eq!(fs::read(d.path("out")).unwrap(), b"hello");
 
+        // From a pipe, which is no file that the output could be.
+        fs::write(d.path("out"), contents).unwrap();
+        let out = afterq(
+            dir,
+            &["open", "-k", "k.key", "--force", "-o", "out"],
+            Some(&old),
+        );
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(fs::read(d.path("out")).unwrap(), b"hello");
+
         fs::write(d.path("new.pub"), contents).unwrap();
         ok(dir, &["keygen", "--force", "-o", "new"]);
         let out = ok(dir, &["inspect", "new"]);
         assert!(String::from_utf8_lossy(&out.stdout).contains("matches new.pub"));
     }
+}
+
+/// Issue #67: a named pipe holds no key. Looking for one must not open it, which would block;
+/// `--force` replaces its name, as before.
+#[cfg(unix)]
+#[test]
+fn force_replaces_a_named_pipe_without_opening_it() {
+    let d = Dir::new("fifo");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    fs::write(d.path("msg"), b"hello").unwrap();
+    ok(dir, &[&SEAL[..], &["-o", "m.pqe", "msg"]].concat());
+    let made = Command::new("mkfifo").arg(d.path("out")).status();
+    assert!(made.unwrap().success());
+    fails(
+        dir,
+        &["open", "-k", "k.key", "-o", "out", "m.pqe"],
+        1,
+        "pass --force",
+    );
+    ok(
+        dir,
+        &["open", "-k", "k.key", "--force", "-o", "out", "m.pqe"],
+    );
+    assert!(fs::symlink_metadata(d.path("out")).unwrap().is_file());
+    assert_eq!(fs::read(d.path("out")).unwrap(), b"hello");
 }
 
 /// Issue #38: a pipe is never refused as "could not compare", on any platform.

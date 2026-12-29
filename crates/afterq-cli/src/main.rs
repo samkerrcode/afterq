@@ -526,11 +526,15 @@ fn refuse_key_file(
     let Some(output) = output else {
         return Ok(());
     };
-    let what = format!(
-        "a key file this command was given ({option} {})",
-        path.display()
-    );
-    refuse_same_file(Some(path), Ok(file), output, &what)
+    refuse_same_file(
+        Some(path),
+        Ok(file),
+        output,
+        format_args!(
+            "a key file this command was given ({option} {})",
+            path.display()
+        ),
+    )
 }
 
 /// Refuses `output` if it is the file `source`, described by `what`, or if that cannot be
@@ -539,7 +543,7 @@ fn refuse_same_file(
     source: Option<&Path>,
     handle: io::Result<File>,
     output: &Path,
-    what: &str,
+    what: impl std::fmt::Display,
 ) -> Result<(), String> {
     let output_name = output.display();
     match is_same_file(source, handle, output) {
@@ -573,7 +577,8 @@ fn refuse_secret_key(dest: &Path) -> Result<(), String> {
 
 /// Whether the file at `path`, or the one a link there leads to, starts as a secret key file
 /// does: with the armor's `BEGIN` line, whatever ends that line, or with a bare key record.
-/// `Ok(false)` if there is no regular file.
+/// `Ok(false)` if there is no regular file: a named pipe or a device holds no key, and
+/// `--force` replaces its name as it does a file's.
 ///
 /// It reads only the start, so that replacing a large file stays cheap and a document that
 /// quotes a key's label is not taken for a key. A key further inside a file, or one whose

@@ -184,13 +184,20 @@ These are outside what layer 1 gives. The README states them (decision D2.4).
    if the destination is the mistake. Before anything is staged, `seal` and `open` refuse an
    existing output that is their input or a `-r` or `-k` file under any name (compared by
    identity, whatever it holds), that starts as a secret key file does, or that they cannot
-   compare or read. `keygen` refuses if `FILE.pub` holds a secret key. Limits:
+   compare or read. `keygen` refuses if `FILE.pub` holds a secret key or cannot be read.
+   Limits:
    - A secret key that the command was not given is recognized by the first bytes only: the
      armor's `BEGIN` line or the start of a key record. A key with a damaged start, or further
      inside another file (an archive, a note, another tool's format), is not, and `--force`
      replaces it.
    - The check comes before the work, and publishing is a later step. A file that takes the
      destination's name in between is replaced.
+   - On Windows, `std` gives no file identity (issue #14), so two names count as one file if
+     their size, times and attributes agree and the output cannot be opened exclusively while
+     the input is open. Standard input whose file information cannot be read counts as a pipe
+     or a console, so if it is a redirected file after all, it is not protected.
+   - Only regular files are examined. `--force` replaces the name of a named pipe, a socket or
+     a device with the output file, where the directory permits it.
    - Only the CLI checks. `io::open_to_path` and `StagedFile` with `Overwrite::Allow` replace
      whatever is there.
 
