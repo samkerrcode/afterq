@@ -95,19 +95,20 @@ fails if the versions `backend_info()` reports differ from `Cargo.lock`.
 
 | Crate | Version | Released | Implements | Why this version |
 |---|---|---|---|---|
-| `ml-kem` | 0.3.7 | 2026-12-08 | ML-KEM-768/1024 | 0.3.7 fixes secret-dependent timing on plain RV32I, and 0.3.5 fixes it in `Compress_d` on Cortex-M3. Both are security fixes, so the one-week rule does not apply. 0.3.8 (2026-12-12) has none and needs Rust 1.89 (watch list) |
+| `ml-kem` | 0.3.7 | 2026-12-08 | ML-KEM-768/1024 | 0.3.7 fixes secret-dependent timing on plain RV32I, and 0.3.5 fixes it in `Compress_d` on Cortex-M3. Both are security fixes, so the one-week rule does not apply. 0.3.8 (2026-12-12) has none and needs Rust 1.89 ([changelog](https://github.com/RustCrypto/KEMs/blob/master/ml-kem/CHANGELOG.md); watch list) |
 | `x-wing` | 0.1.1 | 2026-10-01 | X-Wing | The crate says it implements draft 06. The changes from 06 to 11 are editorial, the Appendix C vectors of both revisions are byte-identical, and all three pass (decision D0.5) |
 | `aes-gcm` | 0.11.1 | 2026-08-21 | AES-256-GCM | Latest |
 | `chacha20poly1305` | 0.11.0 | 2026-06-28 | ChaCha20-Poly1305, XChaCha20-Poly1305 | Latest |
 | `hkdf` | 0.13.0 | 2026-03-30 | HKDF | Latest |
 | `hmac` | 0.13.0 | 2026-03-29 | HMAC | Latest |
 | `sha2` | 0.11.3 | 2026-11-30 | SHA-256, SHA-384 | 0.11.2 was yanked. 0.11.1 and later need Rust 1.88, which sets the MSRV |
-| `getrandom` | 0.4.3 | 2026-06-17 | Randomness | 0.4.4 (2026-12-07) is not a security fix and changes the macOS entropy source. Re-checked 2026-12-29: kept at 0.4.3 for 0.2.0, whose scope is frozen (watch list) |
+| `getrandom` | 0.4.3 | 2026-06-17 | Randomness | 0.4.4 (2026-12-07) is not a security fix and changes the macOS entropy source. Re-checked 2026-12-29: kept at 0.4.3 for 0.2.0, whose scope is frozen ([changelog](https://github.com/rust-random/getrandom/blob/master/CHANGELOG.md); watch list) |
 | `zeroize` | 1.9.2 | 2026-11-17 | Wiping secrets | Latest |
 | `subtle` | 2.6.1 | — | Constant-time comparison (in `afterq-core`) | Latest |
 
 Notable transitive crates: `aes` 0.9.2 (2026-07-27; 0.9.3 and 0.9.4 need Rust 1.89 and
-contain no security fixes, so the MSRV-aware resolver keeps 0.9.2), `x25519-dalek` 3.0.0,
+contain no security fixes, so the MSRV-aware resolver keeps 0.9.2;
+[changelog](https://github.com/RustCrypto/block-ciphers/blob/master/aes/CHANGELOG.md)), `x25519-dalek` 3.0.0,
 `curve25519-dalek` 5.1.0 (BSD-3-Clause), `sha3` 0.12.0. The full list and licenses are
 checked by `cargo deny check` (`deny.toml`).
 

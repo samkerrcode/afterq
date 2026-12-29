@@ -15,7 +15,7 @@ list comes from the issues that name it as their source, and from
 |---|---|
 | Date | 2026-12-29 or shortly before (the issues give no date) |
 | Revision | [#67](https://github.com/samkerrcode/afterq/issues/67) was reproduced on `f42e6ad` |
-| Outcome | One release blocker and three smaller items, all fixed in 0.2.0. The scope was then frozen |
+| Outcome | One release blocker and three smaller items, all fixed on `main` for 0.2.0. The scope was then frozen |
 
 | Finding | Priority | Disposition |
 |---|---|---|
@@ -43,10 +43,10 @@ accepted.
 
 | # | Finding | Checked | Disposition |
 |---|---|---|---|
-| 1 | `--context-hex +f` is read as `0f`. Refusing it later would need a minor release | Confirmed: `u8::from_str_radix` accepts a leading `+` | Added to 0.2.0: [#79](https://github.com/samkerrcode/afterq/issues/79) |
+| 1 | `--context-hex +f` is read as `0f`. Refusing it later would need a minor release | Confirmed: `u8::from_str_radix` accepts a leading `+` | [#79](https://github.com/samkerrcode/afterq/issues/79), fixed for 0.2.0 in [#89](https://github.com/samkerrcode/afterq/pull/89) |
 | 2 | SECURITY.md names 0.1.x as the latest release, and nothing in the release steps updates it | Confirmed | It no longer names a version, so there is nothing to update. The CHANGELOG and the checklist in #71 tell users of the 0.1.x CLI to upgrade |
 | 3 | The standards check is overdue | Partly: the quarterly check was not due, but the `getrandom` trigger of 2026-12-14 was | Full check done 2026-12-29 ([STANDARDS.md](../STANDARDS.md)). Nothing changes for 0.2.0. It also found that `ml-kem` 0.3.8 needs Rust 1.89, and that the HPKE revision is in the RFC Editor queue. `getrandom` stays at 0.4.3 until after the release ([#83](https://github.com/samkerrcode/afterq/issues/83)); the MSRV is [#84](https://github.com/samkerrcode/afterq/issues/84). RELEASING.md step 1 now includes the watch list |
-| 4 | The npm organization `afterq` has not been created | Confirmed: the box in ROADMAP.md › MVP is open | Open. Only a maintainer can do it |
+| 4 | Creating the npm organization `afterq` is still open | The box in ROADMAP.md › MVP is not ticked; npm itself was not checked | Open. Only a maintainer can do it. It reserves the `@afterq` scope, not the package name `afterq`, which ROADMAP.md now says |
 | 5 | The first pre-0.2.0 review has no record | Confirmed | This file |
 | 6 | The CHANGELOG does not say that `afterq::SharedSecret`, at the crate root, is gone | Confirmed | Added to the **Breaking** entry |
 
@@ -70,7 +70,7 @@ None of the following blocks 0.2.0.
 
 | # | Finding | Disposition |
 |---|---|---|
-| 7 | `Opener<'k>` borrows its keys, so a binding cannot export it | [#86](https://github.com/samkerrcode/afterq/issues/86), decided with the WASM package. Adding a constructor breaks no caller |
+| 7 | `Opener<'k>` borrows its keys, which makes it hard to offer as a streaming object of its own in a language binding | [#86](https://github.com/samkerrcode/afterq/issues/86), decided with the WASM package. Adding a constructor breaks no caller |
 | 8 | The check that input and output are different files exists only in the CLI, so every adapter writes its own | [#81](https://github.com/samkerrcode/afterq/issues/81), after Python |
 | 9 | `afterq::io` promises helpers that mainly serve the CLI | [#82](https://github.com/samkerrcode/afterq/issues/82), for 0.3.0 |
 | 10 | 32-bit code is built but never run | [#87](https://github.com/samkerrcode/afterq/issues/87) |
