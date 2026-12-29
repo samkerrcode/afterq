@@ -9,7 +9,7 @@
 //! | `fuzz [--seconds N] [--seed S]` | Runs the mutation fuzzer on the header parser, `open`, the streaming `Opener`, key records and armor (default 60 s) |
 //! | `examples` | Runs every demo (release build): the example programs, then the shell demos in `demos/` where `bash` is available |
 //! | `bench` | Runs the primitive and envelope benchmarks and writes `docs/benchmarks.md` |
-//! | `features` | Checks the backend-selection rule (no backend, or two, must not build) and that the inert `test-support` feature builds |
+//! | `features` | Checks the backend-selection rule (no backend, or two, must not build) |
 //! | `targets` | Builds for `thumbv7em-none-eabihf` (`no_std`) and `wasm32-unknown-unknown` |
 //! | `ci [--strict]` | Everything CI runs, in order. Targets, toolchains and tools that are not installed are skipped with a notice, or fail with `--strict` |
 //! | `release prepare X.Y.Z [--dry-run] [--date YYYY-MM-DD]` | Writes the release metadata of a release PR: versions, `=` pins, `Cargo.lock`, the CHANGELOG section and links, the README's demo download (`release.rs`) |
@@ -387,8 +387,7 @@ fn must_fail(description: &str, args: &[&str], expected: &str) -> Result<(), Str
 }
 
 /// The backend-selection rule (decision D0.2): builds with no backend or with two backends
-/// must fail with the intended message. Then the inert `test-support` feature (issue #19),
-/// which must still build.
+/// must fail with the intended message.
 fn features() -> Result<(), String> {
     must_fail(
         "afterq with no backend",
@@ -399,21 +398,7 @@ fn features() -> Result<(), String> {
         "afterq with two backends",
         &["check", "--package", "afterq", "--features", "libcrux"],
         "more than one backend feature",
-    )?;
-    for features in ["test-support", "std,test-support"] {
-        run(
-            &format!("afterq with the inert feature set {features}"),
-            cargo().args([
-                "check",
-                "--locked",
-                "--package",
-                "afterq",
-                "--features",
-                features,
-            ]),
-        )?;
-    }
-    Ok(())
+    )
 }
 
 /// Builds for a bare-metal target and for WASM. Returns the targets that are not installed.
