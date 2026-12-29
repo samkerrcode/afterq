@@ -124,6 +124,11 @@ Everything here is **experimental and unaudited**.
   Unicode, or it is a usage error (exit status 2); `--context-hex` takes any bytes. `--help=x`
   and `--=x`, whose `x` was ignored, are now usage errors too.
   ([#70](https://github.com/samkerrcode/afterq/issues/70))
+- `--context-hex` accepts only the digits `0-9`, `a-f` and `A-F`; anything else is a usage error
+  (exit status 2). Before, a plus sign passed as the first character of a pair, so `+f` was read
+  as the byte `0f`, and a typing mistake sealed a file with a context that was not meant. Such a
+  file still opens: give the byte that was used, here `0f`.
+  ([#79](https://github.com/samkerrcode/afterq/issues/79))
 - When these commands refuse to replace an existing file that is empty, they say that it may be
   a placeholder left by an interrupted command. This can happen on file systems without hard
   links. ([#30](https://github.com/samkerrcode/afterq/issues/30))

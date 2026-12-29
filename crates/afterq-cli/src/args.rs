@@ -91,6 +91,10 @@ fn parse_kem(name: &str) -> Result<KemId, Usage> {
 }
 
 fn parse_hex(text: &str) -> Result<Vec<u8>, Usage> {
+    // `from_str_radix` alone would take `+f` as 0f, and so bind a context the user did not mean.
+    if !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return usage("--context-hex is not hex");
+    }
     if !text.len().is_multiple_of(2) {
         return usage("--context-hex needs an even number of hex digits");
     }
@@ -587,6 +591,23 @@ mod tests {
                     delete,
                 })
             );
+        }
+    }
+
+    /// Issue #79: `+f` was read as the byte 0f.
+    #[test]
+    fn context_hex_takes_only_hex_digits() {
+        assert_eq!(parse_hex("").unwrap(), b"");
+        assert_eq!(parse_hex("0aFf09").unwrap(), [0x0a, 0xff, 0x09]);
+        for bad in ["+f", "0a+f", "+0a", "-f", " f", "0x0a", "0g", "é", "0é0"] {
+            assert_eq!(
+                parse_hex(bad).unwrap_err().0,
+                "--context-hex is not hex",
+                "{bad}"
+            );
+        }
+        for args in ["seal -r a --context-hex +f", "open -k a --context-hex=0a+f"] {
+            assert!(p(args).is_err(), "{args}");
         }
     }
 
