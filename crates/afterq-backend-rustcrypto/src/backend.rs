@@ -1,7 +1,9 @@
 //! The [`Backend`] implementation: maps registry identifiers to the typed implementations
 //! through the `dyn` adapters of `afterq-core`.
 
-use afterq_core::backend::{Backend, BackendInfo, Component, not_served};
+use afterq_core::backend::{
+    Backend, BackendFacts, BackendInfo, Component, backend_info, component, not_served,
+};
 use afterq_core::dynamic::{
     AeadAdapter, DynAead, DynHash, DynKdf, DynKem, DynMac, DynSig, HashAdapter, KdfAdapter,
     KemAdapter, MacAdapter,
@@ -45,53 +47,28 @@ static SHA_384: HashAdapter<Sha384> = HashAdapter::new();
 
 const KEMS: &[KemId] = &[KemId::ML_KEM_768, KemId::ML_KEM_1024, KemId::X_WING];
 
-/// What this backend reports through [`Backend::info`]. The component versions must equal
-/// the versions in `Cargo.lock`; a test checks this.
-pub static INFO: BackendInfo = BackendInfo {
+/// The libraries this backend is built from. The versions must equal the versions in
+/// `Cargo.lock`; a test checks this.
+const COMPONENTS: &[Component] = &[
+    component("ml-kem", "0.3.7", "ML-KEM-768, ML-KEM-1024"),
+    component("x-wing", "0.1.1", "X-Wing (revision-11 vectors)"),
+    component("aes-gcm", "0.11.1", "AES-256-GCM"),
+    component(
+        "chacha20poly1305",
+        "0.11.0",
+        "ChaCha20-Poly1305, XChaCha20-Poly1305",
+    ),
+    component("hkdf", "0.13.0", "HKDF"),
+    component("hmac", "0.13.0", "HMAC"),
+    component("sha2", "0.11.3", "SHA-256, SHA-384"),
+    component("getrandom", "0.4.3", "randomness"),
+];
+
+/// What this backend reports through [`Backend::info`].
+pub static INFO: BackendInfo = backend_info(BackendFacts {
     name: "rustcrypto",
     summary: "pure-Rust RustCrypto crates",
-    components: &[
-        Component {
-            name: "ml-kem",
-            version: "0.3.7",
-            provides: "ML-KEM-768, ML-KEM-1024",
-        },
-        Component {
-            name: "x-wing",
-            version: "0.1.1",
-            provides: "X-Wing (revision-11 vectors)",
-        },
-        Component {
-            name: "aes-gcm",
-            version: "0.11.1",
-            provides: "AES-256-GCM",
-        },
-        Component {
-            name: "chacha20poly1305",
-            version: "0.11.0",
-            provides: "ChaCha20-Poly1305, XChaCha20-Poly1305",
-        },
-        Component {
-            name: "hkdf",
-            version: "0.13.0",
-            provides: "HKDF",
-        },
-        Component {
-            name: "hmac",
-            version: "0.13.0",
-            provides: "HMAC",
-        },
-        Component {
-            name: "sha2",
-            version: "0.11.3",
-            provides: "SHA-256, SHA-384",
-        },
-        Component {
-            name: "getrandom",
-            version: "0.4.3",
-            provides: "randomness",
-        },
-    ],
+    components: COMPONENTS,
     module: None,
     build: "pure Rust, no_std + alloc; CPU acceleration chosen at run time by the crates",
     rng: "getrandom: the operating system's generator, or a custom source on no_std",
@@ -106,7 +83,7 @@ pub static INFO: BackendInfo = BackendInfo {
     hashes: &[HashId::SHA_256, HashId::SHA_384],
     sigs: &[],
     deterministic_kems: KEMS,
-};
+});
 
 impl Backend for RustCryptoBackend {
     fn info(&self) -> &'static BackendInfo {

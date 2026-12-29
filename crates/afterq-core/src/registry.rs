@@ -30,6 +30,17 @@
 //! never reassigned or reused. Draft algorithms keep their private-use IDs until their
 //! standards are final. Sources, codepoints and dates checked
 //! are recorded in `docs/STANDARDS.md`; the wire format is in `docs/SPEC.md`.
+//!
+//! # Use and stability
+//!
+//! `afterq` exports this module as `afterq::registry`, for naming and describing the
+//! algorithms in an envelope or a key, as `afterq inspect` does, and for listing what is
+//! registered. To seal, choose a [`Suite`], not entries from here.
+//!
+//! What `afterq` exports is covered by semver. The contents follow the standards, so they
+//! grow more often than the rest of the API: any release may add entries. A status change that
+//! makes a build refuse what it used to accept waits for a minor release. The entry types and
+//! the enums here are `#[non_exhaustive]`, so match with a wildcard arm.
 
 use core::fmt;
 
@@ -66,6 +77,7 @@ pub mod ranges {
 /// The lifecycle status of an algorithm, payload profile or suite (DESIGN.md › Algorithm
 /// status). Ordered from most to least acceptable, so `max` gives the worse of two.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
 pub enum Status {
     /// Default choices. Seal and open.
     Recommended,
@@ -107,6 +119,7 @@ impl fmt::Display for Status {
 
 /// What the security of a key-establishment algorithm rests on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Class {
     /// Post-quantum only (for example ML-KEM).
     PostQuantum,
@@ -120,7 +133,11 @@ impl Class {
     /// Whether the algorithm counts as post-quantum for the PQ-recipient rule
     /// (DESIGN.md › Sealing, step 4). Hybrids count; classical-only algorithms don't.
     pub const fn counts_as_post_quantum(self) -> bool {
-        !matches!(self, Class::Classical)
+        // Exhaustive on purpose: whoever adds a class has to decide this for it.
+        match self {
+            Class::PostQuantum | Class::Hybrid => true,
+            Class::Classical => false,
+        }
     }
 
     /// A short name.
@@ -142,6 +159,7 @@ impl fmt::Display for Class {
 /// A document an algorithm entry is taken from. URLs, codepoints and the date each was
 /// last checked are in `docs/STANDARDS.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Source {
     /// The document's name, such as `FIPS 203` or `draft-connolly-cfrg-xwing-kem`.
     pub document: &'static str,
@@ -151,6 +169,7 @@ pub struct Source {
 
 /// How a key-derivation function is shaped (DESIGN.md › Extension points, item 7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum KdfShape {
     /// Extract, then expand (HKDF). `prk_len` is the length of the pseudorandom key.
     TwoStage {
@@ -559,8 +578,8 @@ pub struct SuiteSpec {
 }
 
 impl Suite {
-    /// Every suite.
-    pub const ALL: [Suite; 4] = [
+    /// Every suite. A slice, so that a new suite does not change its type.
+    pub const ALL: &'static [Suite] = &[
         Suite::Default,
         Suite::DefaultXChaCha,
         Suite::Cnsa2,
@@ -1213,14 +1232,14 @@ mod tests {
             }
             assert!(!suite.allows_recipient(KemId::from_u16(0x1A1A)));
         }
-        for suite in Suite::ALL {
+        for &suite in Suite::ALL {
             // A suite always allows its own default KEM.
             assert!(suite.allows_recipient(suite.spec().kem), "{suite}");
             if let Some(kems) = suite.spec().recipient_kems {
                 assert!(kems.iter().all(|k| k.is_registered()));
             }
         }
-        let names: [&str; 4] = core::array::from_fn(|i| Suite::ALL[i].cli_name());
+        let names: std::vec::Vec<&str> = Suite::ALL.iter().map(|s| s.cli_name()).collect();
         assert_eq!(names, ["default", "default-xchacha", "cnsa2", "embedded"]);
     }
 
@@ -1228,7 +1247,7 @@ mod tests {
     fn statuses_as_of_phase_0() {
         // Every suite uses at least one draft (X-Wing or the HPKE-PQ binding of ML-KEM),
         // so every suite is Experimental. D2.1 decides what that means for `Default`.
-        for s in Suite::ALL {
+        for &s in Suite::ALL {
             assert_eq!(s.status(), Status::Experimental, "{s}");
         }
         assert_eq!(

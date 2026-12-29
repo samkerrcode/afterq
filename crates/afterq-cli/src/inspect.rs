@@ -75,7 +75,8 @@ fn key_lines(kem: &KemInfo, fingerprint: &str, key_id: &[u8]) {
         status(kem.status)
     );
     let suites: Vec<&str> = Suite::ALL
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|s| s.allows_recipient(kem.id))
         .map(Suite::cli_name)
         .collect();
@@ -121,7 +122,8 @@ fn envelope(mut reader: Box<dyn Read>, armored: bool) -> Result<(), String> {
     );
     println!("  payload:     {payload_len} bytes, about {chunks} chunk(s) of up to {chunk} bytes");
     let suites: Vec<&str> = Suite::ALL
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|s| s.spec().profile == profile.id)
         .map(Suite::cli_name)
         .collect();

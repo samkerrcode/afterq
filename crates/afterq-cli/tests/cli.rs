@@ -293,6 +293,7 @@ fn tampering_leaves_no_output() {
     cases.push(sealed[..sealed.len() - 1].to_vec());
     cases.push(sealed[..header_len + 65_552].to_vec());
     cases.push([&sealed[..], b"extra"].concat());
+    fs::write(d.path("old.bin"), b"previous contents").unwrap();
     for (i, case) in cases.iter().enumerate() {
         fs::write(d.path("bad.pqe"), case).unwrap();
         let out = afterq(
@@ -304,6 +305,18 @@ fn tampering_leaves_no_output() {
         assert!(
             !d.path("out.bin").exists(),
             "case {i} left plaintext behind"
+        );
+        // Not even --force replaces an existing output before everything is verified.
+        let out = afterq(
+            dir,
+            &["open", "-k", "k.key", "--force", "-o", "old.bin", "bad.pqe"],
+            None,
+        );
+        assert_eq!(out.status.code(), Some(1), "case {i}");
+        assert_eq!(
+            fs::read(d.path("old.bin")).unwrap(),
+            b"previous contents",
+            "case {i}"
         );
         let out = afterq(dir, &["open", "-k", "k.key", "bad.pqe"], None);
         assert_eq!(out.status.code(), Some(1), "case {i}");
@@ -518,6 +531,180 @@ fn seal_never_destroys_its_input_or_a_previous_output() {
     );
     let out = ok(dir, &["open", "-k", "k.key", "old.pqe"]);
     assert_eq!(out.stdout, plaintext);
+}
+
+/// Issue #38: an existing output that cannot be compared with the input is refused, because
+/// it may be the input. A symbolic link to itself stands in for one: it exists, and its
+/// metadata cannot be read. A stream is never the output file, so it is sealed as before.
+#[cfg(unix)]
+#[test]
+fn seal_refuses_an_output_it_cannot_compare_with_the_input() {
+    let d = Dir::new("seal-unknown");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    fs::write(d.path("doc.txt"), b"irreplaceable").unwrap();
+    std::os::unix::fs::symlink("out.pqe", d.path("out.pqe")).unwrap();
+    let seal = [
+        "seal",
+        "-r",
+        "k.key.pub",
+        "--allow-experimental",
+        "--force",
+        "-o",
+        "out.pqe",
+    ];
+    let from_file = [&seal[..], &["doc.txt"]].concat();
+    fails(dir, &from_file, 1, "could not check whether out.pqe is");
+    assert_eq!(fs::read(d.path("doc.txt")).unwrap(), b"irreplaceable");
+    assert!(
+        fs::symlink_metadata(d.path("out.pqe"))
+            .unwrap()
+            .is_symlink()
+    );
+    assert_eq!(d.names(), ["doc.txt", "k.key", "k.key.pub", "out.pqe"]);
+    // The same file through standard input.
+    let out = Command::new(env!("CARGO_BIN_EXE_afterq"))
+        .args(seal)
+        .current_dir(dir)
+        .stdin(fs::File::open(d.path("doc.txt")).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+
+    let out = afterq(dir, &seal, Some(b"piped"));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    let out = ok(dir, &["open", "-k", "k.key", "out.pqe"]);
+    assert_eq!(out.stdout, b"piped");
+}
+
+/// Issue #38: a pipe is never refused as "could not compare", on any platform.
+#[test]
+fn seal_force_from_a_pipe_replaces_an_existing_output() {
+    let d = Dir::new("seal-pipe");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    fs::write(d.path("out.pqe"), b"previous contents").unwrap();
+    let seal = ["seal", "-r", "k.key.pub", "--allow-experimental", "--force"];
+    for input in [&["-o", "out.pqe"][..], &["-o", "out.pqe", "-"][..]] {
+        let out = afterq(dir, &[&seal[..], input].concat(), Some(b"piped"));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{stderr}");
+        let out = ok(dir, &["open", "-k", "k.key", "out.pqe"]);
+        assert_eq!(out.stdout, b"piped");
+    }
+}
+
+/// Issue #30: an empty file under the destination name may be what a killed command left on
+/// a file system without hard links, so the refusal says so. Other files get no such hint.
+#[test]
+fn an_empty_existing_output_is_explained() {
+    let d = Dir::new("empty-output");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    fs::write(d.path("msg"), b"hello").unwrap();
+    let seal = ["seal", "-r", "k.key.pub", "--allow-experimental", "-o"];
+    ok(dir, &[&seal[..], &["s.pqe", "msg"]].concat());
+    fs::write(d.path("empty"), b"").unwrap();
+    for (dest, hint) in [("empty", true), ("msg", false)] {
+        for args in [
+            [&seal[..], &[dest, "s.pqe"]].concat(),
+            vec!["open", "-k", "k.key", "-o", dest, "s.pqe"],
+            vec!["keygen", "-o", dest],
+        ] {
+            let out = afterq(dir, &args, None);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(1), "afterq {args:?}: {stderr}");
+            assert!(stderr.contains("pass --force"), "afterq {args:?}: {stderr}");
+            assert_eq!(
+                stderr.contains("placeholder"),
+                hint,
+                "afterq {args:?}: {stderr}"
+            );
+        }
+    }
+    assert_eq!(fs::read(d.path("empty")).unwrap(), b"");
+    ok(
+        dir,
+        &["open", "-k", "k.key", "--force", "-o", "empty", "s.pqe"],
+    );
+    assert_eq!(fs::read(d.path("empty")).unwrap(), b"hello");
+}
+
+/// Issue #30: a published file whose hidden name could not be removed is reported. An access
+/// control list that lets files be added to a directory but not removed from it does this on
+/// macOS; elsewhere it takes root or a second process, so only the message has a test there.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_hidden_name_left_after_publishing_is_reported() {
+    use std::os::unix::fs::MetadataExt;
+    let chmod = |change: &[&str], path: &Path| {
+        let status = Command::new("/bin/chmod").args(change).arg(path).status();
+        assert!(status.unwrap().success());
+    };
+    let d = Dir::new("second-name");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    fs::write(d.path("msg"), b"hello").unwrap();
+    fs::create_dir(d.path("sub")).unwrap();
+    chmod(&["+a", "everyone deny delete_child"], &d.path("sub"));
+    let outputs = [
+        afterq(
+            dir,
+            &[
+                "seal",
+                "-r",
+                "k.key.pub",
+                "--allow-experimental",
+                "-o",
+                "sub/s.pqe",
+                "msg",
+            ],
+            None,
+        ),
+        afterq(
+            dir,
+            &["open", "-k", "k.key", "-o", "sub/msg.out", "sub/s.pqe"],
+            None,
+        ),
+        afterq(dir, &["keygen", "-o", "sub/new.key"], None),
+    ];
+    // A warning that cannot be written must not stop `keygen` between its two files.
+    let (reader, unread) = std::io::pipe().unwrap();
+    drop(reader);
+    let unwarned = Command::new(env!("CARGO_BIN_EXE_afterq"))
+        .args(["keygen", "-o", "sub/quiet.key"])
+        .current_dir(dir)
+        .stderr(unread)
+        .output()
+        .unwrap();
+    // Before any assertion, so that the directory can be removed.
+    chmod(&["-N"], &d.path("sub"));
+    let published = [
+        &["s.pqe"][..],
+        &["msg.out"][..],
+        &["new.key", "new.key.pub"][..],
+    ];
+    let names: Vec<String> = fs::read_dir(d.path("sub"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    for (out, dests) in outputs.iter().zip(published) {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{stderr}");
+        assert_eq!(stderr.lines().count(), dests.len(), "{stderr}");
+        for dest in dests {
+            let prefix = format!(".{dest}.afterq-");
+            let hidden = names.iter().find(|n| n.starts_with(&prefix)).unwrap();
+            assert!(stderr.contains(hidden.as_str()), "{hidden}: {stderr}");
+            let inode = |name: &str| fs::metadata(d.path("sub").join(name)).unwrap().ino();
+            assert_eq!(inode(hidden), inode(dest));
+        }
+    }
+    assert_eq!(fs::read(d.path("sub/msg.out")).unwrap(), b"hello");
+    assert!(unwarned.status.success(), "{:?}", unwarned.status);
+    assert!(d.path("sub/quiet.key").exists());
+    assert!(d.path("sub/quiet.key.pub").exists());
 }
 
 /// Review finding (Phase 2 PR): `keygen --force` deleted the old secret key before the new

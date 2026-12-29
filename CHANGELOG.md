@@ -17,9 +17,41 @@ Everything here is **experimental and unaudited**.
   together. A `keygen --force` killed between publishing the two files leaves them so, and files
   sealed to that `FILE.pub` cannot be opened with that `FILE`. To compare them, `inspect FILE.pub`
   now also reads `FILE`, if it exists. (#28)
+- `afterq::VERSION`, the version of the library. A language binding or a diagnostic can report
+  it; `CARGO_PKG_VERSION` there would be its own version.
+  ([#46](https://github.com/samkerrcode/afterq/issues/46))
+
+### Changed
+
+- **Breaking:** `Component` and `ValidatedModule`, the field types of `BackendInfo`, moved from
+  `afterq::primitives` to the crate root. Use `afterq::Component` and `afterq::ValidatedModule`.
+  ([#46](https://github.com/samkerrcode/afterq/issues/46))
+- **Breaking:** `Status`, `Class`, `registry::KdfShape`, `registry::Source`, `BackendInfo`,
+  `Component` and `ValidatedModule` are now `#[non_exhaustive]`, so they can grow later without
+  breaking callers. Add a `_` arm where you match one of the enums and `..` where you destructure
+  one of the structs. The structs can no longer be built with a literal; get them from the
+  registry or `backend_info()`. ([#46](https://github.com/samkerrcode/afterq/issues/46))
+- **Breaking:** `Suite::ALL` and `armor::Label::ALL` are now slices (`&'static [Suite]`,
+  `&'static [Label]`) instead of arrays, so a new suite or label no longer changes their type.
+  Where you iterate over them by value, write `for &suite in Suite::ALL` or
+  `Suite::ALL.iter().copied()`.
+  ([#46](https://github.com/samkerrcode/afterq/issues/46))
+- **Breaking:** `Keys` is only an argument type: its method `find` can no longer be called from
+  other crates. Pass a `SecretKey` or a `KeySet` to `open` as before, which keeps the indexed
+  lookup. To look a key up yourself, compare `kem()` and `key_id()` over `KeySet::iter()`, which
+  is a linear scan.
+  ([#46](https://github.com/samkerrcode/afterq/issues/46))
 
 ### Removed
 
+- **Breaking:** `afterq` no longer exports its primitives or its backend: the module
+  `afterq::primitives`, the trait `Backend` and the function `backend()` are gone. Use `seal` and
+  `open`, and `backend_info()` to see what a build contains. AfterQ is a library for envelope
+  encryption, not for bare KEMs, AEADs or hashes; for those, depend on a library that offers
+  them. ([#46](https://github.com/samkerrcode/afterq/issues/46))
+- **Breaking:** the module `afterq::secret` is gone, with `SharedSecret` and `ct_eq`. `SecretVec`
+  stays, as `afterq::SecretVec`. To compare secrets in constant time, use a crate such as
+  `subtle`. ([#46](https://github.com/samkerrcode/afterq/issues/46))
 - **Breaking:** the module `afterq::hpke` is no longer public. Use `seal` and `open`, or their
   detached and streaming forms. The module was low level and documented as having no stability
   promise, and no standalone use of it was known. The wire format and the HPKE code that `seal`
@@ -27,6 +59,20 @@ Everything here is **experimental and unaudited**.
 - **Breaking:** Removed the inert `afterq` feature `test-support`, which has had no effect since
   0.1.1. When upgrading to 0.2.0, remove it from your dependency's feature list. No replacement
   is needed. ([#24](https://github.com/samkerrcode/afterq/issues/24))
+
+### Fixed
+
+- `afterq seal -o OUT` refuses when `OUT` exists and it cannot find out whether it is the input
+  file. Before, it went on as if the two were different files. Input from a pipe or a terminal
+  is not affected. On Windows, standard input whose file information cannot be read still counts
+  as a pipe. ([#38](https://github.com/samkerrcode/afterq/issues/38))
+- `afterq open -o`, `seal -o` and `keygen` warn if a finished file also keeps its hidden name
+  (`.NAME.afterq-…`) because that name could not be removed. After `open -o`, deleting only the
+  visible file would leave the plaintext on disk.
+  ([#30](https://github.com/samkerrcode/afterq/issues/30))
+- When these commands refuse to replace an existing file that is empty, they say that it may be
+  a placeholder left by an interrupted command. This can happen on file systems without hard
+  links. ([#30](https://github.com/samkerrcode/afterq/issues/30))
 
 ## [0.1.1] - 2026-12-17
 

@@ -99,6 +99,105 @@
       "lint": "feature_missing",
       "item": "feature test-support in the package's Cargo.toml",
       "breaking": "Removed the inert `afterq` feature `test-support`"
+    },
+    {
+      "baseline": "0.1.1",
+      "release": "0.2.0",
+      "crate": "afterq",
+      "configurations": ["default", "std"],
+      "lint": "function_missing",
+      "item": "function afterq::backend, previously in file crates/afterq/src/lib.rs",
+      "breaking": "`afterq` no longer exports its primitives or its backend"
+    },
+    {
+      "baseline": "0.1.1",
+      "release": "0.2.0",
+      "crate": "afterq",
+      "configurations": ["default", "std"],
+      "lint": "module_missing",
+      "item": "mod afterq::primitives, previously in file crates/afterq/src/lib.rs",
+      "breaking": "`afterq` no longer exports its primitives or its backend"
+    },
+    {
+      "baseline": "0.1.1",
+      "release": "0.2.0",
+      "crate": "afterq",
+      "configurations": ["default", "std"],
+      "lint": "module_missing",
+      "item": "mod afterq::secret, previously in file crates/afterq/src/lib.rs",
+      "breaking": "the module `afterq::secret` is gone"
+    },
+    {
+      "baseline": "0.1.1",
+      "release": "0.2.0",
+      "crate": "afterq",
+      "configurations": ["default", "std"],
+      "lint": "trait_method_missing",
+      "item": "method find of trait Keys, previously in file crates/afterq/src/keys.rs",
+      "breaking": "`Keys` is only an argument type"
+    },
+    {
+      "baseline": "0.1.1",
+      "release": "0.2.0",
+      "crate": "afterq-core",
+      "configurations": ["default"],
+      "lint": "enum_marked_non_exhaustive",
+      "item": "enum Class in crates/afterq-core/src/registry.rs",
+      "breaking": "are now `#[non_exhaustive]`"
+    },
+    {
+      "baseline": "0.1.1",
+      "release": "0.2.0",
+      "crate": "afterq-core",
+      "configurations": ["default"],
+      "lint": "enum_marked_non_exhaustive",
+      "item": "enum KdfShape in crates/afterq-core/src/registry.rs",
+      "breaking": "are now `#[non_exhaustive]`"
+    },
+    {
+      "baseline": "0.1.1",
+      "release": "0.2.0",
+      "crate": "afterq-core",
+      "configurations": ["default"],
+      "lint": "enum_marked_non_exhaustive",
+      "item": "enum Status in crates/afterq-core/src/registry.rs",
+      "breaking": "are now `#[non_exhaustive]`"
+    },
+    {
+      "baseline": "0.1.1",
+      "release": "0.2.0",
+      "crate": "afterq-core",
+      "configurations": ["default"],
+      "lint": "struct_marked_non_exhaustive",
+      "item": "struct BackendInfo in crates/afterq-core/src/backend.rs",
+      "breaking": "are now `#[non_exhaustive]`"
+    },
+    {
+      "baseline": "0.1.1",
+      "release": "0.2.0",
+      "crate": "afterq-core",
+      "configurations": ["default"],
+      "lint": "struct_marked_non_exhaustive",
+      "item": "struct Component in crates/afterq-core/src/backend.rs",
+      "breaking": "are now `#[non_exhaustive]`"
+    },
+    {
+      "baseline": "0.1.1",
+      "release": "0.2.0",
+      "crate": "afterq-core",
+      "configurations": ["default"],
+      "lint": "struct_marked_non_exhaustive",
+      "item": "struct Source in crates/afterq-core/src/registry.rs",
+      "breaking": "are now `#[non_exhaustive]`"
+    },
+    {
+      "baseline": "0.1.1",
+      "release": "0.2.0",
+      "crate": "afterq-core",
+      "configurations": ["default"],
+      "lint": "struct_marked_non_exhaustive",
+      "item": "struct ValidatedModule in crates/afterq-core/src/backend.rs",
+      "breaking": "are now `#[non_exhaustive]`"
     }
   ]
 }

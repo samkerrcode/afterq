@@ -393,7 +393,7 @@ mod tests {
 
     #[test]
     fn streaming_and_one_shot_interoperate() {
-        for suite in Suite::ALL {
+        for &suite in Suite::ALL {
             let sk = SecretKey::generate_for(suite).unwrap();
             for len in [0usize, 1, 65535, 65536, 65537, 200_000] {
                 let pt: Vec<u8> = (0..len).map(|i| (i % 253).to_le_bytes()[0]).collect();
