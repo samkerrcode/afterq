@@ -13,7 +13,7 @@ use afterq::registry::KemInfo;
 use afterq::{PublicKey, SecretKey, Status, Suite};
 
 use crate::recovery::{Half, describe_pair};
-use crate::{MAX_KEY_FILE, describe, peek_input, read_key_file};
+use crate::{MAX_KEY_FILE, describe, peek_input, raw_input, read_key_file};
 
 fn status(s: Status) -> String {
     format!("[{s}]")
@@ -28,7 +28,7 @@ fn hex(bytes: &[u8]) -> String {
 
 pub fn run(input: Option<&Path>) -> Result<(), String> {
     // The first bytes in full, even from a pipe that delivers them a few at a time.
-    let (head, reader) = peek_input(input)?;
+    let (head, reader) = peek_input(raw_input(input)?)?;
     match Label::detect(&head) {
         Some(Label::PublicKey) => {
             let text = read_key_text(reader)?;

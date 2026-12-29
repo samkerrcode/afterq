@@ -535,7 +535,8 @@ fn seal_never_destroys_its_input_or_a_previous_output() {
 
 /// Issue #38: an existing output that cannot be compared with the input is refused, because
 /// it may be the input. A symbolic link to itself stands in for one: it exists, and its
-/// metadata cannot be read. A stream is never the output file, so it is sealed as before.
+/// metadata cannot be read. Issue #67: nor is it replaced with input from a pipe, because it
+/// cannot be compared with the key file either.
 #[cfg(unix)]
 #[test]
 fn seal_refuses_an_output_it_cannot_compare_with_the_input() {
@@ -573,9 +574,302 @@ fn seal_refuses_an_output_it_cannot_compare_with_the_input() {
 
     let out = afterq(dir, &seal, Some(b"piped"));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "{stderr}");
-    let out = ok(dir, &["open", "-k", "k.key", "out.pqe"]);
-    assert_eq!(out.stdout, b"piped");
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("could not check whether out.pqe is"));
+    assert_eq!(d.names(), ["doc.txt", "k.key", "k.key.pub", "out.pqe"]);
+}
+
+/// Every name in the directory, with where it leads if it is a symbolic link, and the bytes
+/// found there.
+fn contents(d: &Dir) -> Vec<(String, Option<PathBuf>, Vec<u8>)> {
+    d.names()
+        .into_iter()
+        .map(|name| {
+            let path = d.path(&name);
+            let link = fs::read_link(&path).ok();
+            let bytes = fs::read(&path).unwrap();
+            (name, link, bytes)
+        })
+        .collect()
+}
+
+/// Runs a command that must refuse its destination: it fails with `message`, every file is
+/// as it was, and no other file, hidden ones included, is there.
+fn refuses(d: &Dir, args: &[&str], stdin: Option<&str>, message: &str) {
+    let before = contents(d);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_afterq"));
+    command.args(args).current_dir(&d.0);
+    command.stdin(match stdin {
+        Some(name) => fs::File::open(d.path(name)).unwrap().into(),
+        None => Stdio::null(),
+    });
+    let out = command.output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "afterq {args:?}: {stderr}");
+    assert!(stderr.contains(message), "afterq {args:?}: {stderr}");
+    assert!(contents(d) == before, "afterq {args:?} changed a file");
+}
+
+/// A hard link and, where making one needs no privilege, a symbolic link to `file`.
+fn links(d: &Dir, file: &str) -> Vec<String> {
+    let hard = format!("hard-{file}");
+    fs::hard_link(d.path(file), d.path(&hard)).unwrap();
+    #[cfg(unix)]
+    {
+        let soft = format!("soft-{file}");
+        std::os::unix::fs::symlink(file, d.path(&soft)).unwrap();
+        vec![hard, soft]
+    }
+    #[cfg(not(unix))]
+    vec![hard]
+}
+
+const SEAL: [&str; 4] = ["seal", "--allow-experimental", "-r", "k.key.pub"];
+
+/// Issue #67: `open --force` replaced the secret key it had just used, any other `-k` file, or
+/// its own input, and reported success.
+#[cfg(any(unix, windows))]
+#[test]
+fn open_force_never_replaces_its_input_or_a_key() {
+    let d = Dir::new("open-onto");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    ok(dir, &["keygen", "-o", "unused.key"]);
+    fs::write(d.path("msg"), b"hello").unwrap();
+    ok(dir, &[&SEAL[..], &["-o", "m.pqe", "msg"]].concat());
+    ok(dir, &[&SEAL[..], &["-a", "-o", "m.asc", "msg"]].concat());
+    let open = ["open", "-k", "k.key", "-k", "unused.key", "--force", "-o"];
+
+    for input in ["m.pqe", "m.asc"] {
+        let mut outputs = links(&d, input);
+        outputs.extend([input.to_owned(), format!("./{input}")]);
+        for output in &outputs {
+            let message = format!("{output} is the input file");
+            refuses(&d, &[&open[..], &[output, input]].concat(), None, &message);
+            refuses(&d, &[&open[..], &[output]].concat(), Some(input), &message);
+        }
+    }
+    for key in ["k.key", "unused.key"] {
+        let mut outputs = links(&d, key);
+        outputs.extend([key.to_owned(), format!("./{key}")]);
+        for output in &outputs {
+            let message = format!("{output} is a key file this command was given (-k {key})");
+            refuses(
+                &d,
+                &[&open[..], &[output, "m.pqe"]].concat(),
+                None,
+                &message,
+            );
+            refuses(
+                &d,
+                &[&open[..], &[output]].concat(),
+                Some("m.pqe"),
+                &message,
+            );
+        }
+    }
+    // Without --force the answer is the same, not advice to pass it.
+    let plain = ["open", "-k", "k.key", "-o", "k.key", "m.pqe"];
+    refuses(&d, &plain, None, "k.key is a key file");
+    // A secret key that the command was not given.
+    ok(dir, &["keygen", "-o", "stray.key"]);
+    let mut outputs = links(&d, "stray.key");
+    outputs.push("stray.key".to_owned());
+    // As a bare record too, which the library writes and the command does not.
+    let stray = afterq::SecretKey::from_armor(fs::read(d.path("stray.key")).unwrap()).unwrap();
+    let record = stray.to_record().unwrap();
+    fs::write(d.path("stray.bin"), record.expose_secret()).unwrap();
+    outputs.push("stray.bin".to_owned());
+    for output in &outputs {
+        let message = format!("{output} holds a secret key");
+        refuses(
+            &d,
+            &[&open[..], &[output, "m.pqe"]].concat(),
+            None,
+            &message,
+        );
+    }
+
+    for input in ["m.pqe", "m.asc"] {
+        assert_eq!(ok(dir, &["open", "-k", "k.key", input]).stdout, b"hello");
+    }
+}
+
+/// Issue #67: `seal --force` replaced a recipient's public key, or the secret key next to it.
+#[cfg(any(unix, windows))]
+#[test]
+fn seal_force_never_replaces_a_key() {
+    let d = Dir::new("seal-onto");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    ok(dir, &["keygen", "-o", "bob.key"]);
+    fs::write(d.path("msg"), b"hello").unwrap();
+    ok(dir, &[&SEAL[..], &["-o", "m.pqe", "msg"]].concat());
+    let seal = [&SEAL[..], &["-r", "bob.key.pub", "--force", "-o"]].concat();
+
+    for key in ["k.key.pub", "bob.key.pub"] {
+        let mut outputs = links(&d, key);
+        outputs.extend([key.to_owned(), format!("./{key}")]);
+        for output in &outputs {
+            let message = format!("{output} is a key file this command was given (-r {key})");
+            refuses(&d, &[&seal[..], &[output, "msg"]].concat(), None, &message);
+        }
+    }
+    let mut outputs = links(&d, "k.key");
+    outputs.extend(["k.key".to_owned(), "bob.key".to_owned()]);
+    for output in &outputs {
+        let message = format!("{output} holds a secret key");
+        refuses(&d, &[&seal[..], &[output, "msg"]].concat(), None, &message);
+        refuses(&d, &[&seal[..], &[output]].concat(), Some("msg"), &message);
+    }
+
+    assert_eq!(ok(dir, &["open", "-k", "k.key", "m.pqe"]).stdout, b"hello");
+}
+
+/// Issue #67: an existing output that cannot be read may be a secret key, so `--force` does
+/// not replace it.
+#[cfg(any(unix, windows))]
+#[test]
+fn force_never_replaces_what_it_cannot_examine() {
+    let d = Dir::new("locked");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    fs::write(d.path("msg"), b"hello").unwrap();
+    ok(dir, &[&SEAL[..], &["-o", "m.pqe", "msg"]].concat());
+    fs::write(d.path("new.pub"), b"unknown").unwrap();
+    let names = d.names();
+    let runs = || {
+        [
+            &[&SEAL[..], &["--force", "-o", "new.pub", "msg"]].concat()[..],
+            &["open", "-k", "k.key", "--force", "-o", "new.pub", "m.pqe"],
+            &["keygen", "--force", "-o", "new"],
+        ]
+        .map(|args| afterq(dir, args, None))
+    };
+    #[cfg(unix)]
+    let outputs = {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |mode| {
+            let mode = fs::Permissions::from_mode(mode);
+            fs::set_permissions(d.path("new.pub"), mode).unwrap();
+        };
+        mode(0o000);
+        let readable = fs::read(d.path("new.pub")).is_ok(); // as root, for example
+        let outputs = (!readable).then(runs);
+        mode(0o600);
+        outputs
+    };
+    // Open here in a way that lets nobody else read it.
+    #[cfg(windows)]
+    let outputs = {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut options = fs::OpenOptions::new();
+        let held = options.read(true).share_mode(0);
+        let held = held.open(d.path("new.pub")).unwrap();
+        let outputs = Some(runs());
+        drop(held);
+        outputs
+    };
+    for out in outputs.iter().flatten() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{stderr}");
+        let message = "could not check whether new.pub holds a secret key";
+        assert!(stderr.contains(message), "{stderr}");
+    }
+    assert_eq!(d.names(), names);
+    assert_eq!(fs::read(d.path("new.pub")).unwrap(), b"unknown");
+}
+
+/// Issue #67: `keygen --force` keeps the old FILE aside, but replaced a secret key in
+/// FILE.pub with the new public key.
+#[test]
+fn keygen_force_never_replaces_a_secret_key_with_a_public_key() {
+    let d = Dir::new("keygen-onto");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    fs::write(d.path("msg"), b"hello").unwrap();
+    ok(dir, &[&SEAL[..], &["-o", "m.pqe", "msg"]].concat());
+    fs::rename(d.path("k.key"), d.path("a.pub")).unwrap();
+    let keygen = ["keygen", "--force", "-o", "a"];
+    // With no secret key in FILE, and with one, which is not moved either.
+    refuses(&d, &keygen, None, "a.pub holds a secret key");
+    ok(dir, &["keygen", "-o", "b"]);
+    fs::rename(d.path("b"), d.path("a")).unwrap();
+    refuses(&d, &keygen, None, "a.pub holds a secret key");
+    refuses(&d, &["keygen", "-o", "a"], None, "a.pub holds a secret key");
+    assert_eq!(ok(dir, &["open", "-k", "a.pub", "m.pqe"]).stdout, b"hello");
+}
+
+/// Issue #67: the new checks refuse nothing else. A file that only mentions a secret key, a
+/// public key that was not given and an earlier output are replaced as before.
+#[test]
+fn force_still_replaces_an_unrelated_file() {
+    let d = Dir::new("unrelated");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    ok(dir, &["keygen", "-o", "bob.key"]);
+    fs::write(d.path("msg"), b"hello").unwrap();
+    ok(dir, &[&SEAL[..], &["-o", "m.pqe", "msg"]].concat());
+    let quote = b"A key file starts with this line:\n-----BEGIN AFTERQ SECRET KEY-----\n";
+    let bob = fs::read(d.path("bob.key.pub")).unwrap();
+    let old = fs::read(d.path("m.pqe")).unwrap();
+    for contents in [&quote[..], &bob, &old, b"notes", b""] {
+        fs::write(d.path("out"), contents).unwrap();
+        ok(dir, &[&SEAL[..], &["--force", "-o", "out", "msg"]].concat());
+        assert_eq!(ok(dir, &["open", "-k", "k.key", "out"]).stdout, b"hello");
+
+        fs::write(d.path("out"), contents).unwrap();
+        ok(
+            dir,
+            &["open", "-k", "k.key", "--force", "-o", "out", "m.pqe"],
+        );
+        assert_eq!(fs::read(d.path("out")).unwrap(), b"hello");
+
+        // From a pipe, which is no file that the output could be.
+        fs::write(d.path("out"), contents).unwrap();
+        let out = afterq(
+            dir,
+            &["open", "-k", "k.key", "--force", "-o", "out"],
+            Some(&old),
+        );
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(fs::read(d.path("out")).unwrap(), b"hello");
+
+        fs::write(d.path("new.pub"), contents).unwrap();
+        ok(dir, &["keygen", "--force", "-o", "new"]);
+        let out = ok(dir, &["inspect", "new"]);
+        assert!(String::from_utf8_lossy(&out.stdout).contains("matches new.pub"));
+    }
+}
+
+/// Issue #67: a named pipe holds no key. Looking for one must not open it, which would block;
+/// `--force` replaces its name, as before.
+#[cfg(unix)]
+#[test]
+fn force_replaces_a_named_pipe_without_opening_it() {
+    let d = Dir::new("fifo");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    fs::write(d.path("msg"), b"hello").unwrap();
+    ok(dir, &[&SEAL[..], &["-o", "m.pqe", "msg"]].concat());
+    let made = Command::new("mkfifo").arg(d.path("out")).status();
+    assert!(made.unwrap().success());
+    fails(
+        dir,
+        &["open", "-k", "k.key", "-o", "out", "m.pqe"],
+        1,
+        "pass --force",
+    );
+    ok(
+        dir,
+        &["open", "-k", "k.key", "--force", "-o", "out", "m.pqe"],
+    );
+    assert!(fs::symlink_metadata(d.path("out")).unwrap().is_file());
+    assert_eq!(fs::read(d.path("out")).unwrap(), b"hello");
 }
 
 /// Issue #38: a pipe is never refused as "could not compare", on any platform.

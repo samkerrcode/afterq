@@ -12,9 +12,9 @@
 |---|---|
 | The plaintext of a sealed object | Confidentiality now and after large quantum computers exist; integrity |
 | The DEK of an object | Never leaves memory; one DEK per object; wiped after use |
-| Recipient secret keys (seeds) | Held by the application or, from Phase 4, the keyring. AfterQ wipes its in-memory copies. The CLI stores them as unencrypted key files (SPEC.md § 5.3), owner-only on Unix and with the directory's default permissions elsewhere (expert review #17), never replaced without `--force`; with it, the old key is kept aside until the new pair is in place and put back if publishing fails |
+| Recipient secret keys (seeds) | Held by the application or, from Phase 4, the keyring. AfterQ wipes its in-memory copies. The CLI stores them as unencrypted key files (SPEC.md § 5.3), owner-only on Unix and with the directory's default permissions elsewhere (expert review #17), never replaced without `--force`; with it, the old key is kept aside until the new pair is in place and put back if publishing fails. `seal` and `open` never replace a key file they were given, nor, as far as they recognize one, any other secret key (Residual risk 10) |
 | Plaintext on disk | `afterq open -o` and `io::open_to_path` put plaintext at the destination only after the whole object is authenticated; the file is owner-only on Unix. Until then it is in a hidden file, owner-only on Unix, next to the destination (`.NAME.afterq-…`). AfterQ tries to remove it on any error; it stays if that removal fails or the process is killed (see Residual risks) |
-| The input of `afterq seal` | Never replaced by its own ciphertext: an output that is the input file under any name is refused, and an output is published only once complete |
+| The input of `afterq seal` and `afterq open` | Never replaced by the command's own output: an output that is the input file under any name is refused, and an output is published only once complete |
 | Object identity | An object opens only as the object the caller asked for (through the caller context) |
 | The reading process | Bounded memory and work on any input, no crash |
 
@@ -180,6 +180,26 @@ These are outside what layer 1 gives. The README states them (decision D2.4).
    file (owner-only on Unix) under the destination name. Later commands refuse that name
    without `--force`, and the CLI says that an empty file there may be such a placeholder
    (issue #30).
+10. **`--force` and the wrong destination** (issue #67). Authenticating the input does not help
+   if the destination is the mistake. Before anything is staged, `seal` and `open` refuse an
+   existing output that is their input or a `-r` or `-k` file under any name (compared by
+   identity, whatever it holds), that starts as a secret key file does, or that they cannot
+   compare or read. `keygen` refuses if `FILE.pub` holds a secret key or cannot be read.
+   Limits:
+   - A secret key that the command was not given is recognized by the first bytes only: the
+     armor's `BEGIN` line or the start of a key record. A key with a damaged start, or further
+     inside another file (an archive, a note, another tool's format), is not, and `--force`
+     replaces it.
+   - The check comes before the work, and publishing is a later step. A file that takes the
+     destination's name in between is replaced.
+   - On Windows, `std` gives no file identity (issue #14), so two names count as one file if
+     their size, times and attributes agree and the output cannot be opened exclusively while
+     the input is open. Standard input whose file information cannot be read counts as a pipe
+     or a console, so if it is a redirected file after all, it is not protected.
+   - Only regular files are examined. `--force` replaces the name of a named pipe, a socket or
+     a device with the output file, where the directory permits it.
+   - Only the CLI checks. `io::open_to_path` and `StagedFile` with `Overwrite::Allow` replace
+     whatever is there.
 
 ## What later phases add
 

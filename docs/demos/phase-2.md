@@ -88,7 +88,9 @@ Things to know:
   `--force`, and are **not encrypted at rest** in this version. With `--force`, the old
   secret key is kept until the new pair is in place.
 - **`seal -o FILE`** writes the sealed file under a hidden name and renames it into place
-  when it is complete; it refuses an output that is the input file.
+  when it is complete.
+- **`--force`** replaces an existing output, but `seal` and `open` refuse one that is their
+  input, a key file they were given, another secret key file, or a file they cannot check.
 - `-a` writes the encrypted file as armor (`-----BEGIN AFTERQ ENCRYPTED FILE-----`); `open`
   and `inspect` detect armor by themselves.
 - `afterq --help` lists every option. Exit status: 0 success, 1 failure, 2 usage error.

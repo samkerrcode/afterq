@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use afterq::armor::Label;
+use afterq::format::SECRET_KEY_MAGIC;
 use afterq::io::{
     Access, ArmorReader, ArmorWriter, Overwrite, SealWriter, StagedFile, afterq_error,
     is_limit_exceeded, open_stream, open_to_vec, sibling_kept_path,
@@ -75,7 +76,10 @@ Options:
                             are not checked)
   -a, --armor               write the encrypted file as ASCII armor
   -o, --output FILE         write to FILE instead of standard output
-      --force               replace an existing output file (never the input file)
+      --force               replace an existing output file. seal and open never replace the
+                            input, a key file given with -r or -k, another file that starts
+                            as a secret key does, or a file they cannot check; keygen replaces
+                            the secret key in FILE, but never one in FILE.pub
       --provisional         stream unverified plaintext to standard output
       --delete              with leftovers: delete unfinished output, but no secret key
 
@@ -182,8 +186,12 @@ pub(crate) fn read_bounded(path: &Path, limit: u64) -> Result<SecretVec, String>
     read_key_file(file, limit).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn load_public(path: &Path) -> Result<PublicKey, String> {
-    let text = read_bounded(path, MAX_KEY_FILE)?;
+/// Reads the public key in `path`. Refuses `output` if it is that file: see
+/// [`refuse_same_file`].
+fn load_public(path: &Path, output: Option<&Path>) -> Result<PublicKey, String> {
+    let file = open_input(path)?;
+    let text =
+        read_key_file(&file, MAX_KEY_FILE).map_err(|e| format!("{}: {e}", path.display()))?;
     if Label::detect(text.expose_secret()) == Some(Label::SecretKey) {
         return Err(format!(
             "{}: this is a secret key; give the public key ({}.pub)",
@@ -191,11 +199,15 @@ fn load_public(path: &Path) -> Result<PublicKey, String> {
             path.display()
         ));
     }
-    PublicKey::from_armor(text.expose_secret())
-        .map_err(|e| format!("{}: {}", path.display(), describe(e)))
+    let key = PublicKey::from_armor(text.expose_secret())
+        .map_err(|e| format!("{}: {}", path.display(), describe(e)))?;
+    refuse_key_file(path, "-r", file, output)?;
+    Ok(key)
 }
 
-fn load_secret(path: &Path) -> Result<SecretKey, String> {
+/// Reads the secret key in `path`. Refuses `output` if it is that file: see
+/// [`refuse_same_file`].
+fn load_secret(path: &Path, output: Option<&Path>) -> Result<SecretKey, String> {
     #[cfg(unix)]
     if let Ok(meta) = fs::metadata(path) {
         use std::os::unix::fs::PermissionsExt;
@@ -207,9 +219,13 @@ fn load_secret(path: &Path) -> Result<SecretKey, String> {
             );
         }
     }
-    let text = read_bounded(path, MAX_KEY_FILE)?;
-    SecretKey::from_armor(text.expose_secret())
-        .map_err(|e| format!("{}: {}", path.display(), describe(e)))
+    let file = open_input(path)?;
+    let text =
+        read_key_file(&file, MAX_KEY_FILE).map_err(|e| format!("{}: {e}", path.display()))?;
+    let key = SecretKey::from_armor(text.expose_secret())
+        .map_err(|e| format!("{}: {}", path.display(), describe(e)))?;
+    refuse_key_file(path, "-k", file, output)?;
+    Ok(key)
 }
 
 fn kem_for(k: &Keygen) -> KemId {
@@ -261,6 +277,8 @@ fn keygen(k: &Keygen) -> Result<(), String> {
     warn_leftovers(&k.output, true);
     warn_leftovers(&public_path, false);
     warn_mismatched_pair(&k.output, &public_path, k.force);
+    // Only FILE is kept aside while it is replaced, so a secret key in FILE.pub would be lost.
+    refuse_secret_key(&public_path)?;
     for path in [&k.output, &public_path] {
         if !k.force && exists(path) {
             return Err(exists_message(path));
@@ -416,14 +434,14 @@ fn open_input(path: &Path) -> Result<File, String> {
     File::open(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn raw_input(input: Option<&Path>) -> Result<Box<dyn Read>, String> {
+pub(crate) fn raw_input(input: Option<&Path>) -> Result<Box<dyn Read>, String> {
     Ok(match input_path(input) {
         None => Box::new(io::stdin()),
         Some(p) => Box::new(open_input(p)?),
     })
 }
 
-/// The input, and a second handle to the same open file for [`is_input`], if one can be had.
+/// The input, and a second handle to the same open file for [`is_same_file`], if one can be had.
 fn raw_input_and_handle(input: Option<&Path>) -> Result<(Box<dyn Read>, io::Result<File>), String> {
     Ok(match input_path(input) {
         None => (Box::new(io::stdin()), stdin_handle()),
@@ -455,11 +473,10 @@ fn stdin_handle() -> io::Result<File> {
 /// line.
 const HEAD_LEN: usize = 64;
 
-/// Opens the input and reads its first bytes, as many as [`HEAD_LEN`] unless it is
+/// Reads the first bytes of the input `raw`, as many as [`HEAD_LEN`] unless it is
 /// shorter: a pipe can deliver fewer in one read. Returns them and a reader of the whole
 /// input, those bytes included.
-pub(crate) fn peek_input(input: Option<&Path>) -> Result<(Vec<u8>, Box<dyn BufRead>), String> {
-    let mut raw = raw_input(input)?;
+pub(crate) fn peek_input(mut raw: Box<dyn Read>) -> Result<(Vec<u8>, Box<dyn BufRead>), String> {
     let mut head = vec![0u8; HEAD_LEN];
     let mut got = 0;
     while got < HEAD_LEN {
@@ -475,9 +492,129 @@ pub(crate) fn peek_input(input: Option<&Path>) -> Result<(Vec<u8>, Box<dyn BufRe
     Ok((head, Box::new(reader)))
 }
 
-/// Whether `output` is the input file (the same file under any name, hard links
-/// included), so that publishing over it would destroy the input. `handle` is a handle to
-/// the open input ([`raw_input_and_handle`]).
+/// Checks the destination of `seal` and `open` before anything is staged: replacing the wrong
+/// file loses it even if the output is correct (issue #67). Refuses `output` if it is the
+/// input, if it holds a secret key, if either cannot be found out, or, without `force`, if it
+/// exists. `input` is the argument, and `handle` is a handle to the open input
+/// ([`raw_input_and_handle`]).
+///
+/// The key files given to the command are the other half of the check: [`load_public`] and
+/// [`load_secret`] compare each with the output while they have it open. Holding them all open
+/// until here could pass the limit on open files, with up to 256 recipients.
+fn check_destination(
+    input: Option<&Path>,
+    handle: io::Result<File>,
+    output: &Path,
+    force: bool,
+) -> Result<(), String> {
+    refuse_same_file(input_path(input), handle, output, "the input file")?;
+    refuse_secret_key(output)?;
+    if !force && exists(output) {
+        return Err(exists_message(output));
+    }
+    Ok(())
+}
+
+/// Refuses `output` if it is the key file `path`, which was given with `option` and is open
+/// as `file`, whatever it holds and whether or not the command turns out to need it.
+fn refuse_key_file(
+    path: &Path,
+    option: &str,
+    file: File,
+    output: Option<&Path>,
+) -> Result<(), String> {
+    let Some(output) = output else {
+        return Ok(());
+    };
+    refuse_same_file(
+        Some(path),
+        Ok(file),
+        output,
+        format_args!(
+            "a key file this command was given ({option} {})",
+            path.display()
+        ),
+    )
+}
+
+/// Refuses `output` if it is the file `source`, described by `what`, or if that cannot be
+/// found out.
+fn refuse_same_file(
+    source: Option<&Path>,
+    handle: io::Result<File>,
+    output: &Path,
+    what: impl std::fmt::Display,
+) -> Result<(), String> {
+    let output_name = output.display();
+    match is_same_file(source, handle, output) {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(format!(
+            "{output_name} is {what}; write the output somewhere else"
+        )),
+        Err(e) => Err(format!(
+            "could not check whether {output_name} is {what} ({e}); write the output somewhere \
+             else"
+        )),
+    }
+}
+
+/// Refuses to replace `dest` if it holds a secret key, or if that cannot be found out.
+fn refuse_secret_key(dest: &Path) -> Result<(), String> {
+    match holds_secret_key(dest) {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(format!(
+            "{} holds a secret key, which may be the only one that opens existing files, so it is \
+             not replaced; choose another output, or move it away first",
+            dest.display()
+        )),
+        Err(e) => Err(format!(
+            "could not check whether {} holds a secret key ({e}), so it is not replaced; choose \
+             another output, or move it away first",
+            dest.display()
+        )),
+    }
+}
+
+/// Whether the file at `path`, or the one a link there leads to, starts as a secret key file
+/// does: with the armor's `BEGIN` line, whatever ends that line, or with a bare key record.
+/// `Ok(false)` if there is no regular file: a named pipe or a device holds no key, and
+/// `--force` replaces its name as it does a file's.
+///
+/// It reads only the start, so that replacing a large file stays cheap and a document that
+/// quotes a key's label is not taken for a key. A key further inside a file, or one whose
+/// start is damaged, is not recognized. `leftovers --delete` searches the whole file instead,
+/// because there the user names no file to give up.
+fn holds_secret_key(path: &Path) -> io::Result<bool> {
+    // Before opening: opening a named pipe would block.
+    match fs::metadata(path) {
+        Ok(m) if m.is_file() => {}
+        Ok(_) => return Ok(false),
+        Err(e) if is_missing(&e) => return Ok(false),
+        Err(e) => return Err(e),
+    }
+    let mut head = Vec::with_capacity(HEAD_LEN);
+    let read = File::open(path)?
+        .take(HEAD_LEN as u64)
+        .read_to_end(&mut head);
+    // Part of the key may be in it: hand it to the wiping buffer before acting on the result.
+    let head = SecretVec::new(head);
+    read?;
+    let head = head.expose_secret();
+    let begin = Label::SecretKey.begin_line();
+    Ok(head.starts_with(begin.trim_end().as_bytes()) || head.starts_with(&SECRET_KEY_MAGIC))
+}
+
+/// Whether `e` says that there is no file at a path, or that a link there leads to none.
+fn is_missing(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
+}
+
+/// Whether `output` is the file `input` (the same file under any name, hard links included),
+/// so that publishing over it would destroy that file. `input` is the command's input (none for
+/// standard input) or a key file; `handle` is a handle to it, open.
 ///
 /// `Ok(false)` if there is nothing to destroy: no file at `output`, or an input that is a
 /// pipe, a terminal or another stream. An error means that both may be regular files and
@@ -494,17 +631,10 @@ pub(crate) fn peek_input(input: Option<&Path>) -> Result<(Vec<u8>, Box<dyn BufRe
 /// not rule it out: any failure of that open counts as the same file, so an error is a
 /// refusal, never a lost input. Elsewhere: canonical paths, which miss hard links and
 /// standard input.
-fn is_input(input: Option<&Path>, handle: io::Result<File>, output: &Path) -> io::Result<bool> {
+fn is_same_file(input: Option<&Path>, handle: io::Result<File>, output: &Path) -> io::Result<bool> {
     let out = match fs::metadata(output) {
         // Nothing there, or a link to nothing.
-        Err(e)
-            if matches!(
-                e.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-            ) =>
-        {
-            return Ok(false);
-        }
+        Err(e) if is_missing(&e) => return Ok(false),
         out => out,
     };
     #[cfg(unix)]
@@ -527,7 +657,7 @@ fn is_input(input: Option<&Path>, handle: io::Result<File>, output: &Path) -> io
                 let meta = file.metadata();
                 // Consoles and pipes have no file record to read. `std` has no other way to
                 // tell them from a file, and a file open for reading does have one.
-                if meta.is_err() && input_path(input).is_none() {
+                if meta.is_err() && input.is_none() {
                     return Ok(false);
                 }
                 (Some(file), meta)
@@ -575,7 +705,7 @@ fn both_metadata(
 /// Whether `input` is a path that resolves to the same canonical path as `output`.
 #[cfg(not(unix))]
 fn same_canonical_path(input: Option<&Path>, output: &Path) -> io::Result<bool> {
-    match input_path(input) {
+    match input {
         Some(p) => Ok(fs::canonicalize(p)? == fs::canonicalize(output)?),
         None => Ok(false),
     }
@@ -585,7 +715,7 @@ fn seal(s: &Seal) -> Result<(), String> {
     let recipients = s
         .recipients
         .iter()
-        .map(|p| load_public(p).map(|k| (p, k)))
+        .map(|p| load_public(p, s.output.as_deref()).map(|k| (p, k)))
         .collect::<Result<Vec<_>, _>>()?;
     // Friendly versions of the library's policy checks; the library enforces them anyway.
     for (path, key) in &recipients {
@@ -630,27 +760,7 @@ fn seal(s: &Seal) -> Result<(), String> {
     match &s.output {
         Some(path) => {
             warn_leftovers(path, exists(&public_path_for(path)));
-            // Publishing replaces the output only once it is complete, but replacing the
-            // input with its own ciphertext would still lose the plaintext.
-            match is_input(s.input.as_deref(), handle, path) {
-                Ok(false) => {}
-                Ok(true) => {
-                    return Err(format!(
-                        "{} is the input file; write the sealed file somewhere else",
-                        path.display()
-                    ));
-                }
-                Err(e) => {
-                    return Err(format!(
-                        "could not check whether {} is the input file ({e}); write the sealed \
-                         file somewhere else",
-                        path.display()
-                    ));
-                }
-            }
-            if !s.force && exists(path) {
-                return Err(exists_message(path));
-            }
+            check_destination(s.input.as_deref(), handle, path, s.force)?;
             let staged = StagedFile::new(path, Access::Default)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
             let staged = seal_into(s, &keys, &policy, input, BufWriter::new(staged))
@@ -712,7 +822,7 @@ fn allowed_kems(suite: Suite) -> String {
 fn open(o: &Open) -> Result<(), String> {
     let mut keys = KeySet::new();
     for path in &o.keys {
-        if !keys.insert(load_secret(path)?) {
+        if !keys.insert(load_secret(path, o.output.as_deref())?) {
             eprintln!(
                 "afterq: warning: {} is the same key as an earlier -k; ignored",
                 path.display()
@@ -723,7 +833,12 @@ fn open(o: &Open) -> Result<(), String> {
     if let Some(suite) = o.require_suite {
         policy = policy.with_required_suite(suite);
     }
-    let (head, input) = peek_input(o.input.as_deref())?;
+    let (input, handle) = raw_input_and_handle(o.input.as_deref())?;
+    if let Some(path) = &o.output {
+        warn_leftovers(path, exists(&public_path_for(path)));
+        check_destination(o.input.as_deref(), handle, path, o.force)?;
+    }
+    let (head, input) = peek_input(input)?;
     let input: Box<dyn Read> = if Label::detect(&head) == Some(Label::EncryptedFile) {
         Box::new(ArmorReader::new(input, Label::EncryptedFile))
     } else {
@@ -731,11 +846,6 @@ fn open(o: &Open) -> Result<(), String> {
     };
     match &o.output {
         Some(path) => {
-            warn_leftovers(path, exists(&public_path_for(path)));
-            // Saves the work when the answer is already known; publishing decides.
-            if !o.force && exists(path) {
-                return Err(exists_message(path));
-            }
             // The steps of `afterq::io::open_to_path`, taken here because `publish_new` needs
             // the staged file's hidden name. The plaintext is published only once
             // `open_stream` has returned `Ok`: the whole object is authenticated.
@@ -826,7 +936,7 @@ mod tests {
         let input = d.file("in", b"input");
         let output = d.file("out", b"output");
         let handle = || File::open(&input);
-        let check = |handle, output: &Path| is_input(Some(&input), handle, output);
+        let check = |handle, output: &Path| is_same_file(Some(&input), handle, output);
 
         assert!(check(handle(), &input).unwrap());
         assert!(!check(handle(), &output).unwrap());
@@ -836,6 +946,37 @@ mod tests {
         assert!(!check(Err(failure()), &d.0.join("missing")).unwrap());
         assert!(!check(Err(failure()), &output.join("below-a-file")).unwrap());
         assert!(!check(Err(failure()), &d.0).unwrap());
+    }
+
+    /// Issue #67: a key file is known by how it starts, not by a label somewhere in it.
+    #[test]
+    fn a_secret_key_file_is_recognized_by_its_start() {
+        let d = Dir::new("recognize");
+        let holds = |bytes: &[u8]| holds_secret_key(&d.file("f", bytes)).unwrap();
+        let key = SecretKey::generate(KemId::X_WING).unwrap();
+        let armor = key.to_armor().unwrap();
+        let armor = armor.expose_secret();
+        assert!(holds(armor));
+        assert!(holds(key.to_record().unwrap().expose_secret()));
+        // Cut short, or with the line endings changed: no longer valid, but repairable.
+        assert!(holds(&armor[..60]));
+        let crlf = String::from_utf8_lossy(armor).replace('\n', "\r\n");
+        assert!(holds(crlf.as_bytes()));
+        for other in [
+            &b""[..],
+            b"PQS",
+            b"-----BEGIN AFTERQ SECRET",
+            key.public_key().to_armor().as_bytes(),
+            &key.public_key().to_record(),
+            b"-----BEGIN AFTERQ ENCRYPTED FILE-----\n",
+            &[b"A key file looks like this:\n", armor].concat(),
+        ] {
+            assert!(!holds(other), "{}", String::from_utf8_lossy(other));
+        }
+        // Nothing there, or no regular file.
+        assert!(!holds_secret_key(&d.0.join("missing")).unwrap());
+        assert!(!holds_secret_key(&d.0.join("f/below-a-file")).unwrap());
+        assert!(!holds_secret_key(&d.0).unwrap());
     }
 
     #[cfg(any(unix, windows))]
