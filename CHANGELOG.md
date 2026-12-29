@@ -47,6 +47,11 @@ Everything here is **experimental and unaudited**.
 - `afterq open -o`, `seal -o` and `keygen` describe at most 3 leftover hidden files for each
   output and count the rest, which `afterq leftovers` lists. Files that may be an earlier secret
   key are always described: those kept aside, and any next to a key file. (#28)
+- **Breaking:** `--context-hex` accepts only the digits `0-9`, `a-f` and `A-F`; anything else is a
+  usage error (exit status 2). Before, a plus sign passed as the first character of a pair, so
+  `+f` was read as the byte `0f`, and a typing mistake sealed a file with a context that was not
+  meant. Such a file still opens: give the byte that was used, here `0f`.
+  ([#79](https://github.com/samkerrcode/afterq/issues/79))
 - **Breaking:** `Component` and `ValidatedModule`, the field types of `BackendInfo`, moved from
   `afterq::primitives` to the crate root. Use `afterq::Component` and `afterq::ValidatedModule`.
   ([#46](https://github.com/samkerrcode/afterq/issues/46))
