@@ -45,23 +45,23 @@ change to any re-exported `afterq-core` item is a change to `afterq`'s public AP
 judged by the table above.
 
 What the public API covers: every public item of the four crates, including `afterq::format`,
-`afterq::armor` and `afterq::registry`, except `afterq`'s `test-support` feature, which has no
-effect since 0.1.1 and is removed in 0.2.0
-([#24](https://github.com/samkerrcode/afterq/issues/24)). Its HPKE internals were removed in
-0.1.1 under this exemption. (`afterq::hpke` was exempt too until it became crate-private for
-0.2.0: decision R2, [#25](https://github.com/samkerrcode/afterq/issues/25).)
+`afterq::armor` and `afterq::registry`. Two items were exempt in 0.1.x and are gone from 0.2.0:
+`afterq::hpke`, now crate-private (decision R2,
+[#25](https://github.com/samkerrcode/afterq/issues/25)), and an `afterq` feature for tests, whose
+HPKE internals were removed in 0.1.1 under this exemption
+([#24](https://github.com/samkerrcode/afterq/issues/24)).
 
-A breaking change to an exempt item still goes in the CHANGELOG, under Changed or Removed. It
-carries no `**Breaking:**` marker if it ships in a patch, where the marker is refused.
+In 0.1.x, a breaking change to an exempt item still goes in the CHANGELOG, under Changed or
+Removed. It carries no `**Breaking:**` marker if it ships in a patch, where the marker is refused.
 
 **From 0.2.0** (decision R3, [#46](https://github.com/samkerrcode/afterq/issues/46)) the public
 API is what `afterq` exports, in the two public categories of
 [DESIGN.md › Public API surface](DESIGN.md#public-api-surface), plus `afterq-cli`'s commands and
 options. Items reached only through `afterq-core` or `afterq-backend-rustcrypto` are internal:
 changing them is not breaking and needs no CHANGELOG entry. The exemption above ends, because
-`test-support` is removed. The rules above still apply to a 0.1.x patch and to 0.2.0 itself. As
-a one-time transition, 0.2.0 marks every removal `**Breaking:**`, including `afterq::hpke` and
-`test-support`, which were exempt in 0.1, because callers may still have to act.
+both items are gone. The rules above still apply to a 0.1.x patch and to 0.2.0 itself. As a
+one-time transition, 0.2.0 marks every removal `**Breaking:**`, including the two items that were
+exempt in 0.1, because callers may still have to act.
 
 Before a release, answer these from `git diff vLAST..HEAD`:
 

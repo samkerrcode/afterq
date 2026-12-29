@@ -201,8 +201,6 @@ fn schedule_checks(
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
-
     use super::*;
     use crate::{backend_under_test, vectors_dir};
 
@@ -234,35 +232,6 @@ mod tests {
             assert!(
                 !SHARED_SOURCE.contains(forbidden),
                 "crates/afterq/src/hpke/rfc9180.rs must not contain `{forbidden}`"
-            );
-        }
-    }
-
-    /// No code in `afterq` may depend on the inert `test-support` feature (issue #19).
-    #[test]
-    fn afterq_source_ignores_the_test_support_feature() {
-        fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
-            for entry in std::fs::read_dir(dir).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    rust_files(&path, out);
-                } else if path.extension().is_some_and(|e| e == "rs") {
-                    out.push(path);
-                }
-            }
-        }
-        let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../afterq");
-        let mut files = Vec::new();
-        rust_files(&crate_dir.join("src"), &mut files);
-        rust_files(&crate_dir.join("benches"), &mut files);
-        assert!(files.len() > 5, "found too few files: {files:?}");
-        for file in files {
-            let text = std::fs::read_to_string(&file).unwrap();
-            let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-            assert!(
-                !compact.contains("feature=\"test-support\""),
-                "{} depends on the test-support feature",
-                file.display()
             );
         }
     }
