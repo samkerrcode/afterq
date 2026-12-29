@@ -73,9 +73,10 @@ Everything here is **experimental and unaudited**.
   `open`, and `backend_info()` to see what a build contains. AfterQ is a library for envelope
   encryption, not for bare KEMs, AEADs or hashes; for those, depend on a library that offers
   them. ([#46](https://github.com/samkerrcode/afterq/issues/46))
-- **Breaking:** the module `afterq::secret` is gone, with `SharedSecret` and `ct_eq`. `SecretVec`
-  stays, as `afterq::SecretVec`. To compare secrets in constant time, use a crate such as
-  `subtle`. ([#46](https://github.com/samkerrcode/afterq/issues/46))
+- **Breaking:** the module `afterq::secret` is gone, with `SharedSecret` and `ct_eq`, and so is
+  `SharedSecret` at the crate root (`afterq::SharedSecret`). No function of `afterq` takes or
+  returns one any more. `SecretVec` stays, as `afterq::SecretVec`. To compare secrets in constant
+  time, use a crate such as `subtle`. ([#46](https://github.com/samkerrcode/afterq/issues/46))
 - **Breaking:** the module `afterq::hpke` is no longer public. Use `seal` and `open`, or their
   detached and streaming forms. The module was low level and documented as having no stability
   promise, and no standalone use of it was known. The wire format and the HPKE code that `seal`
@@ -107,7 +108,8 @@ Everything here is **experimental and unaudited**.
   links to these files are refused too. They also refuse an existing output that they cannot
   read or compare: move such a file away first. `keygen --force` still replaces the secret key in
   `FILE`, but refuses if `FILE.pub` holds a secret key or cannot be read. What is not recognized
-  is in [THREAT_MODEL.md](docs/THREAT_MODEL.md#residual-risks-to-review), risk 10.
+  is in [THREAT_MODEL.md](docs/THREAT_MODEL.md#residual-risks-to-review), risk 10. All 0.1.x
+  versions have this bug and get no fix for it: upgrade the CLI to 0.2.0.
   ([#67](https://github.com/samkerrcode/afterq/issues/67))
 - `afterq seal -o OUT` refuses when `OUT` exists and it cannot find out whether it is the input
   file. Before, it went on as if the two were different files. Input from a pipe or a terminal
