@@ -199,6 +199,9 @@ enum State {
 ///
 /// Errors are those of [`open`](crate::open), in the same order; once a call fails, every
 /// later call fails with the same error.
+///
+/// It is `Send`, like [`Sealer`], so a stream can be continued on another thread. It borrows
+/// its keys, so they must outlive it there too.
 pub struct Opener<'k> {
     backend: &'static dyn Backend,
     keys: &'k dyn Keys,

@@ -142,10 +142,12 @@ These are outside what layer 1 gives. The README states them (decision D2.4).
    and `afterq open -o`, `seal -o` and `keygen` warn about any they find for their output.
    This goes by name only. A match does not show that a file is abandoned, that AfterQ made
    it, or what it holds: a running command's files match too, and so does a published
-   file's second name if removing that name after the hard link failed. The CLI command that
-   published the file reports that at the time (issue #30), because only it knows which
-   hidden name it used. It checks that the name exists, not what it holds, so it says to
-   check the published file before removing the hidden name. No warning is no guarantee either: a directory that cannot be listed is reported, but names are
+   file's second name if removing that name after the hard link failed. `StagedFile::publish`
+   and `open_to_path` report that failure in their result (`PublishOutcome::leftover`, issue
+   #68), because only they know which hidden name was used, and the CLI warns about it (issue
+   #30). An application that ignores it and later deletes only the destination leaves the
+   plaintext on disk. The result reports the failed removal, not a later look at the name, so
+   the CLI says to check the published file before removing the hidden name. No warning is no guarantee either: a directory that cannot be listed is reported, but names are
    compared exactly (not case-insensitively). Nothing restores these files, and only
    `afterq leftovers --delete` deletes any (below), because a kept-aside key may be the only
    copy of a key that existing files need. The

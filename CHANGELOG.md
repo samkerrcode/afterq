@@ -25,9 +25,23 @@ Everything here is **experimental and unaudited**.
 - `afterq::VERSION`, the version of the library. A language binding or a diagnostic can report
   it; `CARGO_PKG_VERSION` there would be its own version.
   ([#46](https://github.com/samkerrcode/afterq/issues/46))
+- `Opener` and `io::OpenReader` (over a reader that is `Send`) are now `Send`, as `Sealer`
+  already was, so opening a stream can continue on another thread. For this, `Keys` now requires
+  `Sync`, which both types that implement it already are.
+  ([#69](https://github.com/samkerrcode/afterq/issues/69))
 
 ### Changed
 
+- **Breaking:** `io::StagedFile::publish` returns `io::PublishOutcome` instead of `()`, and
+  `io::open_to_path` returns `io::OpenFileOutcome` instead of the number of bytes. Both now
+  report a hidden name (`.NAME.afterq-…`) that the finished file may have kept because it could
+  not be removed; before, the library ignored that. For the old byte count, use
+  `.bytes_written`. Code that ignores the result still compiles, but gets a compiler warning
+  (`#[must_use]`): look at `leftover` (`.publication.leftover` after `open_to_path`), because
+  while that name exists, deleting only the destination leaves the contents on disk.
+  ([#68](https://github.com/samkerrcode/afterq/issues/68))
+- `afterq open -o` names the output file in the message for any I/O error, also one from
+  reading the input: `open into OUT: …`. (#68)
 - `afterq open -o`, `seal -o` and `keygen` describe at most 3 leftover hidden files for each
   output and count the rest, which `afterq leftovers` lists. Files that may be an earlier secret
   key are always described: those kept aside, and any next to a key file. (#28)

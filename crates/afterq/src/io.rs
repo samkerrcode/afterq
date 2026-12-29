@@ -192,6 +192,8 @@ pub fn seal_stream(
 ///
 /// An error from the inner reader is passed on and the read can be retried: nothing was
 /// consumed.
+///
+/// It is `Send` if the inner reader is, so a stream can be continued on another thread.
 pub struct OpenReader<'k, R: Read> {
     inner: R,
     opener: Option<Opener<'k>>,
@@ -542,6 +544,55 @@ fn hidden_kind(prefix: &OsStr, name: &OsStr) -> Option<bool> {
     generated.then_some(kept_aside)
 }
 
+/// What [`StagedFile::publish`] did besides putting the file at its destination. Fields may
+/// be added in a patch release.
+///
+/// # Example
+///
+/// ```no_run
+/// use std::io::Write;
+/// use afterq::io::{Access, Overwrite, StagedFile};
+///
+/// # fn main() -> std::io::Result<()> {
+/// let mut staged = StagedFile::new("report.txt".as_ref(), Access::OwnerOnly)?;
+/// staged.write_all(b"contents")?;
+/// if let Some(hidden) = staged.publish(Overwrite::Never)?.leftover {
+///     eprintln!("report.txt may also still exist as {}", hidden.display());
+/// }
+/// # Ok(())
+/// # }
+/// ```
+#[must_use = "check `leftover`: the published file may have kept a hidden name"]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PublishOutcome {
+    /// The hidden name the file was staged under, if removing it failed after the file was
+    /// linked into place. `None` if no such name is left: it was removed, was already gone,
+    /// or was renamed to the destination.
+    ///
+    /// The published file is complete either way. But the hidden name is a second name for
+    /// it, so deleting only the destination would leave the contents on disk. Tell the user.
+    ///
+    /// The name *may* remain. This reports the failed removal, not a later look at the
+    /// directory, and nothing says that the name still belongs to the same file by the time
+    /// it is used: check that before removing it. It is not an abandoned staged file, which may hold plaintext that was
+    /// never verified; [`leftover_files`] looks for those, and lists this name too, because
+    /// the two look alike.
+    pub leftover: Option<PathBuf>,
+}
+
+/// What [`open_to_path`] did. Fields may be added in a patch release.
+#[must_use = "check `publication.leftover`: the decrypted file may have kept a hidden name"]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OpenFileOutcome {
+    /// The number of plaintext bytes written to the destination.
+    pub bytes_written: u64,
+    /// How publishing the file went. Check its [`leftover`](PublishOutcome::leftover): it is
+    /// a second name for the decrypted file.
+    pub publication: PublishOutcome,
+}
+
 /// A new file that appears under its destination name only when it is complete.
 ///
 /// It is written under a fresh hidden name in the destination's directory
@@ -554,7 +605,8 @@ fn hidden_kind(prefix: &OsStr, name: &OsStr) -> Option<bool> {
 ///
 /// If that removal fails, or the process is killed before the file is published or
 /// removed, the hidden file stays behind. It is owner-only (on Unix) if it was created so.
-/// [`leftover_files`] finds files with such names.
+/// [`leftover_files`] finds files with such names. A file that was published can keep its
+/// hidden name too; [`PublishOutcome`] reports that.
 pub struct StagedFile {
     file: Option<File>,
     temp: PathBuf,
@@ -607,26 +659,25 @@ impl StagedFile {
     /// Once this returns `Ok` the destination holds the file. Two steps after that are
     /// best effort and do not turn success into an error: removing the hidden name when
     /// the file was linked into place (a leftover is a second name for the same file, not
-    /// a copy), and syncing the directory so that the new name survives a crash (on Unix).
+    /// a copy, and is reported in [`PublishOutcome::leftover`]), and syncing the directory so
+    /// that the new name survives a crash (on Unix; a failure is not reported).
     /// On a file system without hard links, `Never` first reserves the destination name by
     /// creating it exclusively, then renames over that reservation; a process that
     /// deletes the reservation and puts its own file there in between would have it
     /// replaced.
-    pub fn publish(mut self, overwrite: Overwrite) -> io::Result<()> {
+    pub fn publish(self, overwrite: Overwrite) -> io::Result<PublishOutcome> {
+        self.publish_with(overwrite, &FileOps::STD)
+    }
+
+    fn publish_with(mut self, overwrite: Overwrite, ops: &FileOps) -> io::Result<PublishOutcome> {
         let file = self.file.take().expect("present until published");
         file.sync_all()?;
         drop(file);
-        match publish(&self.temp, &self.dest, overwrite, |a, b| {
-            fs::hard_link(a, b)
-        }) {
-            Ok(()) => {
-                // Published: nothing for `Drop` to remove.
-                self.temp = PathBuf::new();
-                sync_parent(&self.dest);
-                Ok(())
-            }
-            Err(e) => Err(e),
-        }
+        let outcome = publish(&self.temp, &self.dest, overwrite, ops)?;
+        // Published: nothing for `Drop` to remove.
+        self.temp = PathBuf::new();
+        sync_parent(&self.dest);
+        Ok(outcome)
     }
 }
 
@@ -651,22 +702,42 @@ impl Drop for StagedFile {
     }
 }
 
-/// Puts a finished temporary file at `dest`. `link` is `fs::hard_link`, a parameter so
-/// tests can take the path for file systems without hard links.
+/// The two steps of publishing that tests make fail: on a file system without hard links,
+/// and when the hidden name cannot be removed.
+struct FileOps {
+    link: fn(&Path, &Path) -> io::Result<()>,
+    /// Removes the hidden name of a file that was linked into place.
+    unlink_temp: fn(&Path) -> io::Result<()>,
+}
+
+impl FileOps {
+    const STD: Self = Self {
+        link: |from, to| fs::hard_link(from, to),
+        unlink_temp: |path| fs::remove_file(path),
+    };
+}
+
+/// Puts a finished temporary file at `dest`.
 fn publish(
     temp: &Path,
     dest: &Path,
     overwrite: Overwrite,
-    link: impl Fn(&Path, &Path) -> io::Result<()>,
-) -> io::Result<()> {
+    ops: &FileOps,
+) -> io::Result<PublishOutcome> {
+    // A rename leaves no second name.
+    let renamed = PublishOutcome { leftover: None };
     match overwrite {
-        Overwrite::Allow => fs::rename(temp, dest),
-        Overwrite::Never => match link(temp, dest) {
+        Overwrite::Allow => fs::rename(temp, dest).map(|()| renamed),
+        Overwrite::Never => match (ops.link)(temp, dest) {
             // A hard link fails if `dest` exists, so nothing is replaced, even in a race.
             Ok(()) => {
-                // Published. A leftover second name is not worth failing for.
-                let _ = fs::remove_file(temp);
-                Ok(())
+                // Published. A leftover second name is reported, not worth failing for.
+                let leftover = match (ops.unlink_temp)(temp) {
+                    Ok(()) => None,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+                    Err(_) => Some(temp.to_path_buf()),
+                };
+                Ok(PublishOutcome { leftover })
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(e),
             // File systems without hard links: reserve the name atomically, then rename
@@ -677,11 +748,11 @@ fn publish(
                 // Closed before the rename and any removal: on Windows a file deleted
                 // while a handle is open can linger, pending deletion.
                 drop(reservation);
-                let renamed = fs::rename(temp, dest);
-                if renamed.is_err() && reserved.is_ok_and(|r| still_our_reservation(&r, dest)) {
+                let result = fs::rename(temp, dest);
+                if result.is_err() && reserved.is_ok_and(|r| still_our_reservation(&r, dest)) {
                     let _ = fs::remove_file(dest);
                 }
-                renamed
+                result.map(|()| renamed)
             }
         },
     }
@@ -734,7 +805,10 @@ fn sync_parent(path: &Path) {
 /// Unix), which is synced and published at `dest` only after the whole object has been
 /// authenticated. On any error `dest` is untouched and removal of the staged file is
 /// attempted (best effort).
-/// Returns the number of plaintext bytes.
+///
+/// Returns the number of plaintext bytes, and whether the file may have kept its hidden name
+/// as well ([`PublishOutcome::leftover`]). If it has, deleting only `dest` would leave the
+/// plaintext on disk.
 ///
 /// The output file is owner-only on Unix: it holds decrypted data.
 ///
@@ -751,7 +825,19 @@ pub fn open_to_path(
     input: impl Read,
     dest: &Path,
     overwrite: Overwrite,
-) -> io::Result<u64> {
+) -> io::Result<OpenFileOutcome> {
+    open_to_path_with(keys, context, policy, input, dest, overwrite, &FileOps::STD)
+}
+
+fn open_to_path_with(
+    keys: &dyn Keys,
+    context: &[u8],
+    policy: &OpenPolicy,
+    input: impl Read,
+    dest: &Path,
+    overwrite: Overwrite,
+    ops: &FileOps,
+) -> io::Result<OpenFileOutcome> {
     // Saves the work when the answer is already known; `publish` decides.
     if overwrite == Overwrite::Never && fs::symlink_metadata(dest).is_ok() {
         return Err(io::Error::new(
@@ -760,12 +846,15 @@ pub fn open_to_path(
         ));
     }
     let mut writer = BufWriter::new(StagedFile::new(dest, Access::OwnerOnly)?);
-    let n = open_stream(keys, context, policy, input, &mut writer)?;
+    let bytes_written = open_stream(keys, context, policy, input, &mut writer)?;
     let staged = writer
         .into_inner()
         .map_err(io::IntoInnerError::into_error)?;
-    staged.publish(overwrite)?;
-    Ok(n)
+    let publication = staged.publish_with(overwrite, ops)?;
+    Ok(OpenFileOutcome {
+        bytes_written,
+        publication,
+    })
 }
 
 /// A writer that armors what is written to it. Call [`ArmorWriter::finish`] at the end.
@@ -1320,7 +1409,12 @@ mod tests {
             assert!(!dest.exists());
             assert!(dir.names().is_empty());
         }
-        open_to_path(&key, b"io", &policy, &env[..], &dest, Overwrite::Never).unwrap();
+        let done = OpenFileOutcome {
+            bytes_written: 200_000,
+            publication: PublishOutcome { leftover: None },
+        };
+        let outcome = open_to_path(&key, b"io", &policy, &env[..], &dest, Overwrite::Never);
+        assert_eq!(outcome.unwrap(), done);
         assert_eq!(fs::read(&dest).unwrap(), pt);
         #[cfg(unix)]
         {
@@ -1332,8 +1426,71 @@ mod tests {
         let err =
             open_to_path(&key, b"io", &policy, &env[..], &dest, Overwrite::Never).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
-        open_to_path(&key, b"io", &policy, &env[..], &dest, Overwrite::Allow).unwrap();
+        let outcome = open_to_path(&key, b"io", &policy, &env[..], &dest, Overwrite::Allow);
+        assert_eq!(outcome.unwrap(), done);
         assert_eq!(dir.names(), ["out.bin"]);
+    }
+
+    /// Issue #68: a hidden name that could not be removed after publishing is reported, by
+    /// both functions, and the call still succeeds.
+    #[test]
+    fn a_hidden_name_that_cannot_be_removed_is_reported() {
+        const REFUSED: FileOps = FileOps {
+            unlink_temp: |_| Err(io::ErrorKind::PermissionDenied.into()),
+            ..FileOps::STD
+        };
+        let dir = Scratch::new("second-name");
+        let key = SecretKey::generate(KemId::X_WING).unwrap();
+        let env = sealed(&key, b"plaintext");
+        let policy = OpenPolicy::default();
+        let staged = |name: &str| {
+            let mut staged = StagedFile::new(&dir.0.join(name), Access::OwnerOnly).unwrap();
+            staged.write_all(b"contents").unwrap();
+            staged
+        };
+
+        let f = staged("staged");
+        let hidden = f.temp_path().to_path_buf();
+        let outcome = f.publish_with(Overwrite::Never, &REFUSED).unwrap();
+        assert_eq!(outcome.leftover.as_ref(), Some(&hidden));
+        // Dropping the staged file did not remove the name after all.
+        assert_eq!(fs::read(&hidden).unwrap(), b"contents");
+        assert_eq!(fs::read(dir.0.join("staged")).unwrap(), b"contents");
+
+        let dest = dir.0.join("opened");
+        let open = |overwrite, ops| {
+            open_to_path_with(&key, b"io", &policy, &env[..], &dest, overwrite, ops).unwrap()
+        };
+        let outcome = open(Overwrite::Never, &REFUSED);
+        assert_eq!(outcome.bytes_written, 9);
+        let hidden = outcome.publication.leftover.unwrap();
+        assert_eq!(fs::read(&hidden).unwrap(), b"plaintext");
+        assert_eq!(fs::read(&dest).unwrap(), b"plaintext");
+        // It is the one name with that form.
+        let found = leftover_files(&dest).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path, hidden);
+
+        // A rename leaves no second name, so there is nothing to remove or report.
+        let outcome = open(Overwrite::Allow, &REFUSED);
+        assert_eq!(outcome.publication.leftover, None);
+        let no_links = FileOps {
+            link: |_, _| Err(io::ErrorKind::Unsupported.into()),
+            ..REFUSED
+        };
+        let outcome = staged("renamed").publish_with(Overwrite::Never, &no_links);
+        assert_eq!(outcome.unwrap().leftover, None);
+
+        // Already gone is as good as removed.
+        let gone = FileOps {
+            unlink_temp: |path| {
+                fs::remove_file(path)?;
+                fs::remove_file(path)
+            },
+            ..FileOps::STD
+        };
+        let outcome = staged("gone").publish_with(Overwrite::Never, &gone);
+        assert_eq!(outcome.unwrap().leftover, None);
     }
 
     #[test]
@@ -1350,7 +1507,8 @@ mod tests {
         // Published: the destination, and only it.
         let mut staged = StagedFile::new(&dest, Access::Default).unwrap();
         staged.write_all(b"one").unwrap();
-        staged.publish(Overwrite::Never).unwrap();
+        let outcome = staged.publish(Overwrite::Never).unwrap();
+        assert_eq!(outcome.leftover, None);
         assert_eq!(fs::read(&dest).unwrap(), b"one");
         assert_eq!(dir.names(), ["f"]);
         // Never: refused, the existing file unchanged, the staged file removed.
@@ -1363,7 +1521,8 @@ mod tests {
         // Allow: replaced.
         let mut staged = StagedFile::new(&dest, Access::Default).unwrap();
         staged.write_all(b"three").unwrap();
-        staged.publish(Overwrite::Allow).unwrap();
+        let outcome = staged.publish(Overwrite::Allow).unwrap();
+        assert_eq!(outcome.leftover, None);
         assert_eq!(fs::read(&dest).unwrap(), b"three");
         assert_eq!(dir.names(), ["f"]);
     }
@@ -1478,14 +1637,18 @@ mod tests {
     fn never_without_hard_links_reserves_the_name() {
         let dir = Scratch::new("nolinks");
         let (temp, dest) = (dir.0.join(".t"), dir.0.join("d"));
-        let no_links = |_: &Path, _: &Path| Err(io::Error::from(io::ErrorKind::Unsupported));
+        let no_links = &FileOps {
+            link: |_, _| Err(io::ErrorKind::Unsupported.into()),
+            ..FileOps::STD
+        };
         fs::write(&temp, b"new").unwrap();
         fs::write(&dest, b"old").unwrap();
         let err = publish(&temp, &dest, Overwrite::Never, no_links).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read(&dest).unwrap(), b"old");
         fs::remove_file(&dest).unwrap();
-        publish(&temp, &dest, Overwrite::Never, no_links).unwrap();
+        let outcome = publish(&temp, &dest, Overwrite::Never, no_links).unwrap();
+        assert_eq!(outcome.leftover, None);
         assert_eq!(fs::read(&dest).unwrap(), b"new");
         assert!(!temp.exists());
         // A rename that fails after the reservation takes the reservation away again.

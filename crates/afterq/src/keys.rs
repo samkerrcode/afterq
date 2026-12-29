@@ -436,7 +436,10 @@ mod sealed {
 ///
 /// This is an argument type, not an extension point: other crates can pass a `&dyn Keys` or
 /// use it as a bound, but can neither implement it nor look keys up through it.
-pub trait Keys: sealed::Lookup {}
+///
+/// It requires [`Sync`] so that an [`Opener`](crate::Opener), which borrows its keys, is
+/// [`Send`]: a stream can be opened partly on one thread and partly on another.
+pub trait Keys: sealed::Lookup + Sync {}
 
 impl Keys for SecretKey {}
 

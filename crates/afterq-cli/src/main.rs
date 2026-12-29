@@ -16,8 +16,8 @@ use std::process::ExitCode;
 use afterq::armor::Label;
 use afterq::format::SECRET_KEY_MAGIC;
 use afterq::io::{
-    Access, ArmorReader, ArmorWriter, Overwrite, SealWriter, StagedFile, afterq_error,
-    is_limit_exceeded, open_stream, open_to_vec, sibling_kept_path,
+    Access, ArmorReader, ArmorWriter, Overwrite, PublishOutcome, SealWriter, StagedFile,
+    afterq_error, is_limit_exceeded, open_stream, open_to_path, open_to_vec, sibling_kept_path,
 };
 use afterq::{
     Error, KemId, KeySet, OpenPolicy, PublicKey, SealPolicy, SecretKey, SecretVec, Status, Suite,
@@ -160,6 +160,18 @@ fn io_message(what: &str, e: &io::Error) -> String {
     match afterq_error(e) {
         Some(inner) => format!("{what}: {}", describe(inner)),
         None => format!("{what}: {e}"),
+    }
+}
+
+/// Why `open -o` failed. An I/O error can come from the input or from `dest`, and nothing
+/// says which, so the message names `dest` without blaming it.
+fn open_to_path_message(dest: &Path, e: &io::Error) -> String {
+    if e.kind() == io::ErrorKind::AlreadyExists {
+        exists_message(dest)
+    } else if afterq_error(e).is_some() {
+        io_message("open", e)
+    } else {
+        format!("open into {}: {e}", dest.display())
     }
 }
 
@@ -329,44 +341,44 @@ fn keygen(k: &Keygen) -> Result<(), String> {
 
 fn publish_new(staged: StagedFile, overwrite: Overwrite) -> Result<(), String> {
     let dest = staged.dest().to_owned();
-    let hidden = staged.temp_path().to_owned();
-    staged.publish(overwrite).map_err(|e| {
+    let outcome = staged.publish(overwrite).map_err(|e| {
         if e.kind() == io::ErrorKind::AlreadyExists {
             exists_message(&dest)
         } else {
             format!("{}: {e}", dest.display())
         }
     })?;
-    // `Allow` renames, which leaves no second name.
-    if overwrite == Overwrite::Never
-        && let Some(warning) = second_name_warning(&hidden, &dest)
-    {
-        // Not `eprintln!`, which panics if it cannot write: `dest` is published, and `keygen`
-        // may still have its public key to publish.
-        let _ = writeln!(io::stderr(), "afterq: warning: {warning}");
-    }
+    warn_second_name(&outcome, &dest);
     Ok(())
 }
 
-/// What to say if `hidden`, the name `dest` was staged under, still exists after publishing
-/// with `Overwrite::Never` (issue #30), or if that cannot be found out. `Never` links the
-/// finished file into place and then removes the hidden name; the library treats a failure of
-/// that removal as success, because `dest` is complete. Only the names are looked at here, so
-/// this says what the hidden one should be, and to check `dest` before removing it.
-fn second_name_warning(hidden: &Path, dest: &Path) -> Option<String> {
-    let found = match fs::symlink_metadata(hidden) {
-        Ok(_) => "still exists".to_owned(),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
-        Err(e) => format!("may still exist (could not check: {e})"),
-    };
-    Some(format!(
-        "{} is complete, but {}, the hidden name it was written under, {found}. That should be a \
-         second name for the same file, so its contents stay on disk until both are gone. Check \
-         that {} is there and is what you expect, then remove the hidden one by hand.",
+/// Warns if `dest` was published but may have kept the hidden name it was staged under
+/// (issue #30).
+fn warn_second_name(outcome: &PublishOutcome, dest: &Path) {
+    if let Some(hidden) = &outcome.leftover {
+        // Not `eprintln!`, which panics if it cannot write: `dest` is published, and `keygen`
+        // may still have its public key to publish.
+        let _ = writeln!(
+            io::stderr(),
+            "afterq: warning: {}",
+            second_name_warning(hidden, dest)
+        );
+    }
+}
+
+/// What to say if the library could not remove `hidden`, the name `dest` was staged under. It
+/// reports the failed removal and does not look at the names again, so this says what the
+/// hidden one should be, and to check `dest` before removing it.
+fn second_name_warning(hidden: &Path, dest: &Path) -> String {
+    format!(
+        "{} is complete, but {}, the hidden name it was written under, could not be removed. If \
+         it is still there, it should be a second name for the same file, so the contents stay \
+         on disk until both are gone. Check that {} is there and is what you expect, then remove \
+         the hidden one by hand.",
         dest.display(),
         hidden.display(),
         dest.display()
-    ))
+    )
 }
 
 /// `keygen --force`: publishes a staged key pair over an existing one without ever being
@@ -846,21 +858,14 @@ fn open(o: &Open) -> Result<(), String> {
     };
     match &o.output {
         Some(path) => {
-            // The steps of `afterq::io::open_to_path`, taken here because `publish_new` needs
-            // the staged file's hidden name. The plaintext is published only once
-            // `open_stream` has returned `Ok`: the whole object is authenticated.
-            let staged = StagedFile::new(path, Access::OwnerOnly)
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            let mut writer = BufWriter::new(staged);
-            let staged = open_stream(&keys, &o.context, &policy, input, &mut writer)
-                .and_then(|_| writer.into_inner().map_err(io::IntoInnerError::into_error))
-                .map_err(|e| io_message("open", &e))?;
             let overwrite = if o.force {
                 Overwrite::Allow
             } else {
                 Overwrite::Never
             };
-            publish_new(staged, overwrite)?;
+            let outcome = open_to_path(&keys, &o.context, &policy, input, path, overwrite)
+                .map_err(|e| open_to_path_message(path, &e))?;
+            warn_second_name(&outcome.publication, path);
         }
         None if o.provisional => {
             let stdout = io::stdout().lock();
@@ -994,22 +999,25 @@ mod tests {
         assert!(both_metadata(unknown(), unknown()).is_err());
     }
 
-    /// Issue #30: a hidden name that outlives publishing is reported, and only then.
+    /// Issues #30 and #68: the warning about a hidden name that may remain names both files.
+    /// When the library reports one is tested there.
     #[test]
-    fn a_remaining_hidden_name_is_reported() {
-        let d = Dir::new("second-name");
-        let dest = d.file("out", b"contents");
-        let hidden = d.0.join(".out.afterq-0123456789abcdef");
-        assert_eq!(second_name_warning(&hidden, &dest), None);
-        fs::hard_link(&dest, &hidden).unwrap();
-        let warning = second_name_warning(&hidden, &dest).unwrap();
-        assert!(warning.contains(&*hidden.to_string_lossy()), "{warning}");
-        assert!(warning.contains("still exists"), "{warning}");
-        // Not knowing is not the same as the name being gone.
-        #[cfg(unix)]
-        {
-            let warning = second_name_warning(&dest.join("below-a-file"), &dest).unwrap();
-            assert!(warning.contains("could not check"), "{warning}");
-        }
+    fn a_remaining_hidden_name_is_described() {
+        let warning =
+            second_name_warning(Path::new(".out.afterq-0123456789abcdef"), "out".as_ref());
+        assert!(warning.starts_with("out is complete, but .out.afterq-0123456789abcdef, "));
+        assert!(warning.contains("could not be removed"), "{warning}");
+    }
+
+    /// An I/O error names the output, whichever side it came from; AfterQ's own errors and an
+    /// output that appeared meanwhile keep their messages.
+    #[test]
+    fn open_failures_are_described() {
+        let message = |e| open_to_path_message(Path::new("no-such-dir/out"), &e);
+        assert_eq!(message(failure()), "open into no-such-dir/out: no handle");
+        let crypto = message(afterq::io::io_error(Error::Crypto));
+        assert_eq!(crypto, format!("open: {}", describe(Error::Crypto)));
+        let exists = message(io::ErrorKind::AlreadyExists.into());
+        assert!(exists.contains("pass --force"), "{exists}");
     }
 }

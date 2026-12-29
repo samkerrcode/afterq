@@ -108,6 +108,47 @@ fn identifiers_lead_to_the_registry() {
     named::<StanzaType>();
 }
 
+/// Issue #69: a stream can be sealed or opened partly on one thread and partly on another.
+#[test]
+fn streams_and_keys_can_cross_threads() {
+    fn send<T: Send>() {}
+    fn send_sync<T: Send + Sync>() {}
+
+    send::<Sealer>();
+    send::<Opener<'_>>();
+    send_sync::<SecretKey>();
+    send_sync::<KeySet>();
+    // The bound that `Opener` relies on.
+    send::<&dyn Keys>();
+    #[cfg(feature = "std")]
+    open_reader_is_send::<std::io::Empty>();
+}
+
+/// For every `Send` reader, `Sync` or not: the body must compile for any such `R`.
+#[cfg(feature = "std")]
+fn open_reader_is_send<R: std::io::Read + Send>() {
+    fn send<T: Send>() {}
+    send::<afterq::io::OpenReader<'_, R>>();
+}
+
+/// Issue #68: publishing a file reports a hidden name that may remain.
+#[cfg(feature = "std")]
+#[test]
+fn publishing_keeps_its_signatures() {
+    use afterq::io::{OpenFileOutcome, Overwrite, PublishOutcome, StagedFile, open_to_path};
+    use std::io::{self, Empty};
+    use std::path::{Path, PathBuf};
+
+    type Publish = fn(StagedFile, Overwrite) -> io::Result<PublishOutcome>;
+    type OpenToPath =
+        fn(&dyn Keys, &[u8], &OpenPolicy, Empty, &Path, Overwrite) -> io::Result<OpenFileOutcome>;
+    let _: Publish = StagedFile::publish;
+    let _: OpenToPath = open_to_path;
+    let _ = |outcome: OpenFileOutcome| -> (u64, Option<PathBuf>) {
+        (outcome.bytes_written, outcome.publication.leftover)
+    };
+}
+
 type NewSealer = fn(Suite, &[&PublicKey], &[u8], &SealPolicy) -> Result<Sealer>;
 type NewOpener<'k> = fn(&'k dyn Keys, &[u8], &OpenPolicy) -> Result<Opener<'k>>;
 type SealFn<T> = fn(Suite, &[&PublicKey], &[u8], &SealPolicy, &[u8]) -> Result<T>;
