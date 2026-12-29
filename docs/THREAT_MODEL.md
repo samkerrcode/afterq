@@ -150,6 +150,13 @@ These are outside what layer 1 gives. The README states them (decision D2.4).
    because a kept-aside key may be the only copy of a key that existing files need. The
    CLI says to check a kept-aside key's fingerprint with `afterq inspect` before restoring
    it, and never to delete either key until it is known to be unneeded.
+   `afterq leftovers FILE` gives the same report without writing anything (issue #28).
+   A `keygen --force` killed after it published the new secret key and before the new public
+   key leaves `FILE` and `FILE.pub` from different pairs: data sealed to that `FILE.pub` needs
+   the kept-aside key. `afterq inspect` on either file and the next `keygen` compare the two
+   and say so. `seal` and `open` do not check. `keygen --force` still replaces a mismatched
+   pair: it deletes the secret key that was in `FILE` once the new pair is in place, and the
+   warning says so, but it does not remove a key kept aside earlier.
 9. **Publishing without hard links.** `Overwrite::Never` links the finished file into place,
    which fails if the name exists. Where the file system has no hard links it reserves the
    name by exclusive creation and renames over the reservation: a process that deletes the

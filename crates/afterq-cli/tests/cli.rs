@@ -901,6 +901,200 @@ fn leftover_hidden_files_are_reported() {
     assert_eq!(fs::read(d.path("msg.out")).unwrap(), b"hello");
 }
 
+/// Issue #28: the same files can be listed without a command that writes there. By name only:
+/// a file that cannot be a key or an envelope is listed too, and nothing is changed.
+#[test]
+fn leftovers_lists_hidden_files_and_changes_nothing() {
+    let d = Dir::new("leftovers");
+    let dir = &d.0;
+    let kept = ".k.key.afterq-old-0123456789abcdef";
+    let staged = ".k.key.afterq-89abcdef01234567";
+    let public = ".k.key.pub.afterq-0011223344556677";
+    // Other files, and hidden files that belong to another destination.
+    let others = [
+        ".other.afterq-0123456789abcdef",
+        ".k.key.afterq-notes",
+        "k.key.bak",
+    ];
+    let text = |out: &Output| String::from_utf8(out.stdout.clone()).unwrap();
+    for name in others {
+        fs::write(d.path(name), name).unwrap();
+    }
+    // FILE itself need not exist.
+    let out = ok(dir, &["leftovers", "k.key"]);
+    assert!(text(&out).starts_with("No hidden files"), "{}", text(&out));
+
+    for name in [kept, staged, public] {
+        fs::write(d.path(name), name).unwrap();
+    }
+    let before = d.names();
+    let out = ok(dir, &["leftovers", "k.key"]);
+    assert!(out.stderr.is_empty());
+    let report = text(&out);
+    for name in [kept, staged, public] {
+        assert_eq!(report.matches(name).count(), 1, "{name}: {report}");
+    }
+    for name in others {
+        assert!(!report.contains(name), "{name}: {report}");
+    }
+    assert!(report.contains("keep it"), "{report}");
+    assert!(!report.to_lowercase().contains("delete it"), "{report}");
+    assert_eq!(d.names(), before);
+    for name in &before {
+        assert_eq!(fs::read(d.path(name)).unwrap(), name.as_bytes());
+    }
+    // The report says the same as the warning of a command that writes there.
+    let out = afterq(dir, &["keygen", "-o", "k.key"], None);
+    let warnings = String::from_utf8_lossy(&out.stderr);
+    for line in report.lines().filter(|l| l.starts_with('.')) {
+        assert!(warnings.contains(line), "{line}: {warnings}");
+    }
+
+    // An answer that could not be found out is a failure, not an empty list.
+    fails(
+        dir,
+        &["leftovers", "missing/k.key"],
+        1,
+        "could not check next to missing/k.key",
+    );
+}
+
+/// Issue #28: a `keygen --force` killed after it published the new secret key and before the
+/// new public key leaves FILE and FILE.pub from different pairs. `inspect` says so from
+/// either half, and so does the next `keygen`.
+#[test]
+fn a_mismatched_key_pair_is_reported() {
+    let d = Dir::new("mismatch");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    ok(dir, &["keygen", "-o", "new.key"]);
+    let fingerprint = |file: &str| {
+        let out = ok(dir, &["inspect", file]);
+        let text = String::from_utf8(out.stdout).unwrap();
+        let line = text.lines().find(|l| l.contains("fingerprint:")).unwrap();
+        line.split_whitespace().last().unwrap().to_owned()
+    };
+    let inspect = |file: &str| {
+        let out = ok(dir, &["inspect", file]);
+        (
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+
+    // A pair that belongs together, from both halves.
+    for (file, other) in [("k.key", "k.key.pub"), ("k.key.pub", "k.key")] {
+        let (stdout, stderr) = inspect(file);
+        assert!(stdout.contains(&format!("matches {other}")), "{stdout}");
+        assert_eq!(stderr, "");
+    }
+
+    // The state the killed command leaves: the old key aside, the new one in its place.
+    let kept = ".k.key.afterq-old-0123456789abcdef";
+    fs::rename(d.path("k.key"), d.path(kept)).unwrap();
+    fs::rename(d.path("new.key"), d.path("k.key")).unwrap();
+    let (old, new) = (fingerprint("k.key.pub"), fingerprint("k.key"));
+    assert_ne!(old, new);
+    assert_eq!(fingerprint(kept), old);
+    let check = |stderr: &str| {
+        for needle in [
+            "k.key.pub is not the public key of k.key,",
+            "afterq leftovers k.key",
+            &old,
+            &new,
+        ] {
+            assert!(stderr.contains(needle), "{needle}: {stderr}");
+        }
+    };
+    for (file, other) in [("k.key", "k.key.pub"), ("k.key.pub", "k.key")] {
+        let (stdout, stderr) = inspect(file);
+        let line = format!("does NOT match {other}");
+        assert!(stdout.contains(&line), "{stdout}");
+        check(&stderr);
+    }
+    let out = afterq(dir, &["keygen", "-o", "k.key"], None);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    check(&stderr);
+    assert!(stderr.contains("keep every secret key"), "{stderr}");
+    // The pointer in the warning leads to the key that is still needed.
+    let out = ok(dir, &["leftovers", "k.key"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains(kept));
+
+    // A new pair replaces both halves, and the key kept aside is still there. The secret key
+    // that was installed is deleted, so the warning says that instead of to keep every key.
+    let out = ok(dir, &["keygen", "--force", "-o", "k.key"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    check(&stderr);
+    assert!(
+        stderr.contains("deletes the secret key that was in k.key."),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("keep every secret key"), "{stderr}");
+    let (stdout, stderr) = inspect("k.key");
+    assert!(stdout.contains("matches k.key.pub"), "{stdout}");
+    assert_eq!(stderr, "");
+    assert_eq!(fingerprint(kept), old);
+}
+
+/// Issue #28: a pair is compared only when there are two halves, and a comparison that
+/// fails is not taken for a match or a mismatch.
+#[test]
+fn half_a_key_pair_is_not_a_mismatch() {
+    let d = Dir::new("half");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    let armored = fs::read(d.path("k.key.pub")).unwrap();
+    let pair_line = |args: &[&str], stdin: Option<&[u8]>| {
+        let out = afterq(dir, args, stdin);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{stderr}");
+        assert_eq!(stderr, "");
+        let text = String::from_utf8(out.stdout).unwrap();
+        text.lines()
+            .find(|l| l.contains("key pair:"))
+            .map(str::to_owned)
+    };
+    // Through standard input there is no name to find the other half by.
+    assert_eq!(pair_line(&["inspect"], Some(&armored)), None);
+    // Public keys from other people: without a secret key, or not named FILE.pub.
+    fs::write(d.path("bob.pub"), &armored).unwrap();
+    fs::write(d.path("carol"), &armored).unwrap();
+    assert_eq!(pair_line(&["inspect", "bob.pub"], None), None);
+    assert_eq!(pair_line(&["inspect", "carol"], None), None);
+
+    // The secret half is there, but is no key, or too large for one. The public key is still
+    // described.
+    for (contents, why) in [
+        (b"not a key".to_vec(), "not checked (bob: "),
+        (vec![b'A'; (4 << 20) + 1], "too large for a key file"),
+    ] {
+        fs::write(d.path("bob"), contents).unwrap();
+        let out = ok(dir, &["inspect", "bob.pub"]);
+        assert!(out.stderr.is_empty());
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(text.contains("fingerprint:"), "{text}");
+        assert!(text.contains("not checked (bob: "), "{text}");
+        assert!(text.contains(why), "{text}");
+    }
+
+    // The public half is there, but is no key, or no file.
+    fs::write(d.path("k.key.pub"), b"").unwrap();
+    let line = pair_line(&["inspect", "k.key"], None).unwrap();
+    assert!(line.contains("not checked (k.key.pub: "), "{line}");
+    fails(
+        dir,
+        &["keygen", "-o", "k.key"],
+        1,
+        "could not check whether k.key and k.key.pub belong together",
+    );
+    fs::remove_file(d.path("k.key.pub")).unwrap();
+    assert_eq!(pair_line(&["inspect", "k.key"], None), None);
+    fs::create_dir(d.path("k.key.pub")).unwrap();
+    let line = pair_line(&["inspect", "k.key"], None).unwrap();
+    assert!(line.contains("k.key.pub is not a regular file"), "{line}");
+}
+
 /// PR #29 review: a directory that cannot be listed is reported, so that no warning is not
 /// mistaken for no leftover files, and the command still runs.
 #[cfg(unix)]

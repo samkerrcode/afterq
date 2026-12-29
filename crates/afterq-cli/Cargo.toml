@@ -1,6 +1,6 @@
 [package]
 name = "afterq-cli"
-description = "The afterq command-line tool: keygen, seal, open, inspect (experimental, unaudited)"
+description = "The afterq command-line tool: keygen, seal, open, inspect, leftovers (experimental, unaudited)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

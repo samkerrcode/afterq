@@ -1,5 +1,6 @@
 //! `afterq inspect`: describes an encrypted file or a key file without decrypting anything,
-//! with the status of every algorithm it names (ROADMAP Phase 2).
+//! with the status of every algorithm it names (ROADMAP Phase 2). For one half of a key pair it
+//! also says whether the other half belongs to it (issue #28).
 
 use std::fmt::Write as _;
 use std::io::{self, BufRead, Read};
@@ -11,6 +12,7 @@ use afterq::io::ArmorReader;
 use afterq::registry::KemInfo;
 use afterq::{PublicKey, SecretKey, Status, Suite};
 
+use crate::recovery::{Half, describe_pair};
 use crate::{MAX_KEY_FILE, describe, peek_input, read_key_file};
 
 fn status(s: Status) -> String {
@@ -37,6 +39,7 @@ pub fn run(input: Option<&Path>) -> Result<(), String> {
                 &key.fingerprint().to_string(),
                 key.key_id(),
             );
+            describe_pair(input, &key, Half::Public);
             Ok(())
         }
         Some(Label::SecretKey) => {
@@ -48,6 +51,7 @@ pub fn run(input: Option<&Path>) -> Result<(), String> {
                 &key.fingerprint().to_string(),
                 key.key_id(),
             );
+            describe_pair(input, key.public_key(), Half::Secret);
             Ok(())
         }
         Some(Label::EncryptedFile) => envelope(

@@ -9,6 +9,14 @@ Everything here is **experimental and unaudited**.
 
 ### Added
 
+- `afterq leftovers FILE` lists the hidden files that an interrupted command may have left next
+  to `FILE` or `FILE.pub`, without running a command that writes there. It goes by file names
+  only, and opens, changes and deletes nothing.
+  ([#28](https://github.com/samkerrcode/afterq/issues/28))
+- `afterq inspect` on a key file, and `afterq keygen`, say if `FILE` and `FILE.pub` do not belong
+  together. A `keygen --force` killed between publishing the two files leaves them so, and files
+  sealed to that `FILE.pub` cannot be opened with that `FILE`. To compare them, `inspect FILE.pub`
+  now also reads `FILE`, if it exists. (#28)
 - `afterq::VERSION`, the version of the library. A language binding or a diagnostic can report
   it; `CARGO_PKG_VERSION` there would be its own version.
   ([#46](https://github.com/samkerrcode/afterq/issues/46))

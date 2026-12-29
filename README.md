@@ -174,7 +174,7 @@ A command that is interrupted (killed, or cut off by a power loss) can leave hid
 - `.NAME.afterq-…`: staged output. It may hold incomplete output, plaintext that was never authenticated, or a secret key; 0.1.0 also kept an earlier secret key under this name during `keygen --force`.
 - `.NAME.afterq-old-…`: an earlier secret key that `keygen --force` kept aside.
 
-Since 0.1.1, `open -o`, `seal -o` and `keygen` warn about files with these names next to their output, but never open or delete them. An earlier secret key may be the only key that opens existing files: check its fingerprint with `afterq inspect`, and keep it until you know that no file you need is sealed to it. Details: [THREAT_MODEL.md › Residual risks](docs/THREAT_MODEL.md#residual-risks-to-review).
+Since 0.1.1, `open -o`, `seal -o` and `keygen` warn about files with these names next to their output, but never open or delete them. From 0.2.0, `afterq leftovers FILE` lists them without writing anything, and `afterq inspect` and `keygen` say if `FILE` and `FILE.pub` are not a pair, which a killed `keygen --force` can cause. An earlier secret key may be the only key that opens existing files: check its fingerprint with `afterq inspect`, and keep it until you know that no file you need is sealed to it. Details: [THREAT_MODEL.md › Residual risks](docs/THREAT_MODEL.md#residual-risks-to-review).
 
 ## Architecture
 

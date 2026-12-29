@@ -16,6 +16,7 @@ pub enum Command {
     Seal(Seal),
     Open(Open),
     Inspect(Option<PathBuf>),
+    Leftovers(PathBuf),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -119,7 +120,7 @@ pub fn parse(args: &[String]) -> Result<Command, Usage> {
     match command {
         "-h" | "--help" | "help" => return Ok(Command::Help),
         "-V" | "--version" | "version" => return Ok(Command::Version),
-        "keygen" | "seal" | "open" | "inspect" => {}
+        "keygen" | "seal" | "open" | "inspect" | "leftovers" => {}
         other => return usage(format!("unknown command {other:?}")),
     }
     let mut raw = Raw::default();
@@ -283,6 +284,10 @@ pub fn parse(args: &[String]) -> Result<Command, Usage> {
                 input,
             })
         }
+        "leftovers" => match input {
+            Some(file) if file.as_os_str() != "-" => Command::Leftovers(file),
+            _ => return usage("leftovers needs a FILE"),
+        },
         _ => Command::Inspect(input),
     })
 }
@@ -337,6 +342,7 @@ mod tests {
             })
         );
         assert_eq!(p("inspect f").unwrap(), Command::Inspect(Some("f".into())));
+        assert_eq!(p("leftovers f").unwrap(), Command::Leftovers("f".into()));
     }
 
     #[test]
@@ -357,6 +363,10 @@ mod tests {
             "open -k a --context-hex abc",
             "open -k a -c x -c y",
             "inspect -o x",
+            "leftovers",
+            "leftovers -",
+            "leftovers a b",
+            "leftovers a --force",
             "seal -r",
         ] {
             assert!(p(bad).is_err(), "{bad}");
