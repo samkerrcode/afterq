@@ -186,15 +186,25 @@ pub fn parse(args: &[OsString]) -> Result<Command, Usage> {
             raw.positional.push(PathBuf::from(arg));
             continue;
         }
-        let (name, inline) = split_option(arg)?;
+        let (name, mut inline) = split_option(arg)?;
+        if inline.is_some()
+            && matches!(
+                name,
+                "--help"
+                    | "--allow-experimental"
+                    | "--armor"
+                    | "--force"
+                    | "--provisional"
+                    | "--delete"
+            )
+        {
+            return usage(format!("{name} takes no value"));
+        }
         let mut value = || -> Result<OsString, Usage> {
-            match &inline {
-                Some(v) => Ok(v.clone()),
-                None => it
-                    .next()
-                    .cloned()
-                    .ok_or_else(|| Usage(format!("{name} needs a value"))),
-            }
+            inline
+                .take()
+                .or_else(|| it.next().cloned())
+                .ok_or_else(|| Usage(format!("{name} needs a value")))
         };
         // For every value that is not a file name.
         let mut text = || -> Result<String, Usage> {
@@ -234,14 +244,6 @@ pub fn parse(args: &[OsString]) -> Result<Command, Usage> {
             "--provisional" => raw.provisional = true,
             "--delete" => raw.delete = true,
             other => return usage(format!("unknown option {other:?} for {command}")),
-        }
-        if inline.is_some()
-            && matches!(
-                name,
-                "--allow-experimental" | "--armor" | "--force" | "--provisional" | "--delete"
-            )
-        {
-            return usage(format!("{name} takes no value"));
         }
     }
     if raw.positional.len() > 1 {
@@ -502,8 +504,10 @@ mod tests {
             let message = refused(&[s("keygen"), &option]);
             assert!(message.starts_with("unknown option \"-"), "{message}");
         }
-        let message = refused(&[s("keygen"), &odd("--force=", "")]);
-        assert_eq!(message, "--force takes no value");
+        for option in ["--force", "--help"] {
+            let message = refused(&[s("keygen"), &odd(&format!("{option}="), "")]);
+            assert_eq!(message, format!("{option} takes no value"));
+        }
         let message = refused(&[s("keygen"), &odd("--forced=", "")]);
         assert_eq!(message, "unknown option \"--forced\" for keygen");
     }
@@ -613,6 +617,8 @@ mod tests {
             "open -k a --delete",
             "inspect --delete a",
             "inspect --=a",
+            "inspect --help=a",
+            "inspect --help=",
             "inspect --é=a",
             "keygen -o=a",
             "seal -r",
