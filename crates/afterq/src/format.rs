@@ -9,6 +9,16 @@
 //!
 //! [`Header::parse`] applies the structural rules R1–R16. The rules that need keys, the
 //! backend or the caller's policy (R17–R25) are applied by [`open`](crate::open).
+//!
+//! # Use and stability
+//!
+//! For looking at an envelope without opening it, as `afterq inspect` does: its payload
+//! profile, its recipients' KEMs and key IDs, its extensions. Nothing [`Header::parse`]
+//! returns has been authenticated: `header_mac` is checked only when the object is opened.
+//!
+//! Covered by semver, like everything `afterq` exports. The module follows `PQE1`, whose bytes
+//! are fixed, but it grows with new stanza types, extensions and formats. The structs are
+//! `#[non_exhaustive]` for that reason.
 
 use alloc::vec::Vec;
 use core::fmt;

@@ -7,8 +7,42 @@ Everything here is **experimental and unaudited**.
 
 ## [Unreleased]
 
+### Added
+
+- `afterq::VERSION`, the version of the library. A language binding or a diagnostic can report
+  it; `CARGO_PKG_VERSION` there would be its own version.
+  ([#46](https://github.com/samkerrcode/afterq/issues/46))
+
+### Changed
+
+- **Breaking:** `Component` and `ValidatedModule`, the field types of `BackendInfo`, moved from
+  `afterq::primitives` to the crate root. Use `afterq::Component` and `afterq::ValidatedModule`.
+  ([#46](https://github.com/samkerrcode/afterq/issues/46))
+- **Breaking:** `Status`, `Class`, `registry::KdfShape`, `registry::Source`, `BackendInfo`,
+  `Component` and `ValidatedModule` are now `#[non_exhaustive]`, so they can grow later without
+  breaking callers. Add a `_` arm where you match one of the enums and `..` where you destructure
+  one of the structs. The structs can no longer be built with a literal; get them from the
+  registry or `backend_info()`. ([#46](https://github.com/samkerrcode/afterq/issues/46))
+- **Breaking:** `Suite::ALL` and `armor::Label::ALL` are now slices (`&'static [Suite]`,
+  `&'static [Label]`) instead of arrays, so a new suite or label no longer changes their type.
+  Where you iterate over them by value, write `for &suite in Suite::ALL` or
+  `Suite::ALL.iter().copied()`.
+  ([#46](https://github.com/samkerrcode/afterq/issues/46))
+- **Breaking:** `Keys` is only an argument type: its method `find` can no longer be called from
+  other crates. Pass a `SecretKey` or a `KeySet` to `open` as before. To look a key up yourself,
+  compare `kem()` and `key_id()` over `KeySet::iter()`.
+  ([#46](https://github.com/samkerrcode/afterq/issues/46))
+
 ### Removed
 
+- **Breaking:** `afterq` no longer exports its primitives or its backend: the module
+  `afterq::primitives`, the trait `Backend` and the function `backend()` are gone. Use `seal` and
+  `open`, and `backend_info()` to see what a build contains. AfterQ is a library for envelope
+  encryption, not for bare KEMs, AEADs or hashes; for those, depend on a library that offers
+  them. ([#46](https://github.com/samkerrcode/afterq/issues/46))
+- **Breaking:** the module `afterq::secret` is gone, with `SharedSecret` and `ct_eq`. `SecretVec`
+  stays, as `afterq::SecretVec`. To compare secrets in constant time, use a crate such as
+  `subtle`. ([#46](https://github.com/samkerrcode/afterq/issues/46))
 - **Breaking:** the module `afterq::hpke` is no longer public. Use `seal` and `open`, or their
   detached and streaming forms. The module was low level and documented as having no stability
   promise, and no standalone use of it was known. The wire format and the HPKE code that `seal`

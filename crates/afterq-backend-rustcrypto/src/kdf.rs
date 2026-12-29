@@ -9,7 +9,7 @@ use zeroize::Zeroize;
 const fn prk_len(info: &KdfInfo) -> usize {
     match info.shape {
         KdfShape::TwoStage { prk_len } => prk_len,
-        KdfShape::OneStage => panic!("HKDF is a two-stage KDF"),
+        _ => panic!("HKDF is a two-stage KDF"),
     }
 }
 

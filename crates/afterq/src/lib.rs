@@ -47,10 +47,23 @@
 //! returns `Ok`**; one-shot [`open`] and `io::open_to_path` release only verified output
 //! (decision D2.3).
 //!
-//! What a sealed object is, byte for byte, is in `docs/SPEC.md`; [`format::Header`] parses
-//! one for inspection. The lower layers stay reachable: the algorithm [`registry`], the
-//! primitive interfaces in [`primitives`] and the backend compiled into this build,
-//! through [`backend()`].
+//! What a sealed object is, byte for byte, is in `docs/SPEC.md`.
+//!
+//! ## Public API
+//!
+//! Semver covers what this crate exports: before 1.0, only a minor release (0.2 to 0.3) may
+//! break a caller. There are two kinds of item:
+//!
+//! * **The application API**: sealing and opening, keys, policies, suites, errors, [armor] and
+//!   `afterq::io`.
+//! * **Inspection and advanced integration**: [`format`](mod@format) and [`registry`], with the
+//!   identifier types, describe what is in an envelope, as `afterq inspect` does. [`VERSION`]
+//!   and [`backend_info()`] say what a build contains. These follow the wire format and the set
+//!   of algorithms, so they grow more often: match their enums with a wildcard arm.
+//!
+//! The primitives and the backend interface are not exported. The crates this one is built from
+//! (`afterq-core`, `afterq-backend-rustcrypto`) are internal and promise no stability of their
+//! own.
 //!
 //! ## Backends
 //!
@@ -107,44 +120,48 @@ mod streaming;
 #[cfg(all(test, feature = "rustcrypto"))]
 mod golden;
 
+// Every `afterq-core` item exported here is part of this crate's public API, with its public
+// methods and fields (DESIGN.md › Public API surface).
+pub use afterq_core::backend::{BackendInfo, Component, ValidatedModule};
+pub use afterq_core::registry;
 pub use afterq_core::{
-    AeadId, Backend, BackendInfo, Class, Error, ExtensionType, HashId, KdfId, KemId, KeyEncoding,
-    MacId, ProfileId, Result, SecretVec, SharedSecret, SigId, StanzaType, Status, Suite, registry,
+    AeadId, Class, Error, ExtensionType, HashId, KdfId, KemId, KeyEncoding, MacId, ProfileId,
+    Result, SecretVec, SigId, StanzaType, Status, Suite,
 };
 pub use envelope::{Detached, OpenPolicy, SealPolicy, open, open_detached, seal, seal_detached};
 pub use format::{MAX_CONTEXT_LEN, MAX_RECIPIENTS};
 pub use keys::{FINGERPRINT_LEN, Fingerprint, KeySet, Keys, PublicKey, SecretKey};
 pub use streaming::{Opener, Sealer};
 
-/// Constant-time helpers for secret values.
-pub mod secret {
-    pub use afterq_core::secret::{SecretVec, SharedSecret, ct_eq};
-}
-
-/// Layer-0 primitive interfaces, as served by [`backend()`](crate::backend).
-///
-/// These are the object-safe traits; deterministic operations are deliberately not
-/// reachable from this crate.
-pub mod primitives {
-    pub use afterq_core::backend::{Component, ValidatedModule};
-    pub use afterq_core::dynamic::{
-        DynAead, DynAeadKey, DynDecapsulationKey, DynEncapsulationKey, DynHash, DynHashState,
-        DynKdf, DynKem, DynMac, DynSig, DynSigningKey, DynVerifyingKey,
-    };
-    pub use afterq_core::traits::Rng;
-}
+/// The version of this crate, such as `0.2.0`: what a language binding or a diagnostic reports
+/// as the AfterQ it was built with. `CARGO_PKG_VERSION` in another crate is that crate's own.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The backend compiled into this build.
 #[cfg(all(
     feature = "rustcrypto",
     not(any(feature = "libcrux", feature = "aws-lc-rs"))
 ))]
-pub fn backend() -> &'static dyn Backend {
+pub(crate) fn backend() -> &'static dyn afterq_core::Backend {
     afterq_backend_rustcrypto::backend()
 }
 
 /// Facts about the backend compiled into this build: its name, the libraries and exact
 /// versions it is built from, any validated module, and the algorithms it serves.
+///
+/// For checking at run time which backend a build got, and for diagnostics:
+///
+/// ```
+/// let info = afterq::backend_info();
+/// assert_eq!(info.name, "rustcrypto");
+/// println!("afterq {} on {}", afterq::VERSION, info.name);
+/// for library in info.components {
+///     println!("  {} {}", library.name, library.version);
+/// }
+/// ```
+///
+/// The function and the types it returns are stable under semver. The values are not: a
+/// library's version can change in a patch release, and fields may be added in any release.
 #[cfg(all(
     feature = "rustcrypto",
     not(any(feature = "libcrux", feature = "aws-lc-rs"))

@@ -376,26 +376,83 @@ impl fmt::Debug for SecretKey {
     }
 }
 
+/// The lookup behind [`Keys`], closed to other crates (decision R3, DESIGN.md › Public API
+/// surface).
+///
+/// Being in a private module is not enough: another crate can't name [`Lookup`](sealed::Lookup),
+/// but it can still call the methods of a supertrait through `K: Keys` or `&dyn Keys`. So
+/// `find` also takes a [`Token`](sealed::Token), which only this file can construct.
+///
+/// Both ways of naming a key source compile:
+///
+/// ```
+/// use afterq::{KemId, Keys};
+/// fn generic<K: Keys>(keys: &K, id: &[u8; 16]) { let _ = (keys, KemId::X_WING, id); }
+/// fn object(keys: &dyn Keys, id: &[u8; 16]) { let _ = (keys, KemId::X_WING, id); }
+/// ```
+///
+/// Neither can look a key up, with or without a stand-in for the token:
+///
+/// ```compile_fail
+/// use afterq::{KemId, Keys};
+/// fn generic<K: Keys>(keys: &K, id: &[u8; 16]) { let _ = keys.find(KemId::X_WING, id); }
+/// ```
+///
+/// ```compile_fail
+/// use afterq::{KemId, Keys};
+/// fn object(keys: &dyn Keys, id: &[u8; 16]) { let _ = keys.find(KemId::X_WING, id); }
+/// ```
+///
+/// ```compile_fail
+/// use afterq::{KemId, Keys};
+/// fn generic<K: Keys>(keys: &K, id: &[u8; 16]) {
+///     let _ = keys.find(KemId::X_WING, id, Default::default());
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use afterq::{KemId, Keys};
+/// fn object(keys: &dyn Keys, id: &[u8; 16]) {
+///     let _ = keys.find(KemId::X_WING, id, Default::default());
+/// }
+/// ```
 mod sealed {
-    pub trait Sealed {}
-    impl Sealed for super::SecretKey {}
-    impl Sealed for super::KeySet {}
+    use super::{KEY_ID_LEN, KemId, SecretKey};
+
+    pub trait Lookup {
+        /// The key with this KEM and `key_id`, if there is one. At most one key answers for a
+        /// given pair, so a stanza has at most one candidate key in layer 1.
+        fn find(&self, kem: KemId, key_id: &[u8; KEY_ID_LEN], _: Token) -> Option<&SecretKey>;
+    }
+
+    /// Shows that a call to [`Lookup::find`] comes from this crate. It must never get a public
+    /// constructor or a `Default`.
+    pub struct Token(pub(super) ());
 }
 
 /// The secret keys [`open`](crate::open) and the [`Opener`](crate::Opener) may use: one
 /// [`SecretKey`], or a [`KeySet`]. Keys are found by an indexed lookup on the stanza's KEM
-/// and `key_id`, never by trying every key (DESIGN.md › Opening). Sealed: it cannot be
-/// implemented outside this crate.
-pub trait Keys: sealed::Sealed {
-    /// The key with this KEM and `key_id`, if there is one. At most one key answers for a
-    /// given pair, so a stanza has at most one candidate key in layer 1.
-    fn find(&self, kem: KemId, key_id: &[u8; KEY_ID_LEN]) -> Option<&SecretKey>;
-}
+/// and `key_id`, never by trying every key (DESIGN.md › Opening).
+///
+/// This is an argument type, not an extension point: other crates can pass a `&dyn Keys` or
+/// use it as a bound, but can neither implement it nor look keys up through it.
+pub trait Keys: sealed::Lookup {}
 
-impl Keys for SecretKey {
-    fn find(&self, kem: KemId, key_id: &[u8; KEY_ID_LEN]) -> Option<&SecretKey> {
+impl Keys for SecretKey {}
+
+impl sealed::Lookup for SecretKey {
+    fn find(&self, kem: KemId, key_id: &[u8; KEY_ID_LEN], _: sealed::Token) -> Option<&SecretKey> {
         (self.kem() == kem && self.key_id() == key_id).then_some(self)
     }
+}
+
+/// The key in `keys` with this KEM and `key_id`, if there is one.
+pub(crate) fn find_key<'k>(
+    keys: &'k dyn Keys,
+    kem: KemId,
+    key_id: &[u8; KEY_ID_LEN],
+) -> Option<&'k SecretKey> {
+    keys.find(kem, key_id, sealed::Token(()))
 }
 
 /// Several secret keys, indexed by KEM and `key_id`, for opening objects sealed to any of
@@ -440,8 +497,10 @@ impl KeySet {
     }
 }
 
-impl Keys for KeySet {
-    fn find(&self, kem: KemId, key_id: &[u8; KEY_ID_LEN]) -> Option<&SecretKey> {
+impl Keys for KeySet {}
+
+impl sealed::Lookup for KeySet {
+    fn find(&self, kem: KemId, key_id: &[u8; KEY_ID_LEN], _: sealed::Token) -> Option<&SecretKey> {
         self.index
             .get(&(kem.to_u16(), *key_id))
             .map(|&i| &self.keys[i])
@@ -657,10 +716,10 @@ mod tests {
         assert!(set.insert(b));
         assert!(!set.insert(a_again), "a duplicate is refused");
         assert_eq!(set.len(), 2);
-        assert!(set.find(KemId::X_WING, &a_id).is_some());
-        assert!(set.find(KemId::ML_KEM_1024, &b_id).is_some());
+        assert!(find_key(&set, KemId::X_WING, &a_id).is_some());
+        assert!(find_key(&set, KemId::ML_KEM_1024, &b_id).is_some());
         // The KEM is part of the lookup.
-        assert!(set.find(KemId::ML_KEM_768, &a_id).is_none());
-        assert!(set.find(KemId::X_WING, &b_id).is_none());
+        assert!(find_key(&set, KemId::ML_KEM_768, &a_id).is_none());
+        assert!(find_key(&set, KemId::X_WING, &b_id).is_none());
     }
 }

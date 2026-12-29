@@ -237,7 +237,7 @@ impl Corpus {
         }
         let mut rng = Rng(0xAF7E_5EED);
         let allow = SealPolicy::allow_experimental();
-        for suite in Suite::ALL {
+        for &suite in Suite::ALL {
             let kem = suite.spec().kem;
             let len = kem
                 .info()

@@ -1,4 +1,5 @@
-//! Phase 0 primitive benchmarks, through the same `Backend` interface the library uses.
+//! Phase 0 primitive benchmarks, through the same `Backend` interface the library uses. The
+//! interface is internal, so this reaches it through the L0 crates, not through `afterq`.
 //!
 //! A plain `harness = false` benchmark with no dependencies: each operation is run in
 //! batches sized to take at least a few milliseconds, and the median time per operation of
@@ -13,7 +14,9 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use afterq::{AeadId, HashId, KdfId, KemId, MacId};
+use afterq_core::backend::Backend;
+use afterq_core::registry::KdfShape;
+use afterq_core::{AeadId, HashId, KdfId, KemId, MacId};
 
 const BATCHES: usize = 15;
 const MIN_BATCH: Duration = Duration::from_millis(4);
@@ -71,7 +74,7 @@ impl Row {
 
 fn main() {
     // `cargo bench` passes `--bench`; other arguments are ignored.
-    let backend = afterq::backend();
+    let backend = afterq_backend_rustcrypto::backend();
     let mut rows = Vec::new();
 
     for &id in [KemId::ML_KEM_768, KemId::ML_KEM_1024, KemId::X_WING].iter() {
@@ -157,7 +160,7 @@ fn main() {
         let name = kdf.info().name;
         let mut prk = [0u8; 64];
         let prk_len = match kdf.info().shape {
-            afterq::registry::KdfShape::TwoStage { prk_len } => prk_len,
+            KdfShape::TwoStage { prk_len } => prk_len,
             _ => continue,
         };
         let time = measure(|| {

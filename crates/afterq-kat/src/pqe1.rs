@@ -145,7 +145,8 @@ fn key_reject(r: &Json) -> Check {
 
 pub(crate) fn parse_suite(name: &str) -> Result<Suite, String> {
     Suite::ALL
-        .into_iter()
+        .iter()
+        .copied()
         .find(|s| s.name() == name)
         .ok_or_else(|| format!("unknown suite {name:?}"))
 }
@@ -215,7 +216,8 @@ fn transcript(b: &dyn DerandBackend, v: &Json) -> Check {
     let seal = v.field("seal")?;
     let suite_name = seal.str_field("suite")?;
     let suite = Suite::ALL
-        .into_iter()
+        .iter()
+        .copied()
         .find(|s| s.name() == suite_name)
         .ok_or_else(|| format!("unknown suite {suite_name:?}"))?;
     let profile = suite.spec().profile.expect_info();

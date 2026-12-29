@@ -32,36 +32,29 @@ guess. The reasons are in
 | Change since the last release | Version bump | CHANGELOG |
 |---|---|---|
 | Bug fixes, docs, new API that breaks no caller, new registry entries that add no variant to an exhaustive enum | patch (0.1.0 → 0.1.1) | **Added** / **Fixed** |
-| Any public API change that can break a caller (a signature, a removed or renamed item, a new required argument, a new variant in an exhaustive public enum such as `Status`, a changed default that refuses what used to work) | minor (0.1 → 0.2) | **Breaking**, with what to do instead |
+| Any public API change that can break a caller (a signature, a removed or renamed item, a new required argument, a new variant in an exhaustive public enum such as `io::Overwrite`, a changed default that refuses what used to work) | minor (0.1 → 0.2) | **Breaking**, with what to do instead |
 | A build stops opening a format it used to open (for example `PQE1` after `PQE2` arrives); allowed only once an earlier release could open the old format and write its successor | minor | **Breaking**; the old magic is still recognized and refused with `Unsupported` |
 | A change to what any released format's bytes mean | **never**: define a new format with a new magic (`PQE2`, `PQP2`, …) through SPEC.md first | |
 | Reusing a wire ID that has appeared in a release | **never** | |
 
-All four crates share one version, so a breaking change in any of them is a minor bump for
-all four. "Breaking" includes `afterq-core` and `afterq-backend-rustcrypto`, even though
-they are internal. `afterq` re-exports much of `afterq-core` (`Error`, `Status`, `Suite`,
-the identifier types, `registry`, `Backend`, the `primitives` and `secret` modules), so a
-change to any re-exported `afterq-core` item is a change to `afterq`'s public API and is
-judged by the table above.
+All four crates share one version, so a breaking change is a minor bump for all four.
 
-What the public API covers: every public item of the four crates, including `afterq::format`,
-`afterq::armor` and `afterq::registry`. Two items were exempt in 0.1.x and are gone from 0.2.0:
-`afterq::hpke`, now crate-private (decision R2,
-[#25](https://github.com/samkerrcode/afterq/issues/25)), and an `afterq` feature for tests, whose
-HPKE internals were removed in 0.1.1 under this exemption
-([#24](https://github.com/samkerrcode/afterq/issues/24)).
+**What the public API covers** (decision R3,
+[#46](https://github.com/samkerrcode/afterq/issues/46)): what `afterq` exports, in the two public
+categories of [DESIGN.md › Public API surface](DESIGN.md#public-api-surface), plus `afterq-cli`'s
+commands and options. Nothing `afterq` exports is exempt.
 
-In 0.1.x, a breaking change to an exempt item still goes in the CHANGELOG, under Changed or
-Removed. It carries no `**Breaking:**` marker if it ships in a patch, where the marker is refused.
+- `afterq` exports many `afterq-core` items: `Error`, `Status`, `Suite`, `SecretVec`, the
+  identifier types, `BackendInfo` and its field types, and the whole `registry` module. A change
+  to one of them, or to its public methods and fields, is a change to `afterq`'s public API and is
+  judged by the table above.
+- Items reached only through `afterq-core` or `afterq-backend-rustcrypto` are internal. Changing
+  them is not breaking and needs no CHANGELOG entry.
 
-**From 0.2.0** (decision R3, [#46](https://github.com/samkerrcode/afterq/issues/46)) the public
-API is what `afterq` exports, in the two public categories of
-[DESIGN.md › Public API surface](DESIGN.md#public-api-surface), plus `afterq-cli`'s commands and
-options. Items reached only through `afterq-core` or `afterq-backend-rustcrypto` are internal:
-changing them is not breaking and needs no CHANGELOG entry. The exemption above ends, because
-both items are gone. The rules above still apply to a 0.1.x patch and to 0.2.0 itself. As a
-one-time transition, 0.2.0 marks every removal `**Breaking:**`, including the two items that were
-exempt in 0.1, because callers may still have to act.
+**0.2.0 is the transition.** In 0.1.x every public item of the four crates counted, except
+`afterq::hpke` and a feature for tests, which were exempt. 0.2.0 is still judged by that wider
+rule, and marks every removal `**Breaking:**`, including the two exempt items, because callers may
+have to act. A 0.1.x hotfix follows the rules in its own branch's copy of this file.
 
 Before a release, answer these from `git diff vLAST..HEAD`:
 

@@ -66,7 +66,7 @@ fn main() {
     );
     println!("|---|--:|--:|--:|--:|--:|--:|");
     let pt = vec![7u8; SMALL];
-    for suite in Suite::ALL {
+    for &suite in Suite::ALL {
         let keys = keys(suite);
         for n in [1usize, 4] {
             let recipients: Vec<&PublicKey> = keys[..n].iter().map(SecretKey::public_key).collect();
@@ -106,7 +106,7 @@ fn main() {
     println!("| Suite | Seal (MiB/s) | Open (MiB/s) |");
     println!("|---|--:|--:|");
     let data = vec![0x5Au8; BULK];
-    for suite in Suite::ALL {
+    for &suite in Suite::ALL {
         let key = SecretKey::generate_for(suite).unwrap();
         // The object to open, sealed untimed.
         let mut env = Vec::with_capacity(BULK + (1 << 20));

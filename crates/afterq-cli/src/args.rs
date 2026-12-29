@@ -55,7 +55,8 @@ fn usage<T>(message: impl Into<String>) -> Result<T, Usage> {
 
 pub fn parse_suite(name: &str) -> Result<Suite, Usage> {
     Suite::ALL
-        .into_iter()
+        .iter()
+        .copied()
         .find(|s| s.cli_name() == name)
         .map_or_else(
             || {

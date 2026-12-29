@@ -1,4 +1,10 @@
 //! The interface a backend presents, and the facts it reports about itself.
+//!
+//! `afterq` exports [`BackendInfo`], [`Component`] and [`ValidatedModule`], but not this
+//! module. They are `#[non_exhaustive]`, so a backend crate builds them with the free `const`
+//! functions here ([`backend_info`], [`component`], [`validated_module`]). As methods on the
+//! types, those would become part of `afterq`'s public API through the re-export (DESIGN.md ›
+//! Public API surface).
 
 use core::fmt;
 
@@ -47,6 +53,7 @@ pub const fn not_served(registered: bool) -> Error {
 
 /// A library a backend is built from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Component {
     /// Crate or library name.
     pub name: &'static str,
@@ -60,6 +67,7 @@ pub struct Component {
 /// module. Its presence says which module was compiled in; it is not a statement that a
 /// deployment or an operation is FIPS-approved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ValidatedModule {
     /// Module name.
     pub name: &'static str,
@@ -73,6 +81,7 @@ pub struct ValidatedModule {
 /// backend it actually got (decision D0.8). It reports facts and makes no compliance
 /// claim: there is deliberately no `fips: bool`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct BackendInfo {
     /// The backend feature name, such as `rustcrypto`.
     pub name: &'static str,
@@ -100,6 +109,88 @@ pub struct BackendInfo {
     pub sigs: &'static [SigId],
     /// KEMs whose deterministic encapsulation is available for known-answer tests.
     pub deterministic_kems: &'static [KemId],
+}
+
+/// Builds a [`Component`], for a backend crate's metadata.
+pub const fn component(
+    name: &'static str,
+    version: &'static str,
+    provides: &'static str,
+) -> Component {
+    Component {
+        name,
+        version,
+        provides,
+    }
+}
+
+/// Builds a [`ValidatedModule`], for a backend crate's metadata.
+pub const fn validated_module(
+    name: &'static str,
+    version: &'static str,
+    configuration: &'static str,
+) -> ValidatedModule {
+    ValidatedModule {
+        name,
+        version,
+        configuration,
+    }
+}
+
+/// The fields of [`BackendInfo`], which documents them, for [`backend_info`].
+///
+/// Deliberately exhaustive: a backend writes it as a literal, so a new field fails to compile
+/// in every backend until that backend states a value for it.
+#[derive(Clone, Copy, Debug)]
+#[allow(missing_docs)]
+pub struct BackendFacts {
+    pub name: &'static str,
+    pub summary: &'static str,
+    pub components: &'static [Component],
+    pub module: Option<ValidatedModule>,
+    pub build: &'static str,
+    pub rng: &'static str,
+    pub kems: &'static [KemId],
+    pub aeads: &'static [AeadId],
+    pub kdfs: &'static [KdfId],
+    pub macs: &'static [MacId],
+    pub hashes: &'static [HashId],
+    pub sigs: &'static [SigId],
+    pub deterministic_kems: &'static [KemId],
+}
+
+/// Builds a [`BackendInfo`], for a backend crate's metadata. Works in a `static`.
+pub const fn backend_info(facts: BackendFacts) -> BackendInfo {
+    let BackendFacts {
+        name,
+        summary,
+        components,
+        module,
+        build,
+        rng,
+        kems,
+        aeads,
+        kdfs,
+        macs,
+        hashes,
+        sigs,
+        deterministic_kems,
+    } = facts;
+    BackendInfo {
+        name,
+        summary,
+        components,
+        module,
+        build,
+        rng,
+        kems,
+        aeads,
+        kdfs,
+        macs,
+        hashes,
+        sigs,
+        deterministic_kems,
+    }
 }
 
 impl fmt::Display for BackendInfo {
