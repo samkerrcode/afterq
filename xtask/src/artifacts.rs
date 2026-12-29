@@ -11,8 +11,8 @@
 use std::collections::BTreeMap;
 
 use crate::json::{self, Json};
-use crate::release::{Changelog, FILE_CHANGELOG, Version, read};
-use crate::{git, git_bytes, root, sha256};
+use crate::release::{Version, read};
+use crate::{git_bytes, history, root, sha256};
 
 pub const FILE_BASELINE: &str = "compat/released-artifacts.txt";
 pub const FILE_VECTORS: &str = "tests/vectors/pqe1/vectors.json";
@@ -232,41 +232,6 @@ pub fn check_release(baseline: &str, vectors: &str, target: Version) -> Vec<Stri
     result.unwrap_or_else(|e| vec![e])
 }
 
-/// The tag of every release in CHANGELOG.md: those that exist here, the versions whose tag is
-/// missing, and the version being released, which has none yet.
-struct Tags {
-    present: Vec<Version>,
-    missing: Vec<Version>,
-    unreleased: Option<Version>,
-}
-
-fn release_tags() -> Result<Tags, String> {
-    let root = root();
-    let version = crate::release::workspace_version(&read(&root.join("Cargo.toml"))?)?;
-    let changelog = read(&root.join(FILE_CHANGELOG))?;
-    let releases = Changelog::parse(&changelog)?.versions();
-    if releases.first() != Some(&version) {
-        return Err(format!(
-            "{FILE_CHANGELOG}: the newest section is not the workspace version, {version}"
-        ));
-    }
-    let (present, mut missing): (Vec<_>, Vec<_>) = releases
-        .into_iter()
-        .partition(|v| git(&["rev-parse", "--verify", "--quiet", &v.tag_commit()]).is_some());
-    // Only the newest may lack a tag: a release PR, or the commit that is about to be tagged.
-    let unreleased = (missing.first() == Some(&version)).then(|| missing.remove(0));
-    Ok(Tags {
-        present,
-        missing,
-        unreleased,
-    })
-}
-
-/// Whether every release tag is here, so that `ci` can skip the comparison otherwise.
-pub fn has_release_tags() -> bool {
-    release_tags().is_ok_and(|tags| tags.missing.is_empty() && !tags.present.is_empty())
-}
-
 pub fn main(args: &[String]) -> Result<(), String> {
     match args {
         [] => check(false),
@@ -289,24 +254,22 @@ pub fn check(tags: bool) -> Result<(), String> {
         new.len()
     );
     if tags {
-        let tags = release_tags()?;
-        if !tags.missing.is_empty() || tags.present.is_empty() {
-            let names: Vec<String> = tags.missing.iter().map(|v| format!("v{v}")).collect();
-            return Err(format!(
-                "release tags are missing ({}): run `git fetch --tags`",
-                names.join(", ")
-            ));
-        }
+        let history = history::load()?;
         let mut releases = BTreeMap::new();
-        for release in tags.present {
+        for &release in &history.tagged {
             let file = format!("v{release}:{FILE_VECTORS}");
-            let bytes = git_bytes(&["show", &file]).ok_or(format!("git show {file} failed"))?;
+            let object = format!("{}:{FILE_VECTORS}", release.tag_commit());
+            let bytes = git_bytes(&["show", &object]).ok_or(format!("git show {file} failed"))?;
             let text = String::from_utf8(bytes).map_err(|_| format!("{file}: not UTF-8"))?;
             let found = entries(&file, &text)?;
             println!("{file}: {} entries", found.len());
             releases.insert(release, found);
         }
-        problems.extend(compare_with_releases(&records, &releases, tags.unreleased));
+        problems.extend(compare_with_releases(
+            &records,
+            &releases,
+            history.untagged(),
+        ));
     }
     if problems.is_empty() {
         println!("ok");

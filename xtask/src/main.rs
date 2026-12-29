@@ -17,6 +17,7 @@
 
 mod api;
 mod artifacts;
+mod history;
 mod json;
 mod release;
 mod sha256;
@@ -491,7 +492,8 @@ fn ci(strict: bool) -> Result<(), String> {
             .env("RUSTDOCFLAGS", "-D warnings"),
     )?;
     vectors(true)?;
-    let release_tags = artifacts::has_release_tags();
+    // Without the tags there is nothing to compare with; any other problem fails the check.
+    let release_tags = !matches!(history::load(), Err(history::Error::Incomplete(_)));
     artifacts::check(release_tags)?;
     kat(false)?;
     fuzz(CI_FUZZ_SECONDS, None)?;
@@ -500,7 +502,7 @@ fn ci(strict: bool) -> Result<(), String> {
 
     let mut skipped = targets(strict)?;
     if !release_tags {
-        skipped.push("release tags (git fetch --tags)".into());
+        skipped.push("checks against the release tags (git fetch --tags)".into());
     }
     if has_toolchain(MSRV) {
         // The same two commands as CI's `msrv` job: `cargo test` doesn't build the benches,

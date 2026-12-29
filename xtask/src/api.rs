@@ -9,8 +9,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
-use crate::json::Json;
-use crate::release::{Changelog, FILE_CHANGELOG, Version, read, workspace_version};
+use crate::history::{self, History};
+use crate::json::{Json, quote};
+use crate::release::{Changelog, FILE_CHANGELOG, Version, read};
 use crate::{git, root};
 
 /// The pinned tool version: also `SEMVER_CHECKS` in .github/workflows/ci.yml (a test compares
@@ -20,12 +21,36 @@ const FILE_FINDINGS: &str = "compat/api-findings.json";
 /// The first release after which an item only `afterq-core` exports is internal (decision R3).
 const INTERNAL_AFTER: &str = "0.2.0";
 
-/// Crate and extra arguments of each run. `--default-features` everywhere: left to itself, the
-/// tool turns on nearly every feature, and `afterq` does not build with two backends.
-const RUNS: &[(&str, &[&str])] = &[
-    ("afterq", &["--default-features"]),
-    ("afterq", &["--default-features", "--features", "std"]),
-    ("afterq-core", &["--default-features"]),
+/// The tool's exit codes (its `src/main.rs`): no failure, and lint failures. An error is 101.
+const EXIT_CLEAN: i32 = 0;
+const EXIT_FAILURES: i32 = 100;
+
+/// One supported configuration of a crate. Each is an API of its own: a finding is recorded
+/// with the configurations it affects.
+struct Run {
+    package: &'static str,
+    configuration: &'static str,
+    features: &'static [&'static str],
+}
+
+/// Every run adds `--default-features`: left to itself, the tool turns on nearly every feature,
+/// and `afterq` does not build with two backends.
+const RUNS: &[Run] = &[
+    Run {
+        package: "afterq",
+        configuration: "default",
+        features: &[],
+    },
+    Run {
+        package: "afterq",
+        configuration: "std",
+        features: &["--features", "std"],
+    },
+    Run {
+        package: "afterq-core",
+        configuration: "default",
+        features: &[],
+    },
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -40,27 +65,17 @@ struct Baseline {
     releasing: Option<Version>,
 }
 
-/// `version` is the workspace version, `releases` those in CHANGELOG.md, newest first, and
-/// `tag` the state of the tag `v{version}`: `None` if it does not exist, otherwise whether it
-/// is the commit being checked. A release is never compared with itself.
-fn baseline(version: Version, releases: &[Version], tag: Option<bool>) -> Result<Baseline, String> {
-    if releases.first() != Some(&version) {
-        return Err(format!(
-            "{FILE_CHANGELOG}: the newest section is not the workspace version, {version}"
-        ));
-    }
-    if tag == Some(false) {
-        return Ok(Baseline {
-            release: version,
-            releasing: None,
-        });
-    }
-    let previous = releases
-        .get(1)
-        .ok_or(format!("{FILE_CHANGELOG}: no release before {version}"))?;
+/// A release is never compared with itself.
+fn baseline(history: &History) -> Result<Baseline, String> {
+    let releasing = history.releasing();
+    let release = history
+        .tagged
+        .iter()
+        .find(|v| Some(**v) != releasing)
+        .ok_or(format!("no release before {}", history.version))?;
     Ok(Baseline {
-        release: *previous,
-        releasing: Some(version),
+        release: *release,
+        releasing,
     })
 }
 
@@ -76,68 +91,122 @@ struct Finding {
     item: String,
 }
 
-/// `line` with every `/…/crates/x/src/y.rs:12` shortened to `crates/x/src/y.rs`: the directories
-/// differ between machines, and line numbers move with unrelated changes.
-fn without_locations(line: &str) -> String {
-    let shorten = |word: &str| -> String {
-        let (path, comma) = match word.strip_suffix(',') {
-            Some(path) => (path, ","),
-            None => (word, ""),
-        };
-        let path = match path.rsplit_once(':') {
-            Some((path, number))
-                if path.contains(['/', '\\'])
-                    && !number.is_empty()
-                    && number.bytes().all(|b| b.is_ascii_digit()) =>
-            {
-                path
-            }
-            _ => return word.to_owned(),
-        };
-        let start = path.rfind("/crates/").map_or(0, |i| i + 1);
-        format!("{}{comma}", &path[start..])
+/// Where a source location starts and ends in `text`, if it has one: an absolute path (Unix, or
+/// Windows with a drive or `\\`) up to and including its line number. The path may have spaces.
+fn location(text: &str) -> Option<(usize, usize)> {
+    let absolute = |rest: &str| {
+        let b = rest.as_bytes();
+        rest.starts_with('/')
+            || rest.starts_with("\\\\")
+            || (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && b"/\\".contains(&b[2]))
     };
-    let words: Vec<String> = line.split_whitespace().map(shorten).collect();
+    let start = (0..text.len()).find(|&i| {
+        (i == 0 || text.as_bytes()[i - 1] == b' ') && text.get(i..).is_some_and(absolute)
+    })?;
+    // The first `:digits` that ends the text or is followed by a comma or a space.
+    let end = text[start..].match_indices(':').find_map(|(i, _)| {
+        let number = start + i + 1;
+        let digits = text[number..]
+            .bytes()
+            .take_while(u8::is_ascii_digit)
+            .count();
+        let end = number + digits;
+        let ends = matches!(text.as_bytes().get(end), None | Some(b',' | b' '));
+        (digits > 0 && ends).then_some(end)
+    })?;
+    Some((start, end))
+}
+
+/// `line` with every location `/…/crates/x/src/y.rs:12` shortened to `crates/x/src/y.rs`: the
+/// directories differ between machines, and line numbers move with unrelated changes.
+fn without_locations(line: &str) -> String {
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some((start, end)) = location(rest) {
+        let path = rest[start..end].replace('\\', "/");
+        let path = path.rsplit_once(':').map_or("", |(path, _)| path);
+        let relative = path.rfind("/crates/").map_or(0, |i| i + 1);
+        out.push_str(&rest[..start]);
+        out.push_str(&path[relative..]);
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    let words: Vec<&str> = out.split_whitespace().collect();
     words.join(" ")
 }
 
-/// The findings in one run's output. `success` is whether the tool exited with 0.
+/// The numbers of lints that failed and warned, from the `Checked` line: either
+/// `[   0.037s] 235 checks: 235 pass, 44 skip`, or, with findings,
+/// `[   0.031s] 235 checks: 230 pass, 4 fail, 1 warn, 44 skip`. `None` for any other layout, no
+/// executed check, or numbers that don't add up.
+fn parse_summary(line: &str) -> Option<(usize, usize)> {
+    let (_, counts) = line.strip_prefix("Checked [")?.split_once("s] ")?;
+    let (total, counts) = counts.split_once(" checks: ")?;
+    let total: usize = total.parse().ok()?;
+    let counts: Vec<(usize, &str)> = counts
+        .split(", ")
+        .map(|part| {
+            let (number, what) = part.split_once(' ')?;
+            Some((number.parse().ok()?, what))
+        })
+        .collect::<Option<_>>()?;
+    let (passed, failed, warned) = match counts.as_slice() {
+        [(passed, "pass"), (_, "skip")] => (*passed, 0, 0),
+        [
+            (passed, "pass"),
+            (failed, "fail"),
+            (warned, "warn"),
+            (_, "skip"),
+        ] if failed + warned > 0 => (*passed, *failed, *warned),
+        _ => return None,
+    };
+    (total > 0 && total == passed + failed + warned).then_some((failed, warned))
+}
+
+/// The findings in one run's output. `exit` is the exit code, `None` if a signal ended the tool.
 fn parse_findings(
     package: &str,
-    success: bool,
+    exit: Option<i32>,
     stdout: &str,
     stderr: &str,
 ) -> Result<Vec<Finding>, String> {
-    let unexpected = |what: &str| format!("cargo-semver-checks ({package}): {what}");
-    let checking = format!("Checking {package} v");
-    if !stderr.lines().any(|l| l.trim().starts_with(&checking)) {
-        return Err(unexpected("the crate was not checked"));
-    }
-    let summary = stderr
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("Checked ["))
-        .ok_or_else(|| unexpected("no 'Checked' summary"))?;
-    // `[   0.031s] 235 checks: 230 pass, 5 fail, 0 warn, 44 skip`; without findings, `fail` and
-    // `warn` are left out.
-    let count = |what: &str| {
-        summary
-            .split([',', ':'])
-            .find_map(|part| part.trim().strip_suffix(what)?.trim().parse::<usize>().ok())
+    let unexpected =
+        |what: &str| format!("cargo-semver-checks ({package}): {what}; see its output above");
+    let lines = |prefix: &str| -> Vec<&str> {
+        let lines = stderr.lines().map(str::trim);
+        lines.filter(|l| l.starts_with(prefix)).collect()
     };
-    if count("pass").is_none() {
-        return Err(unexpected("the 'Checked' summary has no counts"));
+    match lines("Checking ").as_slice() {
+        [line] if line.starts_with(&format!("Checking {package} v")) => {}
+        _ => return Err(unexpected("it did not check exactly this crate")),
     }
-    let failed = count("fail").unwrap_or(0);
-    let triggered = failed + count("warn").unwrap_or(0);
+    let summary = match lines("Checked ").as_slice() {
+        [line] => parse_summary(line),
+        _ => None,
+    };
+    let (failed, warned) =
+        summary.ok_or_else(|| unexpected("no single 'Checked' summary that adds up"))?;
+    let expected = if failed > 0 {
+        EXIT_FAILURES
+    } else {
+        EXIT_CLEAN
+    };
+    if exit != Some(expected) {
+        return Err(unexpected(&format!(
+            "{failed} lints failed, but the exit code is {exit:?}, not {expected}"
+        )));
+    }
 
     let mut lints: Vec<&str> = Vec::new();
     let mut raw: Vec<(&str, &str)> = Vec::new();
+    let (mut failures, mut warnings) = (0, 0);
     let mut in_items = false;
     for line in stdout.lines() {
-        let heading = line
-            .strip_prefix("--- failure ")
-            .or_else(|| line.strip_prefix("--- warning "));
-        if let Some(heading) = heading {
+        let failure = line.strip_prefix("--- failure ");
+        let warning = line.strip_prefix("--- warning ");
+        failures += usize::from(failure.is_some());
+        warnings += usize::from(warning.is_some());
+        if let Some(heading) = failure.or(warning) {
             let (lint, _) = heading
                 .split_once(": ")
                 .ok_or_else(|| unexpected(&format!("unexpected heading '{line}'")))?;
@@ -156,11 +225,10 @@ fn parse_findings(
         }
     }
     let empty = lints.iter().any(|l| !raw.iter().any(|(lint, _)| lint == l));
-    if lints.len() != triggered || empty || success != (failed == 0) {
+    if (failures, warnings) != (failed, warned) || empty {
         return Err(unexpected(&format!(
-            "the summary ({triggered} lints with findings) does not match the {} listed, or the \
-             exit status",
-            lints.len()
+            "the summary has {failed} failures and {warned} warnings, but {failures} and \
+             {warnings} are listed, or one has no items"
         )));
     }
 
@@ -201,8 +269,13 @@ struct Record {
     baseline: Version,
     release: Version,
     finding: Finding,
+    /// The affected configurations of the crate, in the order of [`RUNS`].
+    configurations: Vec<String>,
     reason: Reason,
 }
+
+/// Each finding with the configurations it affects, in the order of [`RUNS`].
+type Findings = BTreeMap<Finding, Vec<String>>;
 
 fn parse_records(text: &str) -> Result<Vec<Record>, String> {
     let error = |what: &str| format!("{FILE_FINDINGS}: {what}");
@@ -233,24 +306,43 @@ fn parse_records(text: &str) -> Result<Vec<Record>, String> {
             (None, Some(why)) => Reason::Internal(why),
             _ => return Err(error("expected either 'breaking' or 'internal'")),
         };
-        if !matches!(item, Json::Object(members) if members.len() == 6) {
+        if !matches!(item, Json::Object(members) if members.len() == 7) {
             return Err(error(
-                "expected exactly baseline, release, crate, lint, item, and breaking or internal",
+                "expected exactly baseline, release, crate, configurations, lint, item, and \
+                 breaking or internal",
+            ));
+        }
+        let package = required("crate")?;
+        let configurations: Vec<String> = item
+            .get("configurations")
+            .and_then(Json::as_array)
+            .and_then(|names| {
+                names
+                    .iter()
+                    .map(|n| n.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .ok_or_else(|| error("'configurations' is not a list of names"))?;
+        let mut known = RUNS.iter().filter(|r| r.package == package);
+        // In order: `all` advances `known` past each match, so no name can repeat either.
+        let valid = |name: &String| known.any(|r| r.configuration == name);
+        if configurations.is_empty() || !configurations.iter().all(valid) {
+            return Err(error(
+                "'crate' and 'configurations' must name checked ones, each once and in the order \
+                 of docs/RELEASING.md",
             ));
         }
         let record = Record {
             baseline: version("baseline")?,
             release: version("release")?,
             finding: Finding {
-                package: required("crate")?,
+                package,
                 lint: required("lint")?,
                 item: required("item")?,
             },
+            configurations,
             reason,
         };
-        if !RUNS.iter().any(|(p, _)| *p == record.finding.package) {
-            return Err(error("the crate is not checked"));
-        }
         if matches!(record.reason, Reason::Internal(_)) && record.finding.package != "afterq-core" {
             return Err(error(
                 "only an afterq-core finding can be internal: what afterq exports is public",
@@ -267,7 +359,7 @@ fn parse_records(text: &str) -> Result<Vec<Record>, String> {
     Ok(records)
 }
 
-/// Problems with a record for the current baseline, whether or not it matches a finding.
+/// Problems with a record for the current baseline that matches a finding.
 /// `breaking` holds the **Breaking** entries of the CHANGELOG section for the coming release.
 fn check_record(record: &Record, baseline: &Baseline, breaking: &[String]) -> Option<String> {
     let release = record.release;
@@ -295,10 +387,12 @@ fn check_record(record: &Record, baseline: &Baseline, breaking: &[String]) -> Op
             }
             let words: Vec<&str> = entry.split_whitespace().collect();
             let entry = words.join(" ");
-            (!breaking.iter().any(|b| b.contains(&entry))).then(|| {
+            // One entry may explain many findings, but a record must say which entry.
+            let matches = breaking.iter().filter(|b| b.contains(&entry)).count();
+            (matches != 1).then(|| {
                 format!(
-                    "names a CHANGELOG entry that is not there: no `**Breaking:**` bullet in \
-                     [{}] contains '{entry}'",
+                    "must quote exactly one CHANGELOG entry, but {matches} `**Breaking:**` bullets \
+                     in [{}] contain '{entry}'",
                     baseline
                         .releasing
                         .map_or("Unreleased".to_owned(), |v| v.to_string())
@@ -318,9 +412,9 @@ fn check_record(record: &Record, baseline: &Baseline, breaking: &[String]) -> Op
 }
 
 /// Problems with the findings and the list: a finding without a record, a record for this
-/// baseline without a finding, or an invalid one. Records for other baselines have no effect.
+/// baseline without a finding or with other configurations, or an invalid one. Records for other baselines have no effect.
 fn judge(
-    findings: &[Finding],
+    findings: &Findings,
     records: &[Record],
     baseline: &Baseline,
     breaking: &[String],
@@ -330,11 +424,14 @@ fn judge(
         .iter()
         .filter(|r| r.baseline == baseline.release)
         .collect();
-    for finding in findings {
+    for (finding, configurations) in findings {
         if !active.iter().any(|r| r.finding == *finding) {
             problems.push(format!(
-                "not listed: {} {}: {}",
-                finding.package, finding.lint, finding.item
+                "not listed: {} ({}) {}: {}",
+                finding.package,
+                configurations.join(", "),
+                finding.lint,
+                finding.item
             ));
         }
     }
@@ -344,10 +441,14 @@ fn judge(
             lint,
             item,
         } = &record.finding;
-        let what = if findings.contains(&record.finding) {
-            check_record(record, baseline, breaking)
-        } else {
-            Some("is stale: it matches no finding; remove it".to_owned())
+        let what = match findings.get(&record.finding) {
+            None => Some("is stale: it matches no finding; remove it".to_owned()),
+            Some(found) if *found != record.configurations => Some(format!(
+                "is for the configurations {}, but the finding affects {}; review it again",
+                record.configurations.join(", "),
+                found.join(", ")
+            )),
+            Some(_) => check_record(record, baseline, breaking),
         };
         if let Some(what) = what {
             problems.push(format!(
@@ -359,17 +460,18 @@ fn judge(
 }
 
 /// The record to add for `finding`, for the output. A person fills in the last two fields.
-fn suggested_record(finding: &Finding, baseline: &Baseline) -> String {
-    let quote = |text: &str| format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""));
+fn suggested_record(finding: &Finding, configurations: &[String], baseline: &Baseline) -> String {
+    let configurations: Vec<String> = configurations.iter().map(|c| quote(c)).collect();
     let release = baseline
         .releasing
         .map_or("X.Y.Z".to_owned(), |v| v.to_string());
     format!(
         "    {{\n      \"baseline\": \"{}\",\n      \"release\": \"{release}\",\n      \
-         \"crate\": {},\n      \"lint\": {},\n      \"item\": {},\n      \
+         \"crate\": {},\n      \"configurations\": [{}],\n      \"lint\": {},\n      \"item\": {},\n      \
          \"breaking\": \"part of its **Breaking:** entry in CHANGELOG.md\"\n    }}",
         baseline.release,
         quote(&finding.package),
+        configurations.join(", "),
         quote(&finding.lint),
         quote(&finding.item)
     )
@@ -393,20 +495,22 @@ pub fn installed() -> bool {
 /// One run against `commit`, in a target directory of its own so that the runs can overlap.
 /// Returns what to print, and the findings.
 fn check_crate(
-    index: usize,
-    package: &str,
-    args: &[&str],
+    Run {
+        package,
+        configuration,
+        features,
+    }: &Run,
     commit: &str,
 ) -> (String, Result<Vec<Finding>, String>) {
     let output = Command::new("cargo")
         .current_dir(root())
         .args(["semver-checks", "--color", "never"])
         .args(["--release-type", "patch", "--baseline-rev", commit])
-        .args(["--package", package])
-        .args(args)
+        .args(["--package", package, "--default-features"])
+        .args(*features)
         .env(
             "CARGO_TARGET_DIR",
-            root().join(format!("target/api/{index}")),
+            root().join(format!("target/api/{package}-{configuration}")),
         )
         .output();
     match output {
@@ -414,7 +518,7 @@ fn check_crate(
         Ok(output) => {
             let stdout = String::from_utf8_lossy(&output.stdout);
             let stderr = String::from_utf8_lossy(&output.stderr);
-            let findings = parse_findings(package, output.status.success(), &stdout, &stderr);
+            let findings = parse_findings(package, output.status.code(), &stdout, &stderr);
             (format!("{stderr}{stdout}"), findings)
         }
     }
@@ -422,7 +526,9 @@ fn check_crate(
 
 /// A lint setting in a manifest would hide findings from the check, past the committed list.
 fn check_no_overrides(root: &Path) -> Result<(), String> {
-    let packages = RUNS.iter().map(|(p, _)| format!("crates/{p}/Cargo.toml"));
+    let packages = RUNS
+        .iter()
+        .map(|run| format!("crates/{}/Cargo.toml", run.package));
     for file in packages.chain(["Cargo.toml".to_owned()]) {
         if read(&root.join(&file))?.contains("cargo-semver-checks") {
             return Err(format!(
@@ -443,57 +549,45 @@ pub fn check() -> Result<(), String> {
     }
     let root = root();
     check_no_overrides(&root)?;
-    let version = workspace_version(&read(&root.join("Cargo.toml"))?)?;
-    let changelog_text = read(&root.join(FILE_CHANGELOG))?;
-    let changelog = Changelog::parse(&changelog_text)?;
-    let commit = |revision: &str| git(&["rev-parse", "--verify", "--quiet", revision]);
-    let head = commit("HEAD^{commit}").ok_or("no git commit to check")?;
-    let tag = commit(&version.tag_commit()).map(|tag| tag == head);
-    let baseline = baseline(version, &changelog.versions(), tag)?;
+    let history = history::load()?;
+    let baseline = baseline(&history)?;
     let release = baseline.release;
-    let baseline_commit = commit(&release.tag_commit()).ok_or(format!(
-        "the tag v{release} is missing: run `git fetch --tags`"
-    ))?;
+    let baseline_commit = git(&["rev-parse", "--verify", "--quiet", &release.tag_commit()])
+        .ok_or(format!("the tag v{release} is not a commit"))?;
     match baseline.releasing {
         None => println!("baseline: v{release}, the last release"),
-        Some(version) => println!(
-            "baseline: v{release}, the release before {version}, because {} (if {version} is \
-             released, run `git fetch --tags`)",
-            if tag.is_some() {
-                format!("this commit is v{version}")
-            } else {
-                format!("there is no tag v{version}")
-            }
-        ),
+        Some(version) => println!("baseline: v{release}, the release before {version}"),
     }
     let records = parse_records(&read(&root.join(FILE_FINDINGS))?)?;
 
     let results = std::thread::scope(|scope| {
         let threads: Vec<_> = RUNS
             .iter()
-            .enumerate()
-            .map(|(i, (package, args))| {
-                let commit = &baseline_commit;
-                scope.spawn(move || check_crate(i, package, args, commit))
-            })
+            .map(|run| scope.spawn(|| check_crate(run, &baseline_commit)))
             .collect();
         let join = |t: std::thread::ScopedJoinHandle<'_, _>| t.join().expect("a run panicked");
         threads.into_iter().map(join).collect::<Vec<_>>()
     });
-    // The same finding in both `afterq` runs is one finding.
-    let mut findings: BTreeMap<Finding, ()> = BTreeMap::new();
+    // The same finding in two configurations is one finding, with both.
+    let mut findings = Findings::new();
     let mut errors = Vec::new();
-    for ((package, args), (output, result)) in RUNS.iter().zip(results) {
-        println!("\n--> {package} {}\n{output}", args.join(" "));
+    for (run, (output, result)) in RUNS.iter().zip(results) {
+        println!("\n--> {} ({})\n{output}", run.package, run.configuration);
         match result {
-            Ok(found) => findings.extend(found.into_iter().map(|f| (f, ()))),
+            Ok(found) => {
+                for finding in found {
+                    let configurations = findings.entry(finding).or_default();
+                    configurations.push(run.configuration.to_owned());
+                }
+            }
             Err(e) => errors.push(e),
         }
     }
     if !errors.is_empty() {
         return Err(errors.join("\n"));
     }
-    let findings: Vec<Finding> = findings.into_keys().collect();
+    let changelog_text = read(&root.join(FILE_CHANGELOG))?;
+    let changelog = Changelog::parse(&changelog_text)?;
     let breaking = changelog.breaking_entries(baseline.releasing);
     let problems = judge(&findings, &records, &baseline, &breaking);
     if problems.is_empty() {
@@ -505,12 +599,12 @@ pub fn check() -> Result<(), String> {
     }
     let unlisted: Vec<String> = findings
         .iter()
-        .filter(|f| {
+        .filter(|(f, _)| {
             !records
                 .iter()
                 .any(|r| r.baseline == release && r.finding == **f)
         })
-        .map(|f| suggested_record(f, &baseline))
+        .map(|(f, configurations)| suggested_record(f, configurations, &baseline))
         .collect();
     if !unlisted.is_empty() {
         println!(

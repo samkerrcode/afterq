@@ -61,7 +61,7 @@ cargo deny check                              # advisories, licenses, sources (d
 |---|---|
 | `cargo xtask kat [--verbose]` | KAT and negative-test report from `tests/vectors/manifest.json`; exit 1 on failure |
 | `cargo xtask vectors [--check]` | Regenerates the `PQE1` golden vectors (`tests/vectors/pqe1/`), the hexdump block in `docs/SPEC.md` and the manifest; `--check` fails if they are out of date (`cargo test` checks too) |
-| `cargo xtask artifacts [--tags]` | Checks every released entry of the golden vectors against `compat/released-artifacts.txt`, independently of the generator (`cargo test` does too); `--tags`, as in CI, also checks that file against the release tags (`git fetch --tags` first). Never edit that file: `release prepare` adds to it |
+| `cargo xtask artifacts [--tags]` | Checks every released entry of the golden vectors against `compat/released-artifacts.txt`, independently of the generator (`cargo test` does too); `--tags`, as in CI, also checks that file against the release tags (`git fetch --tags` first; needs a full clone). Never edit that file: `release prepare` adds to it |
 | `cargo xtask api` | Compares the public API with the last release and fails on every finding not listed in `compat/api-findings.json`; prints the record to add. Needs `cargo install cargo-semver-checks --version 0.52.0 --locked` and the release tags. Rules: docs/RELEASING.md › Compatibility checks in CI |
 | `cargo xtask fuzz [--seconds N] [--seed S]` | Std-only mutation fuzzer on the header parser and `open` (default 60 s); findings go to `target/fuzz-findings/` |
 | `cargo xtask examples` | Runs every example in release mode, then the shell demos in `demos/` with the release CLI (skipped without bash) |

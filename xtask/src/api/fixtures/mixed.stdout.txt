@@ -1,0 +1,37 @@
+
+--- failure enum_no_repr_variant_discriminant_changed: enum variant had its discriminant change value ---
+
+Description:
+The enum's variant had its discriminant value change. This breaks downstream code that used its value via a numeric cast like `as isize`.
+        ref: https://doc.rust-lang.org/reference/items/enumerations.html#assigning-discriminant-values
+       impl: https://github.com/obi1kenobi/cargo-semver-checks/tree/v0.52.0/src/lints/enum_no_repr_variant_discriminant_changed.ron
+
+Failed in:
+  variant Status::Deprecated 2 -> 3 in /work/my checkout/crates/afterq-core/src/registry.rs:78
+  variant Status::Forbidden 3 -> 2 in /work/my checkout/crates/afterq-core/src/registry.rs:76
+  variant Status::Deprecated 2 -> 3 in /work/my checkout/crates/afterq-core/src/registry.rs:78
+  variant Status::Forbidden 3 -> 2 in /work/my checkout/crates/afterq-core/src/registry.rs:76
+
+--- failure enum_variant_added: enum variant added on exhaustive enum ---
+
+Description:
+A publicly-visible enum without #[non_exhaustive] has a new variant.
+        ref: https://doc.rust-lang.org/cargo/reference/semver.html#enum-variant-new
+       impl: https://github.com/obi1kenobi/cargo-semver-checks/tree/v0.52.0/src/lints/enum_variant_added.ron
+
+Failed in:
+  variant Status:Retired in /work/my checkout/crates/afterq-core/src/registry.rs:80
+  variant Status:Retired in /work/my checkout/crates/afterq-core/src/registry.rs:80
+
+--- warning partial_ord_enum_variants_reordered: enum variants reordered in #[derive(PartialOrd)] enum ---
+
+Description:
+A public enum that derives PartialOrd had its variants reordered. #[derive(PartialOrd)] uses the enum variant order to set the enum's ordering behavior, so this change may break downstream code that relies on the previous order.
+        ref: https://doc.rust-lang.org/std/cmp/trait.PartialOrd.html#derivable
+       impl: https://github.com/obi1kenobi/cargo-semver-checks/tree/v0.52.0/src/lints/partial_ord_enum_variants_reordered.ron
+
+Failed in:
+  Status::Deprecated moved from position 3 to 4, in /work/my checkout/crates/afterq-core/src/registry.rs:78
+  Status::Forbidden moved from position 4 to 3, in /work/my checkout/crates/afterq-core/src/registry.rs:76
+  Status::Deprecated moved from position 3 to 4, in /work/my checkout/crates/afterq-core/src/registry.rs:78
+  Status::Forbidden moved from position 4 to 3, in /work/my checkout/crates/afterq-core/src/registry.rs:76

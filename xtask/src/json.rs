@@ -50,6 +50,20 @@ impl Json {
     }
 }
 
+/// `text` as a JSON string, with quotes.
+pub fn quote(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' | '\\' => out.extend(['\\', c]),
+            c if c < ' ' => out.push_str(&format!("\\u{:04x}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 /// A member of a top-level object: its name, its value and, for an array, the byte range of
 /// each item in the source text.
 pub struct Member {
@@ -291,7 +305,7 @@ impl Parser<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Json, members};
+    use super::{Json, members, quote};
 
     #[test]
     fn parses_cargo_metadata_shapes() {
@@ -319,6 +333,13 @@ mod tests {
         assert!(members[1].items.is_empty());
         for bad in ["", "[]", "{\"a\": [1,]}", "{} {}", "{\"a\"}"] {
             assert!(super::members(bad).is_err(), "accepted {bad:?}");
+        }
+    }
+
+    #[test]
+    fn quoted_strings_read_back() {
+        for text in ["", "a b", "C:\\x \"y\"", "tab\t line\n bell\u{7}", "é😀"] {
+            assert_eq!(Json::parse(&quote(text)), Ok(Json::String(text.into())));
         }
     }
 

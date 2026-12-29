@@ -109,6 +109,13 @@ baseline, [`compat/released-artifacts.txt`](../compat/released-artifacts.txt).
   check knows whether it holds entries.
 - The first baseline is 0.1.0. The file is the same in 0.1.1.
 
+**What was released** comes from the release tags, for both checks. CHANGELOG.md is part of the
+change being checked, so a section that went missing from it would otherwise move the comparison
+to an older release. It must have a section for every tag up to the workspace version, and for
+every tag that the checked commit contains. Any other tag belongs to another line (`main`'s next
+minor seen from a hotfix branch, or a hotfix that is not back on `main` yet) and is not required.
+Every section except the newest must have a tag.
+
 **Public API** (`cargo xtask api`). `cargo-semver-checks`, at a pinned version and in CI only,
 runs three times:
 
@@ -130,18 +137,24 @@ A trial of 0.52.0 on this repository (2026-12-28) showed why each part is needed
 
 **Every finding fails until it is listed.** A committed list,
 [`compat/api-findings.json`](../compat/api-findings.json), holds two kinds of record, each for
-one exact finding: the baseline release, the release it is for, the crate, the item and the lint.
-The check prints the record to add for each finding that has none.
+one exact finding: the baseline release, the release it is for, the crate, the configurations it
+affects (`default`, `std`), the item and the lint. If the finding later affects other
+configurations, for example because a function that became `std`-only is then removed, the record
+no longer matches and the change is reviewed again. The check prints the record to add for each
+finding that has none.
 
 - An **accepted break** (`breaking`) also names its **Breaking** entry in the CHANGELOG, by
-  quoting part of it. The entry must exist, and the release must be one that may break callers.
+  quoting part of it. The quote must match exactly one entry, though one entry may explain many
+  findings, and the release must be one that may break callers.
 - An **internal change** (`internal`) is a finding in `afterq-core` on something `afterq` does
   not export ([DESIGN.md › Public API surface](DESIGN.md#public-api-surface)), with the reason.
   A person makes that call; the check does not guess. It is refused for releases up to 0.2.0,
   where every `afterq-core` item still counts as public (see above).
 
-The findings include some that break no build, such as a new `#[deprecated]` or `#[must_use]`.
-They need a record too, so they wait for a release that may break callers.
+The findings include a new `#[deprecated]` or `#[must_use]`. Cargo's semver rules don't call these
+breaking, but the new warnings fail the build of a caller who denies warnings. It is AfterQ's own,
+deliberately conservative policy that they need a record too, and so wait for a release that may
+break callers.
 
 A record for the current baseline that matches no finding fails as stale. Records for older
 baselines have no effect, so nothing has to be cleared at release time.
@@ -151,10 +164,11 @@ baselines have no effect, so nothing has to be cleared at release time.
 | Situation | Baseline |
 |---|---|
 | Tag `vV` exists and is not the commit being checked: a normal PR, `main`, or work on a hotfix branch | `vV` |
-| `vV` does not exist yet, or is the commit being checked: a release PR, or the tag run | The release before `V` in CHANGELOG.md |
+| `vV` does not exist yet, or is the commit being checked: a release PR, or the tag run | The release before `V` |
 
-A release is thus never compared with itself. The CI checkout is shallow, so the job fetches the
-tags it needs, and fails if one is missing.
+A release is thus never compared with itself. The CI job checks out the full history with every
+tag, so a tag it doesn't find does not exist. CHANGELOG.md is an input to both checks, so a pull
+request that changes only that file runs CI in full, unlike other documentation.
 
 ## How a release runs
 
@@ -385,6 +399,12 @@ wait and `main` holds changes that aren't ready to release (or that need a minor
    - `compat/released-artifacts.txt` has the hotfix's records, if it added any;
    - `CHANGELOG.md` has the `[X.Y.Z+1]` section and its link under `main`'s `[Unreleased]`,
      whose notes stay, minus the fix's own note if the fix also landed on `main`.
+
+   The hotfix is now the baseline of the [public API check](#compatibility-checks-in-ci), so the
+   records in `compat/api-findings.json` for the release before it no longer accept anything.
+   Run `cargo xtask api`, review each finding against X.Y.Z+1, and add a record for each one that
+   still applies. Leave the old records as they are. Until the hotfix is back on `main`, CI
+   fails the release PR for `main`'s next release.
 
    Then `cargo test -p xtask` passes, and `cargo --locked xtask release prepare <next>
    --dry-run` accepts the next version.

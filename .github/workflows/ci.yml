@@ -48,9 +48,10 @@ env:
 
 jobs:
   # Sets `docs_only` to `true` only on positive proof that every changed file is Markdown
-  # other than docs/SPEC.md (no test reads any other Markdown file; SPEC.md holds the
-  # generated hexdump that `cargo test` checks). CHANGELOG.md and README.md are read only by
-  # the release preflight, which runs on a release PR whether or not it is docs-only.
+  # that no check reads. Two files are not: docs/SPEC.md holds the generated hexdump that
+  # `cargo test` checks, and CHANGELOG.md gives the `compat` job the releases and the accepted
+  # breaks. README.md is read only by the release preflight, which runs on a release PR
+  # whether or not it is docs-only.
   # Anything else, or anything it can't determine, gives `false` and every check runs:
   #   pull_request         the PR's merge commit against its first parent (the base branch),
   #                        which is exactly what merging would change
@@ -89,7 +90,7 @@ jobs:
             while IFS= read -r -d '' file; do
               any=true
               case "$file" in
-                docs/SPEC.md) echo false; return ;;
+                docs/SPEC.md | CHANGELOG.md) echo false; return ;;
                 *.md) ;;
                 *) echo false; return ;;
               esac
@@ -274,8 +275,8 @@ jobs:
           command: check
 
   # What a release shipped stays as it was (docs/RELEASING.md › Compatibility checks in CI).
-  # Both checks need the release tags, which the shallow checkout lacks. The fetch gets all of
-  # them or fails, so a tag that is missing afterwards does not exist.
+  # Both checks need the history and every tag: `fetch-depth: 0` gets them all or fails, so a
+  # tag that is missing afterwards does not exist.
   compat:
     name: released artifacts and public API
     needs: changes
@@ -285,15 +286,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - name: Fetch the release tags
-        run: git fetch --no-tags --depth=1 origin '+refs/tags/v*:refs/tags/v*'
       - name: Install the pinned toolchain
         run: rustup toolchain install
       - run: cargo --locked xtask artifacts --tags
-      # The steps after a failed artifact check still run, to report both.
-      - name: Install cargo-semver-checks
+      # The steps after a failed artifact check still run, to report both. Building the tool
+      # takes over 3 minutes, so the binary is cached; `xtask api` checks its version.
+      - name: Cache cargo-semver-checks
+        id: semver-checks
         if: ${{ !cancelled() }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-semver-checks
+          key: cargo-semver-checks-${{ env.SEMVER_CHECKS }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
+      - name: Install cargo-semver-checks
+        if: ${{ !cancelled() && steps.semver-checks.outputs.cache-hit != 'true' }}
         run: cargo install cargo-semver-checks --version "$SEMVER_CHECKS" --locked
       - run: cargo --locked xtask api
         if: ${{ !cancelled() }}

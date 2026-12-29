@@ -80,6 +80,15 @@ fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
 mod tests {
     use super::hex_digest;
 
+    /// One million times `a`: many blocks (NIST, FIPS 180-2 appendix B.3).
+    #[test]
+    fn nist_long_message() {
+        assert_eq!(
+            hex_digest(&vec![b'a'; 1_000_000]),
+            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+        );
+    }
+
     /// The NIST CAVP short messages (0 to 64 bytes) that the known-answer tests use.
     #[test]
     fn nist_cavp_short_messages() {
