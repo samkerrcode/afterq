@@ -202,7 +202,7 @@ fn demo(dir: &Path, len: u64) -> Result<(), String> {
     // Open: file -> verified output file.
     let start = Instant::now();
     let input = BufReader::new(File::open(&sealed).map_err(|e| e.to_string())?);
-    let n = open_to_path(
+    let outcome = open_to_path(
         &key,
         context,
         &OpenPolicy::default(),
@@ -212,6 +212,7 @@ fn demo(dir: &Path, len: u64) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
     let open_time = start.elapsed();
+    let n = outcome.bytes_written;
     println!(
         "opened   {n} bytes in {:.1} s ({}), verified before the rename",
         open_time.as_secs_f64(),
