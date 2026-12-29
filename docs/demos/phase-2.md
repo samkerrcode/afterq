@@ -117,7 +117,7 @@ The 4 GiB run, on the machine in [docs/benchmarks.md](../benchmarks.md):
 AfterQ Phase 2 demo: archive stream, 4096 MiB (experimental, unaudited)
 
 sealed   4294967296 bytes -> 4296017144 bytes in 11.5 s (355 MiB/s)
-opened   4294967296 bytes in 12.4 s (330 MiB/s), verified before the rename
+opened   4294967296 bytes in 12.4 s (330 MiB/s), verified before publication
 
   [ok] the restored file is byte-for-byte the original
   [ok] a truncated archive fails (Error::Crypto) and leaves no file

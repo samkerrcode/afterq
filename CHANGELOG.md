@@ -36,9 +36,9 @@ Everything here is **experimental and unaudited**.
   `io::open_to_path` returns `io::OpenFileOutcome` instead of the number of bytes. Both now
   report a hidden name (`.NAME.afterq-…`) that the finished file may have kept because it could
   not be removed; before, the library ignored that. For the old byte count, use
-  `.bytes_written`. Code that ignored the result still compiles, but should look at `leftover`
-  (`.publication.leftover` after `open_to_path`): while that name exists, deleting only the
-  destination leaves the contents on disk.
+  `.bytes_written`. Code that ignores the result still compiles, but gets a compiler warning
+  (`#[must_use]`): look at `leftover` (`.publication.leftover` after `open_to_path`), because
+  while that name exists, deleting only the destination leaves the contents on disk.
   ([#68](https://github.com/samkerrcode/afterq/issues/68))
 - `afterq open -o` names the output file in the message for any I/O error, also one from
   reading the input: `open into OUT: …`. (#68)

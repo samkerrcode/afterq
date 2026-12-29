@@ -562,6 +562,7 @@ fn hidden_kind(prefix: &OsStr, name: &OsStr) -> Option<bool> {
 /// # Ok(())
 /// # }
 /// ```
+#[must_use = "check `leftover`: the published file may have kept a hidden name"]
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PublishOutcome {
@@ -570,18 +571,18 @@ pub struct PublishOutcome {
     /// or was renamed to the destination.
     ///
     /// The published file is complete either way. But the hidden name is a second name for
-    /// it, so deleting only the destination would leave the contents on disk. Tell the user,
-    /// or try to remove it again.
+    /// it, so deleting only the destination would leave the contents on disk. Tell the user.
     ///
     /// The name *may* remain. This reports the failed removal, not a later look at the
     /// directory, and nothing says that the name still belongs to the same file by the time
-    /// it is used. It is not an abandoned staged file, which may hold plaintext that was
+    /// it is used: check that before removing it. It is not an abandoned staged file, which may hold plaintext that was
     /// never verified; [`leftover_files`] looks for those, and lists this name too, because
     /// the two look alike.
     pub leftover: Option<PathBuf>,
 }
 
 /// What [`open_to_path`] did. Fields may be added in a patch release.
+#[must_use = "check `publication.leftover`: the decrypted file may have kept a hidden name"]
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct OpenFileOutcome {
@@ -1506,7 +1507,8 @@ mod tests {
         // Published: the destination, and only it.
         let mut staged = StagedFile::new(&dest, Access::Default).unwrap();
         staged.write_all(b"one").unwrap();
-        staged.publish(Overwrite::Never).unwrap();
+        let outcome = staged.publish(Overwrite::Never).unwrap();
+        assert_eq!(outcome.leftover, None);
         assert_eq!(fs::read(&dest).unwrap(), b"one");
         assert_eq!(dir.names(), ["f"]);
         // Never: refused, the existing file unchanged, the staged file removed.
@@ -1519,7 +1521,8 @@ mod tests {
         // Allow: replaced.
         let mut staged = StagedFile::new(&dest, Access::Default).unwrap();
         staged.write_all(b"three").unwrap();
-        staged.publish(Overwrite::Allow).unwrap();
+        let outcome = staged.publish(Overwrite::Allow).unwrap();
+        assert_eq!(outcome.leftover, None);
         assert_eq!(fs::read(&dest).unwrap(), b"three");
         assert_eq!(dir.names(), ["f"]);
     }
@@ -1644,7 +1647,8 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read(&dest).unwrap(), b"old");
         fs::remove_file(&dest).unwrap();
-        publish(&temp, &dest, Overwrite::Never, no_links).unwrap();
+        let outcome = publish(&temp, &dest, Overwrite::Never, no_links).unwrap();
+        assert_eq!(outcome.leftover, None);
         assert_eq!(fs::read(&dest).unwrap(), b"new");
         assert!(!temp.exists());
         // A rename that fails after the reservation takes the reservation away again.

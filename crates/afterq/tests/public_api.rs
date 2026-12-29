@@ -121,7 +121,14 @@ fn streams_and_keys_can_cross_threads() {
     // The bound that `Opener` relies on.
     send::<&dyn Keys>();
     #[cfg(feature = "std")]
-    send::<afterq::io::OpenReader<'_, std::io::Empty>>();
+    open_reader_is_send::<std::io::Empty>();
+}
+
+/// For every `Send` reader, `Sync` or not: the body must compile for any such `R`.
+#[cfg(feature = "std")]
+fn open_reader_is_send<R: std::io::Read + Send>() {
+    fn send<T: Send>() {}
+    send::<afterq::io::OpenReader<'_, R>>();
 }
 
 /// Issue #68: publishing a file reports a hidden name that may remain.
