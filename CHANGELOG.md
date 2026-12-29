@@ -88,7 +88,7 @@ Everything here is **experimental and unaudited**.
   or without `--force`: a directory, a named pipe, a socket, a device, or a link to one of
   these. Before, `--force` replaced all but a directory with a regular file, including a link
   to a directory, with exit status 0. A directory was refused only after all the work. To write
-  into a pipe or a device, leave out `-o` and redirect standard output. A link to a regular
+  into a pipe, leave out `-o` and redirect standard output. A link to a regular
   file or to nothing is still replaced. ([#74](https://github.com/samkerrcode/afterq/issues/74))
 - **`afterq seal --force` and `open --force` refuse to replace their input, a key file they were
   given, or another file they recognize as an AfterQ secret key.** Before, `open` could replace

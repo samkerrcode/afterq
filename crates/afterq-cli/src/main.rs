@@ -607,7 +607,8 @@ fn refuse_not_a_file(dest: &Path, stdout: bool) -> Result<(), String> {
     ))
 }
 
-/// What a file that is not a regular one is, and whether output can be redirected into it.
+/// What a file that is not a regular one is, and whether to suggest redirecting output into it.
+/// Not for a device: it may be a disk, which that would overwrite.
 fn describe_file_type(t: fs::FileType) -> (&'static str, bool) {
     #[cfg(unix)]
     {
@@ -616,7 +617,7 @@ fn describe_file_type(t: fs::FileType) -> (&'static str, bool) {
             return ("a named pipe", true);
         }
         if t.is_char_device() || t.is_block_device() {
-            return ("a device", true);
+            return ("a device", false);
         }
         if t.is_socket() {
             return ("a socket", false);

@@ -846,9 +846,32 @@ fn force_still_replaces_an_unrelated_file() {
     }
 }
 
+/// Runs a command that must not wait for anything, and fails if it does: opening a named pipe
+/// would block for ever.
+fn afterq_in_time(dir: &Path, args: &[&str]) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_afterq"))
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() > Duration::from_secs(30) {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("afterq {args:?} did not return within 30 seconds");
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    child.wait_with_output().unwrap()
+}
+
 /// Runs `seal`, `open` and `keygen` (for FILE and for FILE.pub) onto `name.pub`, with and
-/// without `--force`. Each must fail with `message`, leave the
-/// directory as it was, and not suggest `--force`.
+/// without `--force`. Each must fail with `message`, leave the directory as it was, and not
+/// suggest `--force`.
 fn refused_as_output(d: &Dir, name: &str, message: &str) {
     let dir = &d.0;
     let file = format!("{name}.pub");
@@ -861,9 +884,11 @@ fn refused_as_output(d: &Dir, name: &str, message: &str) {
             [&["keygen", "-o", &file], force].concat(),
             [&["keygen", "-o", name], force].concat(),
         ] {
-            fails(dir, &args, 1, &message);
-            let out = afterq(dir, &args, None);
-            assert!(!String::from_utf8_lossy(&out.stderr).contains("--force"));
+            let out = afterq_in_time(dir, &args);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(1), "afterq {args:?}: {stderr}");
+            assert!(stderr.contains(&message), "afterq {args:?}: {stderr}");
+            assert!(!stderr.contains("--force"), "afterq {args:?}: {stderr}");
             assert_eq!(d.names(), names, "afterq {args:?}");
         }
     }
@@ -906,7 +931,9 @@ fn only_a_regular_file_is_ever_replaced() {
     for (link, target) in [
         ("to-dir.pub", "dir"),
         ("to-fifo.pub", "fifo.pub"),
+        ("to-socket.pub", "socket.pub"),
         ("to-device.pub", "/dev/null"),
+        ("loop.pub", "loop.pub"),
     ] {
         symlink(target, d.path(link)).unwrap();
     }
@@ -917,29 +944,61 @@ fn only_a_regular_file_is_ever_replaced() {
     assert!(socket.file_type().is_socket());
     refused_as_output(&d, "to-dir", "a link to a directory, ");
     refused_as_output(&d, "to-fifo", "a link to a named pipe, ");
+    refused_as_output(&d, "to-socket", "a link to a socket, ");
     refused_as_output(&d, "to-device", "a link to a device, ");
+    // What it leads to cannot be found out. `seal` and `open` fail before this check, when they
+    // compare it with a key file (`seal_refuses_an_output_it_cannot_compare_with_the_input`).
+    for file in ["loop.pub", "loop"] {
+        let message = "could not check whether loop.pub is a regular file";
+        fails(dir, &["keygen", "--force", "-o", file], 1, message);
+    }
     let fifo = fs::symlink_metadata(d.path("fifo.pub")).unwrap();
     assert!(fifo.file_type().is_fifo());
-    for link in ["to-dir.pub", "to-fifo.pub", "to-device.pub"] {
+    for link in [
+        "to-dir.pub",
+        "to-fifo.pub",
+        "to-socket.pub",
+        "to-device.pub",
+        "loop.pub",
+    ] {
         assert!(d.path(link).is_symlink(), "{link}");
     }
-    // The way to write into a pipe or a device, where the command has one.
-    let open = ["open", "-k", "k.key", "--force", "-o", "fifo.pub", "m.pqe"];
-    fails(dir, &open, 1, "redirect standard output");
-    let keygen = afterq(dir, &["keygen", "--force", "-o", "fifo.pub"], None);
-    assert!(!String::from_utf8_lossy(&keygen.stderr).contains("standard output"));
+    // Redirecting is suggested only for a pipe, and only where the command can do it. A device
+    // may be a disk.
+    let open = |output| ["open", "-k", "k.key", "--force", "-o", output, "m.pqe"];
+    let keygen = ["keygen", "--force", "-o", "fifo.pub"];
+    fails(dir, &open("fifo.pub"), 1, "redirect standard output");
+    fails(dir, &open("to-device.pub"), 1, "choose another output");
+    fails(dir, &keygen, 1, "choose another output");
 
-    // Links to a file, and to nothing, are replaced as before; what they led to is not.
+    // Links to a file, and to nothing, are replaced as before, but only with --force; what they
+    // led to is not.
     fs::write(d.path("target"), b"kept").unwrap();
+    let seal = [&SEAL[..], &["--force", "-o", "out", "msg"]].concat();
     for target in ["target", "missing"] {
-        symlink(target, d.path("out")).unwrap();
-        ok(
-            dir,
-            &["open", "-k", "k.key", "--force", "-o", "out", "m.pqe"],
-        );
-        assert!(!d.path("out").is_symlink());
-        assert_eq!(fs::read(d.path("out")).unwrap(), b"hello");
-        fs::remove_file(d.path("out")).unwrap();
+        for args in [
+            &seal[..],
+            &open("out"),
+            &["keygen", "--force", "-o", "out"],
+            &["keygen", "--force", "-o", "o"],
+        ] {
+            // `keygen -o o` writes this one as its public key.
+            let link = if args.ends_with(&["o"]) {
+                "o.pub"
+            } else {
+                "out"
+            };
+            symlink(target, d.path(link)).unwrap();
+            let unforced: Vec<&str> = args.iter().copied().filter(|a| *a != "--force").collect();
+            fails(dir, &unforced, 1, "pass --force");
+            assert!(d.path(link).is_symlink(), "afterq {unforced:?}");
+            ok(dir, args);
+            let written = fs::symlink_metadata(d.path(link)).unwrap();
+            assert!(written.is_file(), "afterq {args:?}");
+            for file in ["out", "out.pub", "o", "o.pub"] {
+                let _ = fs::remove_file(d.path(file));
+            }
+        }
     }
     assert_eq!(fs::read(d.path("target")).unwrap(), b"kept");
     assert!(!d.path("missing").exists());
