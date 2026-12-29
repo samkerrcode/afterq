@@ -13,6 +13,11 @@ Everything here is **experimental and unaudited**.
   to `FILE` or `FILE.pub`, without running a command that writes there. It goes by file names
   only, and opens, changes and deletes nothing.
   ([#28](https://github.com/samkerrcode/afterq/issues/28))
+- `afterq leftovers --delete FILE` deletes those of these files that are unfinished output. It
+  reads them first, and keeps every file that shows signs of a secret key, including one that
+  0.1.0 kept aside under the name of unfinished output. If it cannot examine or delete a file, it
+  goes on with the others and then fails. Do not run it while another `afterq` command is writing
+  `FILE` or `FILE.pub`: it may make that command fail. (#28)
 - `afterq inspect` on a key file, and `afterq keygen`, say if `FILE` and `FILE.pub` do not belong
   together. A `keygen --force` killed between publishing the two files leaves them so, and files
   sealed to that `FILE.pub` cannot be opened with that `FILE`. To compare them, `inspect FILE.pub`
@@ -23,6 +28,9 @@ Everything here is **experimental and unaudited**.
 
 ### Changed
 
+- `afterq open -o`, `seal -o` and `keygen` describe at most 3 leftover hidden files for each
+  output and count the rest, which `afterq leftovers` lists. Files that may be an earlier secret
+  key are always described: those kept aside, and any next to a key file. (#28)
 - **Breaking:** `Component` and `ValidatedModule`, the field types of `BackendInfo`, moved from
   `afterq::primitives` to the crate root. Use `afterq::Component` and `afterq::ValidatedModule`.
   ([#46](https://github.com/samkerrcode/afterq/issues/46))
