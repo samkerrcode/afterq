@@ -14,8 +14,8 @@ Everything here is **experimental and unaudited**.
   promise, and no standalone use of it was known. The wire format and the HPKE code that `seal`
   and `open` run are unchanged. ([#25](https://github.com/samkerrcode/afterq/issues/25))
 - **Breaking:** Removed the inert `afterq` feature `test-support`, which has had no effect since
-  0.1.1. Remove it from your dependency's feature list. No replacement is needed.
-  ([#19](https://github.com/samkerrcode/afterq/issues/19))
+  0.1.1. When upgrading to 0.2.0, remove it from your dependency's feature list. No replacement
+  is needed. ([#24](https://github.com/samkerrcode/afterq/issues/24))
 
 ## [0.1.1] - 2026-12-17
 
