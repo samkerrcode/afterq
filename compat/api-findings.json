@@ -1,4 +1,95 @@
 {
   "about": "Public API findings of cargo-semver-checks that are accepted for a coming release, checked by `cargo xtask api`, which prints the record to add for a finding that is not listed. The rules are in docs/RELEASING.md > Compatibility checks in CI. Records for older baselines have no effect and stay as history.",
-  "findings": []
+  "findings": [
+    {
+      "baseline": "0.1.1",
+      "release": "0.2.0",
+      "crate": "afterq",
+      "configurations": ["default", "std"],
+      "lint": "function_missing",
+      "item": "function afterq::hpke::kem_hpke_id, previously in file crates/afterq/src/hpke.rs",
+      "breaking": "the module `afterq::hpke` is no longer public"
+    },
+    {
+      "baseline": "0.1.1",
+      "release": "0.2.0",
+      "crate": "afterq",
+      "configurations": ["default", "std"],
+      "lint": "function_missing",
+      "item": "function afterq::hpke::open_base, previously in file crates/afterq/src/hpke.rs",
+      "breaking": "the module `afterq::hpke` is no longer public"
+    },
+    {
+      "baseline": "0.1.1",
+      "release": "0.2.0",
+      "crate": "afterq",
+      "configurations": ["default", "std"],
+      "lint": "function_missing",
+      "item": "function afterq::hpke::seal_base, previously in file crates/afterq/src/hpke.rs",
+      "breaking": "the module `afterq::hpke` is no longer public"
+    },
+    {
+      "baseline": "0.1.1",
+      "release": "0.2.0",
+      "crate": "afterq",
+      "configurations": ["default", "std"],
+      "lint": "function_missing",
+      "item": "function afterq::hpke::setup_base_receiver, previously in file crates/afterq/src/hpke.rs",
+      "breaking": "the module `afterq::hpke` is no longer public"
+    },
+    {
+      "baseline": "0.1.1",
+      "release": "0.2.0",
+      "crate": "afterq",
+      "configurations": ["default", "std"],
+      "lint": "function_missing",
+      "item": "function afterq::hpke::setup_base_sender, previously in file crates/afterq/src/hpke.rs",
+      "breaking": "the module `afterq::hpke` is no longer public"
+    },
+    {
+      "baseline": "0.1.1",
+      "release": "0.2.0",
+      "crate": "afterq",
+      "configurations": ["default", "std"],
+      "lint": "module_missing",
+      "item": "mod afterq::hpke, previously in file crates/afterq/src/hpke.rs",
+      "breaking": "the module `afterq::hpke` is no longer public"
+    },
+    {
+      "baseline": "0.1.1",
+      "release": "0.2.0",
+      "crate": "afterq",
+      "configurations": ["default", "std"],
+      "lint": "struct_missing",
+      "item": "struct afterq::hpke::KeySchedule, previously in file crates/afterq/src/hpke/rfc9180.rs",
+      "breaking": "the module `afterq::hpke` is no longer public"
+    },
+    {
+      "baseline": "0.1.1",
+      "release": "0.2.0",
+      "crate": "afterq",
+      "configurations": ["default", "std"],
+      "lint": "struct_missing",
+      "item": "struct afterq::hpke::ReceiverContext, previously in file crates/afterq/src/hpke/rfc9180.rs",
+      "breaking": "the module `afterq::hpke` is no longer public"
+    },
+    {
+      "baseline": "0.1.1",
+      "release": "0.2.0",
+      "crate": "afterq",
+      "configurations": ["default", "std"],
+      "lint": "struct_missing",
+      "item": "struct afterq::hpke::SenderContext, previously in file crates/afterq/src/hpke/rfc9180.rs",
+      "breaking": "the module `afterq::hpke` is no longer public"
+    },
+    {
+      "baseline": "0.1.1",
+      "release": "0.2.0",
+      "crate": "afterq",
+      "configurations": ["default", "std"],
+      "lint": "struct_missing",
+      "item": "struct afterq::hpke::Suite, previously in file crates/afterq/src/hpke.rs",
+      "breaking": "the module `afterq::hpke` is no longer public"
+    }
+  ]
 }

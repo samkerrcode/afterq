@@ -7,6 +7,13 @@ Everything here is **experimental and unaudited**.
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking:** the module `afterq::hpke` is no longer public. Use `seal` and `open`, or their
+  detached and streaming forms. The module was low level and documented as having no stability
+  promise, and no standalone use of it was known. The wire format and the HPKE code that `seal`
+  and `open` run are unchanged. ([#25](https://github.com/samkerrcode/afterq/issues/25))
+
 ## [0.1.1] - 2026-12-17
 
 ### Added

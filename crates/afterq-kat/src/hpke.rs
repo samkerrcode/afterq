@@ -13,15 +13,14 @@
 //!   `info`, then seals and opens every encryption in sequence and checks every export. This
 //!   needs no KEM, so RFC 9180's classical-KEM vectors test the key schedule without a
 //!   classical KEM in AfterQ (ROADMAP Phase 1, task 9).
-//! * **The published API**, when the KEM and the suite are both mapped and served: the
-//!   compiled `afterq::hpke::setup_base_receiver` decapsulates `enc` with the imported key,
-//!   opens every encryption in sequence and checks every export. This is the code the
-//!   envelope runs, so a difference between it and the private copy above cannot pass.
+//!
+//! The receiver that `afterq` compiles is private to that crate, so its own unit tests open the
+//! vectors whose KEM and suite are both served (`crates/afterq/src/hpke/vectors.rs`).
+//! `cargo xtask kat` runs them after this harness.
 //!
 //! `DeriveKeyPair` from `ikmR` is not checked: AfterQ imports keys from seeds and never
 //! derives them from input keying material.
 
-use afterq::hpke;
 use afterq_core::Backend;
 use afterq_core::dynamic::DynKem;
 use afterq_core::hazmat::DerandBackend;
@@ -30,8 +29,8 @@ use afterq_core::{AeadId, KdfId, KeyEncoding};
 use crate::hpke_rfc9180::{derive_key_schedule, run_key_schedule};
 use crate::json::Json;
 use crate::manifest::{Entry, Target};
-use crate::runners::{Check, eq, kem, kem_derand, kem_target, op};
-use crate::{NOT_SERVED, Tally};
+use crate::runners::{Check, eq, kem_derand, kem_target, op};
+use crate::{NOT_SERVED, Tally, runners};
 
 pub(crate) fn run(b: &dyn DerandBackend, entry: &Entry, json: &Json, tally: &mut Tally) -> Check {
     let vectors = json.as_array().ok_or("expected an array of vectors")?;
@@ -67,13 +66,11 @@ pub(crate) fn run(b: &dyn DerandBackend, entry: &Entry, json: &Json, tally: &mut
             );
             continue;
         }
-        let mut served_kem = None;
         match kem {
-            Some(id) => match self::kem(b, id)? {
+            Some(id) => match runners::kem(b, id)? {
                 Some(k) => {
                     let derand = kem_derand(b, id)?;
                     tally.check(format!("{label} KEM"), kem_checks(k, derand, kem_id, v));
-                    served_kem = Some((id, k));
                 }
                 None => tally.skip(format!("{id}: {NOT_SERVED}"), 1),
             },
@@ -94,12 +91,6 @@ pub(crate) fn run(b: &dyn DerandBackend, entry: &Entry, json: &Json, tally: &mut
                     format!("{label} key schedule, encryptions, exports"),
                     schedule_checks(b, kem_id, kdf, aead, v),
                 );
-                if let Some((kem, k)) = served_kem {
-                    tally.check(
-                        format!("{label} afterq::hpke receiver (published API)"),
-                        published_api_checks(b, k, hpke::Suite { kem, kdf, aead }, v),
-                    );
-                }
             }
             None => tally.skip(
                 "KDF or AEAD not in the registry (SHAKE KDFs, AES-128-GCM): KEM checks only",
@@ -208,50 +199,6 @@ fn schedule_checks(
     Ok(())
 }
 
-/// Opens the vector through the compiled, public `afterq::hpke`: decapsulation with the
-/// imported key, then the key schedule and receiver context the envelope uses.
-fn published_api_checks(
-    b: &dyn DerandBackend,
-    kem: &dyn DynKem,
-    suite: hpke::Suite,
-    v: &Json,
-) -> Check {
-    let backend: &dyn Backend = b;
-    let dk = kem
-        .import_decapsulation_key(KeyEncoding::Seed, &v.hex_field("skRm")?)
-        .map_err(op("seed import"))?;
-    let mut receiver = hpke::setup_base_receiver(
-        backend,
-        suite,
-        &*dk,
-        &v.hex_field("enc")?,
-        &v.hex_field("info")?,
-    )
-    .map_err(op("setup_base_receiver"))?;
-    for (seq, e) in v.array_field("encryptions")?.iter().enumerate() {
-        let opened = receiver
-            .open(&e.hex_field("aad")?, &e.hex_field("ct")?)
-            .map_err(op("open"))?;
-        eq(
-            &format!("pt of encryption {seq}"),
-            &opened,
-            &e.hex_field("pt")?,
-        )?;
-    }
-    for (i, x) in v.array_field("exports")?.iter().enumerate() {
-        let len = usize::try_from(x.u64_field("L")?).map_err(|_| "L out of range")?;
-        let got = receiver
-            .export(&x.hex_field("exporter_context")?, len)
-            .map_err(op("export"))?;
-        eq(
-            &format!("export {i}"),
-            got.expose_secret(),
-            &x.hex_field("exported_value")?,
-        )?;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
@@ -265,8 +212,8 @@ mod tests {
     /// Both builds of the shared HPKE source must be one implementation. This catches the
     /// usual ways for the harness's copy to differ from `afterq`'s (conditional compilation,
     /// build-dependent macros, paths that resolve in whichever crate includes the file). It is
-    /// a string search, not a proof. The compiled `afterq` is also checked directly
-    /// (`published_api_checks`, and the `PQE1` vectors through `afterq::open`).
+    /// a string search, not a proof. The compiled `afterq` is also checked directly (its unit
+    /// tests in `hpke/vectors.rs`, and the `PQE1` vectors through `afterq::open`).
     #[test]
     fn shared_hpke_source_has_no_build_switches() {
         for forbidden in [
@@ -388,44 +335,5 @@ mod tests {
         // A wrong shared secret changes everything, starting with the key.
         let err = check(&corrupt(&v, &["shared_secret"])).unwrap_err();
         assert!(err.starts_with("key"), "{err}");
-    }
-
-    /// The published-API check opens through the compiled `afterq::hpke` and must catch a
-    /// wrong ciphertext, plaintext or export.
-    #[test]
-    fn published_api_checks_detect_wrong_values() {
-        let text = std::fs::read_to_string(vectors_dir().join("hpke-pq/test-vectors.json"))
-            .expect("the HPKE-PQ vectors are in the repository");
-        let json = Json::parse(&text).unwrap();
-        // X-Wing, HKDF-SHA256, ChaCha20-Poly1305.
-        let v = json
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|v| {
-                (
-                    v.u64_field("kem_id").unwrap(),
-                    v.u64_field("kdf_id").unwrap(),
-                    v.u64_field("aead_id").unwrap(),
-                ) == (0x647A, 1, 3)
-            })
-            .unwrap();
-        let b = backend_under_test();
-        let x_wing = kem(b, afterq_core::KemId::X_WING).unwrap().unwrap();
-        let suite = hpke::Suite {
-            kem: afterq_core::KemId::X_WING,
-            kdf: KdfId::HKDF_SHA256,
-            aead: AeadId::CHACHA20_POLY1305,
-        };
-        published_api_checks(b, x_wing, suite, v).unwrap();
-        for (path, what) in [
-            (&["encryptions", "3", "ct"][..], "open"),
-            (&["encryptions", "0", "pt"], "pt of encryption 0"),
-            (&["exports", "1", "exported_value"], "export 1"),
-            (&["enc"], "open"),
-        ] {
-            let err = published_api_checks(b, x_wing, suite, &corrupt(v, path)).expect_err(what);
-            assert!(err.starts_with(what), "{what}: {err}");
-        }
     }
 }
