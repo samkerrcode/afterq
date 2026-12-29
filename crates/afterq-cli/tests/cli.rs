@@ -846,30 +846,162 @@ fn force_still_replaces_an_unrelated_file() {
     }
 }
 
-/// Issue #67: a named pipe holds no key. Looking for one must not open it, which would block;
-/// `--force` replaces its name, as before.
+/// Runs a command that must not wait for anything, and fails if it does: opening a named pipe
+/// would block for ever.
+fn afterq_in_time(dir: &Path, args: &[&str]) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_afterq"))
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() > Duration::from_secs(30) {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("afterq {args:?} did not return within 30 seconds");
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    child.wait_with_output().unwrap()
+}
+
+/// Runs `seal`, `open` and `keygen` (for FILE and for FILE.pub) onto `name.pub`, with and
+/// without `--force`. Each must fail with `message`, leave the directory as it was, and not
+/// suggest `--force`.
+fn refused_as_output(d: &Dir, name: &str, message: &str) {
+    let dir = &d.0;
+    let file = format!("{name}.pub");
+    let message = format!("{file} is {message}");
+    let names = d.names();
+    for force in [&["--force"][..], &[]] {
+        for args in [
+            [&SEAL[..], &["-o", &file, "msg"], force].concat(),
+            [&["open", "-k", "k.key", "-o", &file, "m.pqe"], force].concat(),
+            [&["keygen", "-o", &file], force].concat(),
+            [&["keygen", "-o", name], force].concat(),
+        ] {
+            let out = afterq_in_time(dir, &args);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(1), "afterq {args:?}: {stderr}");
+            assert!(stderr.contains(&message), "afterq {args:?}: {stderr}");
+            assert!(!stderr.contains("--force"), "afterq {args:?}: {stderr}");
+            assert_eq!(d.names(), names, "afterq {args:?}");
+        }
+    }
+}
+
+/// Issue #74: a directory was refused only once the whole output had been written.
+#[test]
+fn a_directory_is_never_replaced() {
+    let d = Dir::new("onto-dir");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    fs::write(d.path("msg"), b"hello").unwrap();
+    fs::write(d.path("m.pqe"), b"not an encrypted file").unwrap();
+    fs::create_dir(d.path("sub.pub")).unwrap();
+    // `open` names the directory, not the input that it would fail on.
+    refused_as_output(&d, "sub", "a directory, ");
+    assert!(d.path("sub.pub").is_dir());
+}
+
+/// Issue #74: `--force` replaced the name of a named pipe, a socket or a device, or a link to
+/// one or to a directory, with a regular file, and reported success. The checks must not open
+/// what is there: opening a named pipe would block.
 #[cfg(unix)]
 #[test]
-fn force_replaces_a_named_pipe_without_opening_it() {
-    let d = Dir::new("fifo");
+fn only_a_regular_file_is_ever_replaced() {
+    use std::os::unix::fs::{FileTypeExt, symlink};
+    let d = Dir::new("onto-special");
     let dir = &d.0;
     ok(dir, &["keygen", "-o", "k.key"]);
     fs::write(d.path("msg"), b"hello").unwrap();
     ok(dir, &[&SEAL[..], &["-o", "m.pqe", "msg"]].concat());
-    let made = Command::new("mkfifo").arg(d.path("out")).status();
+
+    let made = Command::new("mkfifo").arg(d.path("fifo.pub")).status();
     assert!(made.unwrap().success());
-    fails(
-        dir,
-        &["open", "-k", "k.key", "-o", "out", "m.pqe"],
-        1,
-        "pass --force",
-    );
-    ok(
-        dir,
-        &["open", "-k", "k.key", "--force", "-o", "out", "m.pqe"],
-    );
-    assert!(fs::symlink_metadata(d.path("out")).unwrap().is_file());
-    assert_eq!(fs::read(d.path("out")).unwrap(), b"hello");
+    // Bound under a short name and moved: a socket's address is limited to about 100 bytes.
+    let short = std::env::temp_dir().join(format!("afterq-{:x}", std::process::id()));
+    let _socket = std::os::unix::net::UnixListener::bind(&short).unwrap();
+    fs::rename(&short, d.path("socket.pub")).unwrap();
+    fs::create_dir(d.path("dir")).unwrap();
+    for (link, target) in [
+        ("to-dir.pub", "dir"),
+        ("to-fifo.pub", "fifo.pub"),
+        ("to-socket.pub", "socket.pub"),
+        ("to-device.pub", "/dev/null"),
+        ("loop.pub", "loop.pub"),
+    ] {
+        symlink(target, d.path(link)).unwrap();
+    }
+
+    refused_as_output(&d, "fifo", "a named pipe, ");
+    refused_as_output(&d, "socket", "a socket, ");
+    let socket = fs::symlink_metadata(d.path("socket.pub")).unwrap();
+    assert!(socket.file_type().is_socket());
+    refused_as_output(&d, "to-dir", "a link to a directory, ");
+    refused_as_output(&d, "to-fifo", "a link to a named pipe, ");
+    refused_as_output(&d, "to-socket", "a link to a socket, ");
+    refused_as_output(&d, "to-device", "a link to a device, ");
+    // What it leads to cannot be found out. `seal` and `open` fail before this check, when they
+    // compare it with a key file (`seal_refuses_an_output_it_cannot_compare_with_the_input`).
+    for file in ["loop.pub", "loop"] {
+        let message = "could not check whether loop.pub is a regular file";
+        fails(dir, &["keygen", "--force", "-o", file], 1, message);
+    }
+    let fifo = fs::symlink_metadata(d.path("fifo.pub")).unwrap();
+    assert!(fifo.file_type().is_fifo());
+    for link in [
+        "to-dir.pub",
+        "to-fifo.pub",
+        "to-socket.pub",
+        "to-device.pub",
+        "loop.pub",
+    ] {
+        assert!(d.path(link).is_symlink(), "{link}");
+    }
+    // Redirecting is suggested only for a pipe, and only where the command can do it. A device
+    // may be a disk.
+    let open = |output| ["open", "-k", "k.key", "--force", "-o", output, "m.pqe"];
+    let keygen = ["keygen", "--force", "-o", "fifo.pub"];
+    fails(dir, &open("fifo.pub"), 1, "redirect standard output");
+    fails(dir, &open("to-device.pub"), 1, "choose another output");
+    fails(dir, &keygen, 1, "choose another output");
+
+    // Links to a file, and to nothing, are replaced as before, but only with --force; what they
+    // led to is not.
+    fs::write(d.path("target"), b"kept").unwrap();
+    let seal = [&SEAL[..], &["--force", "-o", "out", "msg"]].concat();
+    for target in ["target", "missing"] {
+        for args in [
+            &seal[..],
+            &open("out"),
+            &["keygen", "--force", "-o", "out"],
+            &["keygen", "--force", "-o", "o"],
+        ] {
+            // `keygen -o o` writes this one as its public key.
+            let link = if args.ends_with(&["o"]) {
+                "o.pub"
+            } else {
+                "out"
+            };
+            symlink(target, d.path(link)).unwrap();
+            let unforced: Vec<&str> = args.iter().copied().filter(|a| *a != "--force").collect();
+            fails(dir, &unforced, 1, "pass --force");
+            assert!(d.path(link).is_symlink(), "afterq {unforced:?}");
+            ok(dir, args);
+            let written = fs::symlink_metadata(d.path(link)).unwrap();
+            assert!(written.is_file(), "afterq {args:?}");
+            for file in ["out", "out.pub", "o", "o.pub"] {
+                let _ = fs::remove_file(d.path(file));
+            }
+        }
+    }
+    assert_eq!(fs::read(d.path("target")).unwrap(), b"kept");
+    assert!(!d.path("missing").exists());
 }
 
 /// Issue #38: a pipe is never refused as "could not compare", on any platform.
@@ -1023,15 +1155,15 @@ fn keygen_force_keeps_the_old_key_if_the_new_pair_fails() {
             "msg",
         ],
     );
-    // The public key's name cannot take a file: publishing it fails after the new secret
-    // key is already in place.
+    // The public key's name cannot take a file. This is refused before anything is written
+    // (issue #74); the unit tests cover a failure once the new secret key is in place.
     fs::remove_file(d.path("k.key.pub")).unwrap();
     fs::create_dir(d.path("k.key.pub")).unwrap();
     fails(
         dir,
         &["keygen", "--force", "-o", "k.key"],
         1,
-        "the existing key pair is unchanged",
+        "k.key.pub is a directory",
     );
     assert_eq!(fs::read(d.path("k.key")).unwrap(), old_secret);
     let out = ok(dir, &["open", "-k", "k.key", "msg.pqe"]);

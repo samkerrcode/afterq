@@ -91,6 +91,7 @@ Things to know:
   when it is complete.
 - **`--force`** replaces an existing output, but `seal` and `open` refuse one that is their
   input, a key file they were given, another secret key file, or a file they cannot check.
+  Since 0.2.0, only a regular file is ever replaced, not a directory, a named pipe or a device.
 - `-a` writes the encrypted file as armor (`-----BEGIN AFTERQ ENCRYPTED FILE-----`); `open`
   and `inspect` detect armor by themselves.
 - `afterq --help` lists every option. Exit status: 0 success, 1 failure, 2 usage error.

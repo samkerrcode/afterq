@@ -84,6 +84,12 @@ Everything here is **experimental and unaudited**.
 
 ### Fixed
 
+- `afterq seal`, `open` and `keygen` refuse an existing output that is not a regular file, with
+  or without `--force`: a directory, a named pipe, a socket, a device, or a link to one of
+  these. Before, `--force` replaced all but a directory with a regular file, including a link
+  to a directory, with exit status 0. A directory was refused only after all the work. To write
+  into a pipe, leave out `-o` and redirect standard output. A link to a regular
+  file or to nothing is still replaced. ([#74](https://github.com/samkerrcode/afterq/issues/74))
 - **`afterq seal --force` and `open --force` refuse to replace their input, a key file they were
   given, or another file they recognize as an AfterQ secret key.** Before, `open` could replace
   the key it had just used, or the encrypted file, with the plaintext, and `seal` could replace a

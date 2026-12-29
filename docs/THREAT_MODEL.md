@@ -198,8 +198,9 @@ These are outside what layer 1 gives. The README states them (decision D2.4).
      their size, times and attributes agree and the output cannot be opened exclusively while
      the input is open. Standard input whose file information cannot be read counts as a pipe
      or a console, so if it is a redirected file after all, it is not protected.
-   - Only regular files are examined. `--force` replaces the name of a named pipe, a socket or
-     a device with the output file, where the directory permits it.
+   - `seal`, `open` and `keygen` replace only a regular file, a link to one, or a link to
+     nothing (issue #74). They refuse anything else, such as a named pipe, a device or a link
+     to a directory. Like the other checks, this one comes before the work.
    - Only the CLI checks. `io::open_to_path` and `StagedFile` with `Overwrite::Allow` replace
      whatever is there.
 
