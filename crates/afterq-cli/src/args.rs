@@ -607,7 +607,7 @@ mod tests {
             );
         }
         for args in ["seal -r a --context-hex +f", "open -k a --context-hex=0a+f"] {
-            assert!(p(args).is_err(), "{args}");
+            assert_eq!(p(args).unwrap_err().0, "--context-hex is not hex", "{args}");
         }
     }
 
