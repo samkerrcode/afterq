@@ -1,0 +1,15 @@
+     Cloning c243d652df7290c4b79671c78d7719000e85337468bac1254c562b1ade085cd7
+    Building afterq-core v0.1.1 (current)
+       Built [   0.551s] (current)
+     Parsing afterq-core v0.1.1 (current)
+      Parsed [   0.008s] (current)
+    Building afterq-core v0.1.1 (baseline)
+       Built [   0.451s] (baseline)
+     Parsing afterq-core v0.1.1 (baseline)
+      Parsed [   0.008s] (baseline)
+    Checking afterq-core v0.1.1 -> v0.1.1 (assume patch change)
+     Checked [   0.075s] 235 checks: 232 pass, 2 fail, 1 warn, 44 skip
+
+     Summary semver requires new major version: 2 major and 0 minor checks failed
+     Warning produced 1 major and 0 minor level warnings
+    Finished [   1.940s] afterq-core

@@ -3,8 +3,10 @@
 //! - `release prepare X.Y.Z [--dry-run] [--date YYYY-MM-DD]` edits the release metadata of a
 //!   release PR and nothing else: the workspace version and the exact `=` pins of the
 //!   internal crates in the root `Cargo.toml`, the workspace entries of `Cargo.lock` (through
-//!   `cargo update --workspace`), the `CHANGELOG.md` section and comparison links, and the
-//!   README's demo download. `--dry-run` validates and reports without writing anything.
+//!   `cargo update --workspace`), the `CHANGELOG.md` section and comparison links, the
+//!   README's demo download, and the baseline of released golden vectors
+//!   (`compat/released-artifacts.txt`), which gets the entries this release ships first.
+//!   `--dry-run` validates and reports without writing anything.
 //! - `release check X.Y.Z` verifies the same things read-only, then runs a locked publish dry
 //!   run of the published crates and checks what was packaged. CI runs it on `release/X.Y.Z`
 //!   pull requests, and the release workflow on the pushed tag.
@@ -16,10 +18,10 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
+use crate::artifacts::{self, FILE_BASELINE, FILE_VECTORS};
 use crate::json::Json;
-use crate::{cargo, root, run};
+use crate::{cargo, git, root, run};
 
 /// The published crates, in publish order: each depends only on those before it. The
 /// release workflow's `CRATES` must list the same, in the same order.
@@ -32,7 +34,13 @@ const PUBLISHED: &[&str] = &[
 /// License files every published package carries as copies of the repository's own.
 const LICENSES: &[&str] = &["LICENSE-APACHE", "LICENSE-MIT"];
 /// The only files `prepare` changes.
-const RELEASE_FILES: &[&str] = &["Cargo.toml", "Cargo.lock", "CHANGELOG.md", "README.md"];
+const RELEASE_FILES: &[&str] = &[
+    "Cargo.toml",
+    "Cargo.lock",
+    "CHANGELOG.md",
+    "README.md",
+    FILE_BASELINE,
+];
 const RELEASE_WORKFLOW: &str = ".github/workflows/release.yml";
 const USAGE: &str =
     "usage: cargo xtask release <prepare X.Y.Z [--dry-run] [--date YYYY-MM-DD] | check X.Y.Z>";
@@ -67,7 +75,7 @@ pub fn main(args: &[String]) -> Result<(), String> {
 // Versions and dates
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct Version {
+pub struct Version {
     major: u64,
     minor: u64,
     patch: u64,
@@ -76,7 +84,7 @@ struct Version {
 impl Version {
     /// `X.Y.Z` with decimal components and no leading zeros: the release tag pattern, without
     /// pre-release or build suffixes.
-    fn parse(text: &str) -> Result<Self, String> {
+    pub fn parse(text: &str) -> Result<Self, String> {
         let invalid =
             || format!("'{text}' is not a release version (X.Y.Z: digits, no leading zeros)");
         let number = |part: &str| {
@@ -101,7 +109,7 @@ impl Version {
 
     /// The next patch, minor and major versions: the only versions a release may follow
     /// `self` with, so that a typo (`0.1.11`, `0.2.1`) is caught.
-    fn successors(self) -> [Version; 3] {
+    pub fn successors(self) -> [Version; 3] {
         let Version {
             major,
             minor,
@@ -129,7 +137,7 @@ impl Version {
     /// Whether going from `self` to `newer` may break callers, by Cargo's rule: the leftmost
     /// non-zero component acts as the major version, so 0.1.x → 0.2.0 may break and
     /// 0.1.0 → 0.1.1 may not (docs/RELEASING.md › Compatibility rules).
-    fn allows_breaking(self, newer: Version) -> bool {
+    pub fn allows_breaking(self, newer: Version) -> bool {
         if self.major > 0 {
             newer.major != self.major
         } else if self.minor > 0 {
@@ -137,6 +145,12 @@ impl Version {
         } else {
             newer != self
         }
+    }
+
+    /// The commit this version's tag points to, as a git revision. The full reference name:
+    /// a branch of the same name can't take its place.
+    pub fn tag_commit(self) -> String {
+        format!("refs/tags/v{self}^{{commit}}")
     }
 }
 
@@ -249,6 +263,11 @@ fn replace_once(file: &str, text: &str, from: &str, to: &str) -> Result<String, 
             "{file}: expected '{from}' exactly once, found it {n} times"
         )),
     }
+}
+
+/// The workspace version in the root `Cargo.toml`.
+pub fn workspace_version(manifest: &str) -> Result<Version, String> {
+    Manifest::parse(manifest).map(|m| m.version)
 }
 
 /// The value of `key = value` on `line`, if the line sets that key.
@@ -405,7 +424,7 @@ struct Release {
 /// `## [Unreleased]` (first) or `## [X.Y.Z] - YYYY-MM-DD`, release versions must be in
 /// strictly descending order, and the file must end with its link definitions.
 #[derive(Debug)]
-struct Changelog<'a> {
+pub struct Changelog<'a> {
     lines: Vec<&'a str>,
     unreleased: usize,
     releases: Vec<Release>,
@@ -415,7 +434,7 @@ struct Changelog<'a> {
     links_end: usize,
 }
 
-const FILE_CHANGELOG: &str = "CHANGELOG.md";
+pub const FILE_CHANGELOG: &str = "CHANGELOG.md";
 
 fn link_definition(line: &str) -> Option<(&str, &str)> {
     let (label, url) = line.strip_prefix('[')?.split_once("]: ")?;
@@ -424,7 +443,7 @@ fn link_definition(line: &str) -> Option<(&str, &str)> {
 }
 
 impl<'a> Changelog<'a> {
-    fn parse(text: &'a str) -> Result<Self, String> {
+    pub fn parse(text: &'a str) -> Result<Self, String> {
         let lines = lines_of(FILE_CHANGELOG, text)?;
         let mut links_end = lines.len();
         while links_end > 0 && lines[links_end - 1].trim().is_empty() {
@@ -530,6 +549,41 @@ impl<'a> Changelog<'a> {
         body
     }
 
+    /// Every released version, newest first.
+    pub fn versions(&self) -> Vec<Version> {
+        self.releases.iter().map(|r| r.version).collect()
+    }
+
+    /// The `**Breaking:**` bullets of a release's section, or of `[Unreleased]`, each on one
+    /// line without the marker.
+    pub fn breaking_entries(&self, release: Option<Version>) -> Vec<String> {
+        let heading = match release {
+            None => Some(self.unreleased),
+            Some(version) => self
+                .releases
+                .iter()
+                .find(|r| r.version == version)
+                .map(|r| r.line),
+        };
+        let mut entries: Vec<String> = Vec::new();
+        let mut in_entry = false;
+        for line in heading.map_or(&[][..], |heading| self.body(heading)) {
+            let text = line.trim_start();
+            let bullet = text.strip_prefix("- ").or_else(|| text.strip_prefix("* "));
+            if let Some(bullet) = bullet {
+                let entry = bullet.strip_prefix(BREAKING);
+                in_entry = entry.is_some();
+                entries.extend(entry.map(|e| e.trim().to_owned()));
+            } else if text.is_empty() || text.starts_with('#') {
+                in_entry = false;
+            } else if in_entry && let Some(entry) = entries.last_mut() {
+                entry.push(' ');
+                entry.push_str(text.trim_end());
+            }
+        }
+        entries
+    }
+
     fn link(&self, label: &str) -> Option<&'a str> {
         self.links
             .iter()
@@ -537,6 +591,9 @@ impl<'a> Changelog<'a> {
             .map(|(_, url)| *url)
     }
 }
+
+/// How a CHANGELOG bullet declares a breaking change (docs/RELEASING.md › Compatibility rules).
+const BREAKING: &str = "**Breaking:**";
 
 /// Whether a section has notes: a line that is not blank and not a `###` heading.
 fn has_notes(body: &[&str]) -> bool {
@@ -1010,6 +1067,7 @@ enum Plan {
         readme: String,
         /// What `cargo update --workspace` must turn `Cargo.lock` into.
         lock: String,
+        baseline: String,
         summary: Vec<String>,
     },
 }
@@ -1020,6 +1078,9 @@ struct Files<'a> {
     changelog: &'a str,
     readme: &'a str,
     lock: &'a str,
+    baseline: &'a str,
+    /// Read only: the entries that `baseline` must record.
+    vectors: &'a str,
 }
 
 /// Validates the inputs and computes every release file's new text, including the exact
@@ -1032,6 +1093,8 @@ fn plan(files: &Files<'_>, target: Version, date: Date) -> Result<Plan, String> 
         changelog: changelog_text,
         readme: readme_text,
         lock: lock_text,
+        baseline,
+        vectors,
     } = *files;
     let manifest = Manifest::parse(manifest_text)?;
     let changelog = Changelog::parse(changelog_text)?;
@@ -1097,6 +1160,7 @@ fn plan(files: &Files<'_>, target: Version, date: Date) -> Result<Plan, String> 
     let new_changelog = finalize_changelog(&changelog, repository, target, date)?;
     let new_readme = update_readme(readme_text, repository, current, target)?;
     let new_lock = bump_lock(lock_text, current, target)?;
+    let (new_baseline, recorded) = artifacts::record_release(baseline, vectors, target)?;
     let summary = vec![
         format!(
             "Cargo.toml: workspace version {current} -> {target}; pins on {} ={current} -> \
@@ -1114,6 +1178,7 @@ fn plan(files: &Files<'_>, target: Version, date: Date) -> Result<Plan, String> 
             notes.len()
         ),
         format!("README.md: demo download v{current} -> v{target}"),
+        format!("{FILE_BASELINE}: {recorded} new golden vector entries recorded for {target}"),
     ];
     Ok(Plan::Write {
         previous: current,
@@ -1121,23 +1186,12 @@ fn plan(files: &Files<'_>, target: Version, date: Date) -> Result<Plan, String> 
         changelog: new_changelog,
         readme: new_readme,
         lock: new_lock,
+        baseline: new_baseline,
         summary,
     })
 }
 
-fn git(args: &[&str]) -> Option<String> {
-    let output = Command::new("git")
-        .current_dir(root())
-        .args(args)
-        .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-}
-
-fn read(path: &Path) -> Result<String, String> {
+pub fn read(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -1165,6 +1219,8 @@ fn prepare(target: Version, date: Date, dry_run: bool) -> Result<(), String> {
         changelog: original(FILE_CHANGELOG),
         readme: original(FILE_README),
         lock: original("Cargo.lock"),
+        baseline: original(FILE_BASELINE),
+        vectors: &read(&path(FILE_VECTORS))?,
     };
     let Plan::Write {
         previous,
@@ -1172,6 +1228,7 @@ fn prepare(target: Version, date: Date, dry_run: bool) -> Result<(), String> {
         changelog,
         readme,
         lock,
+        baseline,
         summary,
     } = plan(&files, target, date)?
     else {
@@ -1237,6 +1294,7 @@ fn prepare(target: Version, date: Date, dry_run: bool) -> Result<(), String> {
         write(&path("Cargo.toml"), &manifest)?;
         write(&path(FILE_CHANGELOG), &changelog)?;
         write(&path(FILE_README), &readme)?;
+        write(&path(FILE_BASELINE), &baseline)?;
         // `--workspace` updates only the workspace packages: what Cargo's documentation
         // recommends after changing their versions. Checked below.
         run(
@@ -1479,9 +1537,17 @@ fn check(target: Version) -> Result<(), String> {
         &repository,
         target,
     ));
-    // Both reports are printed before either failure stops the check.
+    // Every report is printed before a failure stops the check.
     let documents = report("CHANGELOG.md and README.md", &problems);
-    packages.and(documents)?;
+    let artifacts = report(
+        "released golden vectors",
+        &artifacts::check_release(
+            &read(&root.join(FILE_BASELINE))?,
+            &read(&root.join(FILE_VECTORS))?,
+            target,
+        ),
+    );
+    packages.and(documents).and(artifacts)?;
 
     // The dry run packages each crate and unpacks it into target/package to build it, as
     // crates.io will; those unpacked copies are what is checked below. Remove stale ones first.

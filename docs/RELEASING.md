@@ -83,28 +83,41 @@ Before a release, answer these from `git diff vLAST..HEAD`:
 ### Compatibility checks in CI
 
 Decision R4 (2026-12-28), built in
-[#45](https://github.com/samkerrcode/afterq/issues/45). Until then, the questions above are
-answered by hand. These checks don't see changed behavior or defaults, or changes to the CLI,
-so the review of the diff stays.
+[#45](https://github.com/samkerrcode/afterq/issues/45): the `compat` job of
+[ci.yml](../.github/workflows/ci.yml) runs both checks, and `CI result` requires it. These
+checks don't see changed behavior or defaults, or changes to the CLI, so the review of the
+diff stays.
 
-**Released artifacts.** Std-only code that does not use the generator compares each released
-entry of `tests/vectors/pqe1/vectors.json` with a committed baseline.
+**Released artifacts** (`cargo xtask artifacts --tags`). Std-only code that does not use the
+generator compares each released entry of `tests/vectors/pqe1/vectors.json` with a committed
+baseline, [`compat/released-artifacts.txt`](../compat/released-artifacts.txt).
 
 - An entry is identified by format, collection (`keys`, `key_rejects` or `vectors`) and
   `name`. A duplicate name fails.
 - The SHA-256 covers the entry's exact bytes in the file, from its opening to its closing
   brace, without the comma that follows. Reformatting a released entry therefore fails.
 - A changed or missing entry fails. A new entry is allowed, and joins the baseline when the
-  release that first ships it is prepared. Baseline records are only ever added.
+  release that first ships it is prepared (`release prepare` adds it, `release check` requires
+  it). Baseline records are only ever added.
 - **The baseline is checked against the release tags.** CI reads the vector file at each
-  released tag and requires the baseline to match it, so changing an entry and its hash in one
-  PR still fails. The tag ruleset keeps a tag from being moved. `cargo test` checks the
+  released tag and requires the baseline to match it: the same entries and hashes, each
+  recorded for the lowest version that has it. Changing an entry and its hash in one PR
+  therefore still fails. The tag ruleset keeps a tag from being moved. `cargo test` checks the
   baseline alone, so it works without tags.
 - Outside the entries, `format` must stay `PQE1`. The descriptive fields (`spec`, `status`,
-  `status_note`, `source`, `fields`) may be corrected.
+  `status_note`, `source`, `fields`) may be corrected. Any other new field fails until the
+  check knows whether it holds entries.
 - The first baseline is 0.1.0. The file is the same in 0.1.1.
 
-**Public API.** `cargo-semver-checks`, at a pinned version and in CI only, runs three times:
+**What was released** comes from the release tags, for both checks. CHANGELOG.md is part of the
+change being checked, so a section that went missing from it would otherwise move the comparison
+to an older release. It must have a section for every tag up to the workspace version, and for
+every tag that the checked commit contains. Any other tag belongs to another line (`main`'s next
+minor seen from a hotfix branch, or a hotfix that is not back on `main` yet) and is not required.
+Every section except the newest must have a tag.
+
+**Public API** (`cargo xtask api`). `cargo-semver-checks`, at a pinned version and in CI only,
+runs three times:
 
 | Crate | Features | Protects |
 |---|---|---|
@@ -122,13 +135,26 @@ A trial of 0.52.0 on this repository (2026-12-28) showed why each part is needed
 - `--release-type major` skips every check, so it can't be used to let intended breaks
   through. The tool always runs as for a patch.
 
-**Every finding fails until it is listed.** A committed list holds two kinds of record, each for
-one exact finding: the baseline release, the release it is for, the crate, the item and the lint.
+**Every finding fails until it is listed.** A committed list,
+[`compat/api-findings.json`](../compat/api-findings.json), holds two kinds of record, each for
+one exact finding: the baseline release, the release it is for, the crate, the configurations it
+affects (`default`, `std`), the item and the lint. If the finding later affects other
+configurations, for example because a function that became `std`-only is then removed, the record
+no longer matches and the change is reviewed again. The check prints the record to add for each
+finding that has none.
 
-- An **accepted break** also names its **Breaking** entry in the CHANGELOG.
-- An **internal change** is a finding in `afterq-core` on something `afterq` does not export
-  ([DESIGN.md › Public API surface](DESIGN.md#public-api-surface)), with the reason. A person
-  makes that call; the check does not guess.
+- An **accepted break** (`breaking`) also names its **Breaking** entry in the CHANGELOG, by
+  quoting part of it. The quote must match exactly one entry, though one entry may explain many
+  findings, and the release must be one that may break callers.
+- An **internal change** (`internal`) is a finding in `afterq-core` on something `afterq` does
+  not export ([DESIGN.md › Public API surface](DESIGN.md#public-api-surface)), with the reason.
+  A person makes that call; the check does not guess. It is refused for releases up to 0.2.0,
+  where every `afterq-core` item still counts as public (see above).
+
+The findings include a new `#[deprecated]` or `#[must_use]`. Cargo's semver rules don't call these
+breaking, but the new warnings fail the build of a caller who denies warnings. It is AfterQ's own,
+deliberately conservative policy that they need a record too, and so wait for a release that may
+break callers.
 
 A record for the current baseline that matches no finding fails as stale. Records for older
 baselines have no effect, so nothing has to be cleared at release time.
@@ -138,10 +164,11 @@ baselines have no effect, so nothing has to be cleared at release time.
 | Situation | Baseline |
 |---|---|
 | Tag `vV` exists and is not the commit being checked: a normal PR, `main`, or work on a hotfix branch | `vV` |
-| `vV` does not exist yet, or is the commit being checked: a release PR, or the tag run | The release before `V` in CHANGELOG.md |
+| `vV` does not exist yet, or is the commit being checked: a release PR, or the tag run | The release before `V` |
 
-A release is thus never compared with itself. The CI checkout is shallow, so the job fetches the
-tags it needs, and fails if one is missing.
+A release is thus never compared with itself. The CI job checks out the full history with every
+tag, so a tag it doesn't find does not exist. CHANGELOG.md is an input to both checks, so a pull
+request that changes only that file runs CI in full, unlike other documentation.
 
 ## How a release runs
 
@@ -227,14 +254,16 @@ commits, pushes, tags or publishes.
      `vLAST...vX.Y.Z`. It never writes or rewrites notes.
    - `README.md`: the demo download (`archive/refs/tags/vX.Y.Z.tar.gz`, `cd afterq-X.Y.Z`).
      Historical mentions of earlier versions stay.
+   - `compat/released-artifacts.txt`: a record for each golden vector entry that X.Y.Z ships
+     first. It refuses if a released entry changed.
 
    It refuses, before writing anything: a version that is not the next patch, minor or major
    version after the last release (so a duplicate, an older version or a typo), a tag that
    exists already, a patch release whose notes declare a `**Breaking:**` change, a near-miss
    spelling of one, empty `[Unreleased]` notes, a `Cargo.lock` that is not at the current
-   version, uncommitted changes to those four files, and any layout of them it doesn't
+   version, uncommitted changes to those five files, and any layout of them it doesn't
    expect. Only `cargo update --workspace` runs after the writes; if it fails, or its
-   `Cargo.lock` differs from the expected one, all four files are restored. It enforces
+   `Cargo.lock` differs from the expected one, all five files are restored. It enforces
    *declared* breaking changes only; the compatibility review in step 1 is still needed.
 
    `prepare` transforms; `release check` validates. Running `prepare` again on a prepared
@@ -257,7 +286,7 @@ commits, pushes, tags or publishes.
 4. **Open the release PR** with only the release files:
 
    ```sh
-   git add Cargo.toml Cargo.lock CHANGELOG.md README.md
+   git add Cargo.toml Cargo.lock CHANGELOG.md README.md compat/released-artifacts.txt
    git commit -m "chore(release): prepare X.Y.Z"
    git push -u origin release/X.Y.Z
    ```
@@ -315,6 +344,8 @@ the tag. It reads; it changes nothing outside `target/`. It checks that:
   patch, minor or major version after the previous release; a patch release declares no
   `**Breaking:**` change; and the `[Unreleased]` and `[X.Y.Z]` comparison links are right;
 - the README's demo download names X.Y.Z;
+- no released golden vector entry changed, and every entry is recorded in
+  `compat/released-artifacts.txt`;
 - the four crates pass a locked `cargo publish --dry-run`, which packages each crate and
   builds it from its packaged sources as crates.io will; the packaged README and license
   files are then compared with the repository's.
@@ -365,8 +396,15 @@ wait and `main` holds changes that aren't ready to release (or that need a minor
      dependencies with the workspace packages at X.Y.Z+1 (take `main`'s `Cargo.lock`, then
      `cargo update --workspace`);
    - `README.md`'s demo download names X.Y.Z+1;
+   - `compat/released-artifacts.txt` has the hotfix's records, if it added any;
    - `CHANGELOG.md` has the `[X.Y.Z+1]` section and its link under `main`'s `[Unreleased]`,
      whose notes stay, minus the fix's own note if the fix also landed on `main`.
+
+   The hotfix is now the baseline of the [public API check](#compatibility-checks-in-ci), so the
+   records in `compat/api-findings.json` for the release before it no longer accept anything.
+   Run `cargo xtask api`, review each finding against X.Y.Z+1, and add a record for each one that
+   still applies. Leave the old records as they are. Until the hotfix is back on `main`, CI
+   fails the release PR for `main`'s next release.
 
    Then `cargo test -p xtask` passes, and `cargo --locked xtask release prepare <next>
    --dry-run` accepts the next version.

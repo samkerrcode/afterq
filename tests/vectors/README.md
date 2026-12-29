@@ -56,7 +56,8 @@ the SPEC.md rule it tests. Positive vectors also record their random inputs and 
 values under `seal`. The fields are described in the file itself. Regenerate with
 `cargo xtask vectors` (which also regenerates the manifest) and review the diff; `cargo xtask
 vectors --check` and `cargo test` fail if the committed files differ from what the code
-generates. Once a format version ships, its vectors are never changed again.
+generates. Once a format version ships, its vectors are never changed again: `cargo test` and
+`cargo xtask artifacts` compare each released entry with `compat/released-artifacts.txt`.
 
 ## Adding or updating a vector file
 

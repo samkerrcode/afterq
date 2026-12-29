@@ -1,0 +1,104 @@
+# The released golden vectors: one line for each entry (key, key-record reject or vector) of
+# tests/vectors/pqe1/vectors.json that has shipped, with the SHA-256 of its exact bytes.
+# `cargo test` and `cargo xtask artifacts` fail if one changes or disappears; with `--tags`,
+# the lines themselves are checked against the vector file at each release tag.
+#
+# Lines are only ever added, by `cargo xtask release prepare`. Never edit one: a released
+# entry that has to change needs a new format (docs/RELEASING.md › Compatibility checks in CI).
+#
+# first release, format, collection, name, SHA-256
+0.1.0 PQE1 keys x-wing-1 5597c1c49da2283c62f2c0d87c325d5d85157e39dfb19923ee23284b4dd320e1
+0.1.0 PQE1 keys x-wing-2 9df8f707b954a1306536899856ea045f9f4394422a7f794b819c97ab7e00cd9e
+0.1.0 PQE1 keys ml-kem-768-1 0eba5459336b2e1c88e216b464a13d4f371b9a81b1772a105881ee01a8786e27
+0.1.0 PQE1 keys ml-kem-1024-1 9b7112f257070bda325628c685cb73f5c8931d494ec3494f9f7c0d1113204180
+0.1.0 PQE1 key_rejects k1-short b008716fa76cd336ea70ed64caedb7dccd32414adc83ad671bccca2ef58bad88
+0.1.0 PQE1 key_rejects k1-other-kind 07ea782692158de512e85d3d9c055a52c7cfb58d99483e281ef0e089c8f58240
+0.1.0 PQE1 key_rejects k1-other-version 40646832ace97ecd24dc318de992091c80d579bfe6cef70b51447c077b98926f
+0.1.0 PQE1 key_rejects k2-unknown-kem de708d0cce46a99a8b25485ff0f9653cd0e402c5acbbfa3025ddc4d968f48f41
+0.1.0 PQE1 key_rejects k2-unknown-encoding 834870a26a0a25f92cfdcaec24cc244b6c38afdbc699cbe21f93af9e73e3a253
+0.1.0 PQE1 key_rejects k2-no-expanded-x-wing 9ba74bd648ba7797986aa7eb1716b4673c40e8f5cb50513835d05e1f28e175f8
+0.1.0 PQE1 key_rejects k3-long-public a167262145fa1fb1e62492826ffde6d280bb02333d5f070d1e21ae2dbd2911c2
+0.1.0 PQE1 key_rejects k3-short-secret 980302ad18f6b4407dbd35f2848c0ff3ab5c4408fe8439da14d33e8627d4da7b
+0.1.0 PQE1 key_rejects k4-invalid-public-key 68b7d7cf3a2614e7ec95462135c4e7706c4b98419aa4d7a3b71a93a70a969b54
+0.1.0 PQE1 key_rejects a2-other-label b11ec764843d30f8f5dbaa30ff0278e1c5df39f6b7dd8aa06e56abda6a8ce4a0
+0.1.0 PQE1 key_rejects a2-crlf fccb5695d63353d378c338dcb61aaab3e25b6307b7ae69b164323ad5b68e491c
+0.1.0 PQE1 key_rejects a2-leading-text a03e35ccb5e470d67a27c77cb475acf5171699d9b5f526fdb33f2bafad44aba1
+0.1.0 PQE1 key_rejects a2-trailing-text 235c780c5cbf8c6a518fae127aebf8fc1169212842eb86be95d08dc1bf229ecc
+0.1.0 PQE1 key_rejects a2-no-final-lf d156a1e96ac38a77a91ff0b2fac6788db065f13cb274a2d754fec7f154f7798a
+0.1.0 PQE1 key_rejects a2-header-line a0f9caa28f498c1c459bde4af682b472a0a590881fe63986685a13799c220851
+0.1.0 PQE1 key_rejects a3-short-line 61c842617a7823c8d789468b87c7d4f5a7127e90ca5ffab6fc665447c577a3dd
+0.1.0 PQE1 key_rejects a3-no-data d3e4840212f7e16f0af2a162c00e83981039ca8a50e980346864f790317d0663
+0.1.0 PQE1 key_rejects a4-url-safe fb6a7128de58b268f5f46dc696b54661a5958f2f248db976d9353aedf56e0b9d
+0.1.0 PQE1 key_rejects a4-nonzero-pad-bits 69e0ea2d416cc9b8bf438e413902188b8b79e53996067fc0f12f82a815af9775
+0.1.0 PQE1 key_rejects a4-missing-padding 65fedeff71eb3d73dd54c2ca1b4ae2ae986e39287cd9c05d53e95aa29510fa11
+0.1.0 PQE1 vectors default/attached aaaeb14aaaa6299f34856aba85a9b5909983e2e8296004b97ec288629651376b
+0.1.0 PQE1 vectors default/detached 5bb41b84ca7976cd3996b69b9d7e8476cc3c380dc3a6f08a96839a40b66ec0ca
+0.1.0 PQE1 vectors default-xchacha/attached e7d1d646aeeef81aee64625e11cd38b4a2c1ed1e1fc5879513b32f6437ed991c
+0.1.0 PQE1 vectors default-xchacha/detached 540a3924e671360bbf254e02c79bbfd80dc4acea72a0ee616d95c2e4d50cb12d
+0.1.0 PQE1 vectors cnsa2/attached 57bd5a31cca1ee31aa21a84157ef2ab1a16b7f717a633bf52a8b8fc4b4a334b2
+0.1.0 PQE1 vectors cnsa2/detached 7802f41e72c30527013c5f65ebbcab336c7decb6a0b95756a0c33f1fd62f8a9c
+0.1.0 PQE1 vectors embedded/attached 53a6b3f5d120d8ebc99911bf58f47f92d124d98039816f4ed286963518afed52
+0.1.0 PQE1 vectors embedded/detached 40aa96e05c7e6f34f1732e62b863a11ebe017b6d8303925b18420555aef40f9f
+0.1.0 PQE1 vectors empty-plaintext-empty-context 8356086cbce24e6c202987ab0d2c6ae27461ba574e9437c875394dcba66768cb
+0.1.0 PQE1 vectors chunks-1024/plaintext-0 8a3c1810f604906c0a03b3c899b3efec2622ef14d8861f3dad22be6801689c97
+0.1.0 PQE1 vectors chunks-1024/plaintext-100 8ce5eb159657c60f7e5d3b148833af50a2761bed3a80f5a6de442e07ccd28e21
+0.1.0 PQE1 vectors chunks-1024/plaintext-1024 9743b92be2ecce1994b6b1e5c3075f6688cc6047995967867144ec9093ebfae7
+0.1.0 PQE1 vectors chunks-1024/plaintext-1025 05b85d861293e40f1b8de56571492f03124146da593d87d77b2a223c1f3fbdbd
+0.1.0 PQE1 vectors chunks-1024/plaintext-2048 c4b73aecaf5a85345e7955c76b2797f444df3c83c021899164128b5b9febd4f8
+0.1.0 PQE1 vectors grease ba67f3efdc1a86a3b765b933fc056f07fc6817f1c72ac4e172f8fa6fc3dc0095
+0.1.0 PQE1 vectors two-recipients/first 88a1648320e827f84dbea871246ef08ec13a656c7f985610a08239877d8d6948
+0.1.0 PQE1 vectors two-recipients/second 0db0f317599d6c1281823b95a96bd09fa4b39ae65a6d588f031bb168c2d7e63c
+0.1.0 PQE1 vectors mixed-kem 210d415b55811885df1afab56a2397e2b373ffb4de4b5f527606ebdc8254cc33
+0.1.0 PQE1 vectors four-recipients-mixed 90e69b97d6e95812b81a61c2c43108660680d1a541de1c7f2cf2bc8e7647c7b0
+0.1.0 PQE1 vectors decoy-stanza-first c593120704a32de45031d661fa2f13ffe5434506eeb09825b3730a0b9a4c3fbb
+0.1.0 PQE1 vectors decoy-dek-first 9127bc8f3ace403d2cd773f2d813f50d12910582398c178d99f38142b7fff654
+0.1.0 PQE1 vectors r01-short ed9d43e9157b24db1bbe3388fb312e409e4972a5bdb3e4701b4e81c0e3866666
+0.1.0 PQE1 vectors r02-other-version 9228c9e170fdb7040ef05ee36a907cbc80deb4907c8006e96117339e08d3b44e
+0.1.0 PQE1 vectors r02-not-pqe e408db22d028b1a804f7774f55c651d907d669f176e138fbb70bfa88a185e7b2
+0.1.0 PQE1 vectors r03-reserved-flag 8a4a9753462d38e359d2c66a68322b49aad71eba2b2f658f7e9c67a9158aaaae
+0.1.0 PQE1 vectors r04-chunk-log2-9 ae218a37b137c68d249f934d39b74856acda33be25c6336b67b2a20be984aa6f
+0.1.0 PQE1 vectors r04-chunk-log2-21 4e062579fc338e3d01596d3d9cbec42e2503baef3fb255469194ca4b5fc705ef
+0.1.0 PQE1 vectors r05-unknown-profile 726afba48f37248fef95208527cec6c2bec79cbfec45199b619dc1dff63e244e
+0.1.0 PQE1 vectors r06-header-len-small ddd18b5219f54078fd3ff926f7584de4aeca4a8d30facade6807af000915cfef
+0.1.0 PQE1 vectors r06-header-len-large 88c2d973759669b539ceb3f914b25fe859d3a87fb83a31e8afb248c543a18a6f
+0.1.0 PQE1 vectors r07-attached-truncated 20b0343570e1452563415dbdcf30c21f84c921af568a144d67e411212f9235c7
+0.1.0 PQE1 vectors r07-detached-extra-byte 73363f3bd4e42d9b974305426e2975c66d5869ee581da0939479517e6045ac0e
+0.1.0 PQE1 vectors r08-no-stanzas 9647f39049bc81a495925b80a97ca1aac50bfe18d6d50ec557d634691ba4e583
+0.1.0 PQE1 vectors r09-stanza-overrun fa10c39af0a4d6790c038a4c2b3162e2780bcfe9218834d584aed62ec405de4f
+0.1.0 PQE1 vectors r09-extension-overrun b3a8b43adb727842c12b03618cbb75b42c119bdb42048c61aa7dfc104169cfa2
+0.1.0 PQE1 vectors r10-hpke-body-trailing-byte c5a84ba30f04d54b62d74eaffab4779585e74abf6fcc4a0c803224fc7468cd7e
+0.1.0 PQE1 vectors r11-too-many-extensions 315413d77b5b701e3fbdf0007e9a9e986a707ff1b0b73329ba8cc40356d8f7cd
+0.1.0 PQE1 vectors r12-extension-order ae72c1ffe53fc54257220c051c2be393125752d936d301e30cb97352b7b55394
+0.1.0 PQE1 vectors r12-duplicate-extension 502c98a72222a0d54acc22bc955a5c1bdf6ea322325abaea8ad9062ddc117816
+0.1.0 PQE1 vectors r13-unknown-critical-extension cbbc8d6d94975feaac0769b08850851add5f870f4e2402cb905e69a5826508bc
+0.1.0 PQE1 vectors r14-padding-not-zero 0949c1b35e913bbbeaabdc5a1c3206f109cd1ec5da30a6eeb62a2c73b6c7f13c
+0.1.0 PQE1 vectors r14-trailer-body 261ee5f57e99cbcc6e976d9c8ed2fea6d204452d2480735bf0b6b228074ec36c
+0.1.0 PQE1 vectors r15-leftover-byte 3aec036fe610ccbbb9a5e0b1dc017c5f5576d481d1153ab482f9e28a71c73478
+0.1.0 PQE1 vectors r16-flag-without-extension 0130d57c9adef3dcc7da7776d04340cbd05671c328d3c176d6146f44186ed9f5
+0.1.0 PQE1 vectors r16-extension-without-flag af6f995a403eaff5ca17355363a992e04bd6d2d05dbba8e66c4dec60721d4853
+0.1.0 PQE1 vectors r13-before-later-r12 34b14a6b77cab7c1465c807b92b2e51f50ef99aa694eee2618da609488ea24e8
+0.1.0 PQE1 vectors r14-before-later-r13 1fe02b16c0bfb7791b9cadfa388ca6dac833c2314f81e1cbdd6a733cdbf7a82d
+0.1.0 PQE1 vectors r17-trailer a93d7c8f638d1547300d7152dc06bfdb94c64bd4212edbfe2330d636cb411a4f
+0.1.0 PQE1 vectors r18-profile-status 00a6494ef1996f71e395caaaaadb0314af41e6b42c3607ae3991afcd9ad9e36f
+0.1.0 PQE1 vectors r18-required-suite 4cae46d9e7d24d4232971fa7e78607839a0ad6b8ab32b025834c34c81b107e1e
+0.1.0 PQE1 vectors r19-no-recipient 664bb1c93459871498c786e72386bfbcf2af2205d1dff70e78cefb0d70bb3467
+0.1.0 PQE1 vectors r20-enc-length 075499c9d435806f4bbdb881a3c4a1637a94d7c73b92a172f0ab125d0d8d08a9
+0.1.0 PQE1 vectors r20-wrapped-length 95030e504d4a2909ed70b179ec2db7d16d7e1e09d4ed9318b182a856cf9bceb2
+0.1.0 PQE1 vectors r20-unknown-kdf 278361b7f7989ff98424d9eb226d41cf9f12884bb5b5df632a501c3c3d868b6e
+0.1.0 PQE1 vectors r20-aead-without-hpke-id d319be9834b47ff3ba87b30a12d80193a2106e9a5d673c644cd1a6380b179372
+0.1.0 PQE1 vectors r20-kem-status c99344851f18fdf60c0dc2b778c8e85bb8ad382f7d81cd3741598908fbf98c99
+0.1.0 PQE1 vectors r20-required-suite 8a1eaea3da77a6513afb82b746377d96079fca324f30a580ad7fa05fa9f716a1
+0.1.0 PQE1 vectors r21-unwrap-budget 30dc65623c3da71cdfeb0202e2ce37bebd5ddf5111933e9cc6b722525b9d42af
+0.1.0 PQE1 vectors r21-before-r20 d140a1276aa89196fcc5f09c36e534a7fc36f2810e57c3052a40e6a3075d0174
+0.1.0 PQE1 vectors r22-wrong-context 777b0513959cd0707eba0d0c8f27762105f8e6123373750da5f1d7dcdb8e7bf6
+0.1.0 PQE1 vectors r22-header-mac 032f7d61eea543291f2372e837a90530c1019a73c589f085234fe83eb3a2f617
+0.1.0 PQE1 vectors r22-payload-nonce a1ec43ba0d6a2675f1ebfa8f1e12f378990db23607ec9775cd270856b5f1dcec
+0.1.0 PQE1 vectors r22-wrapped-dek 08b631cb5be53fa57adea2214ab6ee50fa20fded69d1cd69082ec97e2b9c84ea
+0.1.0 PQE1 vectors r22-grease-stanza-body 5364897928d153c213de62c3a3d4faefcea55b5806909f69d19558ddca92969a
+0.1.0 PQE1 vectors r23-payload-short e22321f3d9e48c25320e8e5ee711e216cc2d87ae79de54c0753997ab0664904c
+0.1.0 PQE1 vectors r23-empty-chunk-after-full e748b7d206ee1dc31d9c597bacb876238dc2d1d54045dae9f4bd283d2618db90
+0.1.0 PQE1 vectors r24-payload-bit d4d7d6fc60969083ee3da48aca970595b63f1408501da893759f435aef5404ed
+0.1.0 PQE1 vectors r24-trailing-byte 219ccf871999bccadf2f0a52b65376e73a86dca522dab42dd507f6d33d2c333b
+0.1.0 PQE1 vectors r24-last-chunk-dropped 01c2984514aa682436e5c6bcdd17b86d9c91402199f5410dc89d144b59707e6e
+0.1.0 PQE1 vectors r24-chunks-swapped 1cf318332c92c588c92f372e86f1f2d68b893fb126b6bac30322dc304a9695ef
+0.1.0 PQE1 vectors r24-payload-of-other-object 0bd4dd57f44ebb03076e8693ec92b6f7a09ea8e6f82f1dc54e2b5c6d9a399130

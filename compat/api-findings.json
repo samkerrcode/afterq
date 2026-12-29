@@ -1,0 +1,4 @@
+{
+  "about": "Public API findings of cargo-semver-checks that are accepted for a coming release, checked by `cargo xtask api`, which prints the record to add for a finding that is not listed. The rules are in docs/RELEASING.md > Compatibility checks in CI. Records for older baselines have no effect and stay as history.",
+  "findings": []
+}
