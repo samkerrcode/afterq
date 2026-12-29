@@ -1014,14 +1014,23 @@ fn a_mismatched_key_pair_is_reported() {
     }
     let out = afterq(dir, &["keygen", "-o", "k.key"], None);
     assert_eq!(out.status.code(), Some(1));
-    check(&String::from_utf8_lossy(&out.stderr));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    check(&stderr);
+    assert!(stderr.contains("keep every secret key"), "{stderr}");
     // The pointer in the warning leads to the key that is still needed.
     let out = ok(dir, &["leftovers", "k.key"]);
     assert!(String::from_utf8_lossy(&out.stdout).contains(kept));
 
-    // A new pair replaces both halves, and the key kept aside is still there.
+    // A new pair replaces both halves, and the key kept aside is still there. The secret key
+    // that was installed is deleted, so the warning says that instead of to keep every key.
     let out = ok(dir, &["keygen", "--force", "-o", "k.key"]);
-    check(&String::from_utf8_lossy(&out.stderr));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    check(&stderr);
+    assert!(
+        stderr.contains("deletes the secret key that was in k.key."),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("keep every secret key"), "{stderr}");
     let (stdout, stderr) = inspect("k.key");
     assert!(stdout.contains("matches k.key.pub"), "{stdout}");
     assert_eq!(stderr, "");
@@ -1054,7 +1063,22 @@ fn half_a_key_pair_is_not_a_mismatch() {
     assert_eq!(pair_line(&["inspect", "bob.pub"], None), None);
     assert_eq!(pair_line(&["inspect", "carol"], None), None);
 
-    // The other half is there, but is no key, or no file.
+    // The secret half is there, but is no key, or too large for one. The public key is still
+    // described.
+    for (contents, why) in [
+        (b"not a key".to_vec(), "not checked (bob: "),
+        (vec![b'A'; (4 << 20) + 1], "too large for a key file"),
+    ] {
+        fs::write(d.path("bob"), contents).unwrap();
+        let out = ok(dir, &["inspect", "bob.pub"]);
+        assert!(out.stderr.is_empty());
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(text.contains("fingerprint:"), "{text}");
+        assert!(text.contains("not checked (bob: "), "{text}");
+        assert!(text.contains(why), "{text}");
+    }
+
+    // The public half is there, but is no key, or no file.
     fs::write(d.path("k.key.pub"), b"").unwrap();
     let line = pair_line(&["inspect", "k.key"], None).unwrap();
     assert!(line.contains("not checked (k.key.pub: "), "{line}");

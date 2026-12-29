@@ -255,7 +255,7 @@ fn keygen(k: &Keygen) -> Result<(), String> {
     let public_path = public_path_for(&k.output);
     warn_leftovers(&k.output);
     warn_leftovers(&public_path);
-    warn_mismatched_pair(&k.output, &public_path);
+    warn_mismatched_pair(&k.output, &public_path, k.force);
     for path in [&k.output, &public_path] {
         if !k.force && exists(path) {
             return Err(exists_message(path));

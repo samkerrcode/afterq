@@ -76,13 +76,13 @@ pub fn warn_leftovers(dest: &Path) {
 /// an empty answer would be wrong.
 pub fn leftovers(file: &Path) -> Result<(), String> {
     let public = public_path_for(file);
-    let mut found = Vec::new();
-    for dest in [file, &public] {
-        let files = leftover_files(dest)
-            .map_err(|e| format!("could not check next to {}: {e}", dest.display()))?;
-        found.extend(files.iter().map(|f| leftover_text(f, dest)));
-    }
-    if found.is_empty() {
+    let scan = |dest: &Path| {
+        leftover_files(dest).map_err(|e| format!("could not check next to {}: {e}", dest.display()))
+    };
+    // Both before anything is printed, so a failure never follows a partial list.
+    let found = [(file, scan(file)?), (public.as_path(), scan(&public)?)];
+    let count: usize = found.iter().map(|(_, files)| files.len()).sum();
+    if count == 0 {
         println!(
             "No hidden files with the names an interrupted `afterq` command leaves for {} or {}.",
             file.display(),
@@ -94,17 +94,25 @@ pub fn leftovers(file: &Path) -> Result<(), String> {
         "Hidden files that an interrupted `afterq` command may have left next to {}: {}. This \
          goes by their names only; none was opened.",
         file.display(),
-        found.len()
+        count
     );
-    for text in found {
-        println!("\n{text}");
+    for (dest, files) in &found {
+        for f in files {
+            println!("\n{}", leftover_text(f, dest));
+        }
     }
     Ok(())
 }
 
+/// Which half of a key pair a file holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Half {
+    Secret,
+    Public,
+}
+
 /// Whether FILE and FILE.pub are the two halves of one key pair.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Pair {
+enum Pair {
     /// One of the files does not exist, so there is nothing to compare.
     Incomplete,
     Matches,
@@ -120,11 +128,42 @@ pub enum Pair {
 
 /// Compares the secret key file `secret` with the public key file `public`.
 ///
-/// Both are looked at before either is opened: with one half missing nothing is read, and
-/// opening a named pipe would block.
-pub fn check_pair(secret: &Path, public: &Path) -> Pair {
+/// Both are looked at before either is opened: with one half missing nothing is read.
+fn check_pair(secret: &Path, public: &Path) -> Pair {
+    if let Some(pair) = not_comparable(&[secret, public]) {
+        return pair;
+    }
+    let load = || {
+        Ok((
+            load_half(secret, Half::Secret)?,
+            load_half(public, Half::Public)?,
+        ))
+    };
+    match load() {
+        Ok((secret, public)) => compare(&secret, &public),
+        Err(why) => Pair::Unknown(why),
+    }
+}
+
+/// Compares `key`, the public key of the `half` that was already read, with the file `other`
+/// that should hold the other half. The first file is not read again, so the answer is about
+/// the key the caller has.
+fn check_other_half(key: &PublicKey, half: Half, other: &Path) -> Pair {
+    if let Some(pair) = not_comparable(&[other]) {
+        return pair;
+    }
+    let result = match half {
+        Half::Secret => load_half(other, Half::Public).map(|public| compare(key, &public)),
+        Half::Public => load_half(other, Half::Secret).map(|secret| compare(&secret, key)),
+    };
+    result.unwrap_or_else(Pair::Unknown)
+}
+
+/// Why the files at `paths` cannot be compared, if they cannot: one is missing, or is not a
+/// regular file. None is opened, because opening a named pipe would block.
+fn not_comparable(paths: &[&Path]) -> Option<Pair> {
     let mut problem = None;
-    for path in [secret, public] {
+    for path in paths {
         match fs::metadata(path) {
             Ok(m) if m.is_file() => {}
             Ok(_) => problem = Some(format!("{} is not a regular file", path.display())),
@@ -134,31 +173,36 @@ pub fn check_pair(secret: &Path, public: &Path) -> Pair {
                     io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
                 ) =>
             {
-                return Pair::Incomplete;
+                return Some(Pair::Incomplete);
             }
             Err(e) => problem = Some(format!("{}: {e}", path.display())),
         }
     }
-    match problem {
-        Some(problem) => Pair::Unknown(problem),
-        None => compare(secret, public).unwrap_or_else(Pair::Unknown),
-    }
+    problem.map(Pair::Unknown)
 }
 
-/// The secret key is read into memory that is wiped, and only its public half is used.
-fn compare(secret: &Path, public: &Path) -> Result<Pair, String> {
-    let bad = |path: &Path, e| format!("{}: {}", path.display(), describe(e));
-    let text = read_bounded(secret, MAX_KEY_FILE)?;
-    let secret_key = SecretKey::from_armor(text.expose_secret()).map_err(|e| bad(secret, e))?;
-    let text = read_bounded(public, MAX_KEY_FILE)?;
-    let public_key = PublicKey::from_armor(text.expose_secret()).map_err(|e| bad(public, e))?;
-    if secret_key.public_key() == &public_key {
-        return Ok(Pair::Matches);
+/// The public key in the key file `path`. A secret key is read into memory that is wiped, and
+/// only its public half is kept.
+fn load_half(path: &Path, half: Half) -> Result<PublicKey, String> {
+    let text = read_bounded(path, MAX_KEY_FILE)?;
+    let text = text.expose_secret();
+    match half {
+        Half::Secret => SecretKey::from_armor(text).map(|key| key.public_key().clone()),
+        Half::Public => PublicKey::from_armor(text),
     }
-    Ok(Pair::Differs {
-        secret: *secret_key.fingerprint(),
-        public: *public_key.fingerprint(),
-    })
+    .map_err(|e| format!("{}: {}", path.display(), describe(e)))
+}
+
+/// Compares the public half of the secret key with the public key.
+fn compare(secret: &PublicKey, public: &PublicKey) -> Pair {
+    if secret == public {
+        Pair::Matches
+    } else {
+        Pair::Differs {
+            secret: *secret.fingerprint(),
+            public: *public.fingerprint(),
+        }
+    }
 }
 
 /// The secret key file that a public key file named FILE.pub belongs to, if it is named so.
@@ -169,23 +213,26 @@ fn secret_path_for(public: &Path) -> Option<PathBuf> {
 
 /// The key file `input` and its other half, as (secret, public), if `input` has a name to
 /// find the other half by.
-fn pair_of(input: Option<&Path>, is_secret: bool) -> Option<(PathBuf, PathBuf)> {
+fn pair_of(input: Option<&Path>, half: Half) -> Option<(PathBuf, PathBuf)> {
     let path = input_path(input)?;
-    if is_secret {
-        Some((path.to_owned(), public_path_for(path)))
-    } else {
-        Some((secret_path_for(path)?, path.to_owned()))
+    match half {
+        Half::Secret => Some((path.to_owned(), public_path_for(path))),
+        Half::Public => Some((secret_path_for(path)?, path.to_owned())),
     }
 }
 
 /// For `afterq inspect`: a line on whether the key file it describes and its other half
-/// belong together, if there is another half, and the warning if they don't.
-pub fn describe_pair(input: Option<&Path>, is_secret: bool) {
-    let Some((secret, public)) = pair_of(input, is_secret) else {
+/// belong together, if there is another half, and the warning if they don't. `key` is the
+/// public key of the `half` that was read from `input`.
+pub fn describe_pair(input: Option<&Path>, key: &PublicKey, half: Half) {
+    let Some((secret, public)) = pair_of(input, half) else {
         return;
     };
-    let other = if is_secret { &public } else { &secret };
-    let pair = check_pair(&secret, &public);
+    let other = match half {
+        Half::Secret => &public,
+        Half::Public => &secret,
+    };
+    let pair = check_other_half(key, half, other);
     let text = match &pair {
         Pair::Incomplete => return,
         Pair::Matches => format!("matches {}", other.display()),
@@ -194,31 +241,49 @@ pub fn describe_pair(input: Option<&Path>, is_secret: bool) {
     };
     println!("  key pair:    {text}");
     if let Pair::Differs { .. } = pair {
-        warn_pair(&secret, &public, &pair);
+        warn_pair(&secret, &public, &pair, false);
     }
 }
 
 /// For `afterq keygen`, before it touches an existing pair: says if its halves don't belong
-/// together, or if that could not be found out. Never fails the command.
-pub fn warn_mismatched_pair(secret: &Path, public: &Path) {
-    warn_pair(secret, public, &check_pair(secret, public));
+/// together, or if that could not be found out. Never fails the command. `force` is whether
+/// `keygen` goes on to replace the pair.
+pub fn warn_mismatched_pair(secret: &Path, public: &Path, force: bool) {
+    warn_pair(secret, public, &check_pair(secret, public), force);
 }
 
-fn warn_pair(secret: &Path, public: &Path, pair: &Pair) {
+/// `replacing`: this command is about to replace both files, which deletes the secret key in
+/// `secret`, so advice to keep that key would be wrong.
+fn warn_pair(secret: &Path, public: &Path, pair: &Pair, replacing: bool) {
     let (s, p) = (secret.display(), public.display());
     match pair {
         Pair::Incomplete | Pair::Matches => {}
         Pair::Differs {
             secret: secret_fingerprint,
             public: public_fingerprint,
-        } => eprintln!(
-            "afterq: warning: {p} is not the public key of {s}, so files sealed to {p} cannot be \
-             opened with {s}. Unless an `afterq keygen` is still running, an interrupted \
-             `keygen --force` may have left them so, and may have kept the secret key that \
-             belongs to {p} aside: `afterq leftovers {s}` lists such files. Until you know which \
-             key you need, do not give out {p}, and keep every secret key. Fingerprint of {p}: \
-             {public_fingerprint}; of {s}: {secret_fingerprint}."
-        ),
+        } => {
+            let advice = if replacing {
+                format!(
+                    "This `keygen --force` replaces both files and, once the new pair is in \
+                     place, deletes the secret key that was in {s}. It does not remove secret \
+                     keys kept aside earlier: keep those until you know that no file you need \
+                     is sealed to them."
+                )
+            } else {
+                format!(
+                    "Until you know which key you need, do not give out {p}, and keep every \
+                     secret key."
+                )
+            };
+            eprintln!(
+                "afterq: warning: {p} is not the public key of {s}, so files sealed to {p} \
+                 cannot be opened with {s}. Unless an `afterq keygen` is still running, an \
+                 interrupted `keygen --force` may have left them so, and may have kept the \
+                 secret key that belongs to {p} aside: `afterq leftovers {s}` lists such \
+                 files. {advice} Fingerprint of {p}: {public_fingerprint}; of {s}: \
+                 {secret_fingerprint}."
+            );
+        }
         Pair::Unknown(why) => {
             eprintln!(
                 "afterq: warning: could not check whether {s} and {p} belong together: {why}"
@@ -243,9 +308,9 @@ mod tests {
 
     #[test]
     fn standard_input_has_no_other_half() {
-        for is_secret in [true, false] {
-            assert_eq!(pair_of(None, is_secret), None);
-            assert_eq!(pair_of(Some(Path::new("-")), is_secret), None);
+        for half in [Half::Secret, Half::Public] {
+            assert_eq!(pair_of(None, half), None);
+            assert_eq!(pair_of(Some(Path::new("-")), half), None);
         }
     }
 }

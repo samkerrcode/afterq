@@ -12,7 +12,7 @@ use afterq::io::ArmorReader;
 use afterq::registry::KemInfo;
 use afterq::{PublicKey, SecretKey, Status, Suite};
 
-use crate::recovery::describe_pair;
+use crate::recovery::{Half, describe_pair};
 use crate::{MAX_KEY_FILE, describe, peek_input, read_key_file};
 
 fn status(s: Status) -> String {
@@ -39,7 +39,7 @@ pub fn run(input: Option<&Path>) -> Result<(), String> {
                 &key.fingerprint().to_string(),
                 key.key_id(),
             );
-            describe_pair(input, false);
+            describe_pair(input, &key, Half::Public);
             Ok(())
         }
         Some(Label::SecretKey) => {
@@ -51,7 +51,7 @@ pub fn run(input: Option<&Path>) -> Result<(), String> {
                 &key.fingerprint().to_string(),
                 key.key_id(),
             );
-            describe_pair(input, true);
+            describe_pair(input, key.public_key(), Half::Secret);
             Ok(())
         }
         Some(Label::EncryptedFile) => envelope(
