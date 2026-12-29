@@ -88,7 +88,8 @@ Exit status: 0 success, 1 failure, 2 usage error.
 ";
 
 fn main() -> ExitCode {
-    let argv: Vec<String> = std::env::args().skip(1).collect();
+    // Not `args()`, which panics if one is not valid Unicode, as a file name need not be.
+    let argv: Vec<_> = std::env::args_os().skip(1).collect();
     let command = match args::parse(&argv) {
         Ok(c) => c,
         Err(Usage(message)) => {

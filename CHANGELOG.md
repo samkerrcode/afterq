@@ -117,6 +117,12 @@ Everything here is **experimental and unaudited**.
   (`.NAME.afterq-…`) because that name could not be removed. After `open -o`, deleting only the
   visible file would leave the plaintext on disk.
   ([#30](https://github.com/samkerrcode/afterq/issues/30))
+- `afterq` no longer panics on an argument that is not valid Unicode. File names are used exactly
+  as given, in every place that takes one, including `--output=FILE`; messages show the part
+  that is not Unicode as `�`. Anything else, such as a `--context` or a suite, must be valid
+  Unicode, or it is a usage error (exit status 2); `--context-hex` takes any bytes. An argument
+  such as `--=x`, whose `x` was ignored, is now a usage error too.
+  ([#70](https://github.com/samkerrcode/afterq/issues/70))
 - When these commands refuse to replace an existing file that is empty, they say that it may be
   a placeholder left by an interrupted command. This can happen on file systems without hard
   links. ([#30](https://github.com/samkerrcode/afterq/issues/30))

@@ -1,5 +1,9 @@
 //! Hand-written argument parsing (std only).
+//!
+//! File names are kept exactly as the system gives them, because they need not be valid Unicode.
+//! Everything else must be, or it is a usage error (issue #70).
 
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
 use afterq::{KemId, MAX_CONTEXT_LEN, Suite};
@@ -118,33 +122,72 @@ struct Raw {
     positional: Vec<PathBuf>,
 }
 
+/// Splits `--name=value`, which is the same as `--name value`, at the first `=`. Any other option
+/// is all name.
+fn split_option(arg: &OsStr) -> Result<(&str, Option<OsString>), Usage> {
+    // In this encoding ASCII is itself, and part of nothing else.
+    let bytes = arg.as_encoded_bytes();
+    let equals = match bytes.iter().position(|b| *b == b'=') {
+        // Not `--=value`: `--` takes none.
+        Some(at) if at > 2 && bytes.starts_with(b"--") => Some(at),
+        _ => None,
+    };
+    let name = &bytes[..equals.unwrap_or(bytes.len())];
+    let Ok(name) = str::from_utf8(name) else {
+        return usage(format!("unknown option \"{}\"", name.escape_ascii()));
+    };
+    let value = equals.map(|_| value_after(arg, name)).transpose()?;
+    Ok((name, value))
+}
+
+/// The value in `arg`, which is `name`, `=` and the value, exactly as given.
+///
+/// `OsStr` cannot be cut without `unsafe` (`slice_encoded_bytes` is unstable, rust-lang/rust
+/// issue 118485), so this goes through what a string is made of on each platform: bytes on Unix,
+/// 16-bit units on Windows. Elsewhere only a value that is valid Unicode can be taken out.
+// Only the last branch can fail.
+#[allow(clippy::unnecessary_wraps)]
+fn value_after(arg: &OsStr, name: &str) -> Result<OsString, Usage> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Ok(OsStr::from_bytes(&arg.as_bytes()[name.len() + 1..]).to_owned())
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        let start = name.encode_utf16().count() + 1;
+        let value: Vec<u16> = arg.encode_wide().skip(start).collect();
+        Ok(OsString::from_wide(&value))
+    }
+    #[cfg(not(any(unix, windows)))]
+    match arg.to_str() {
+        Some(arg) => Ok(arg[name.len() + 1..].into()),
+        None => usage(format!("give {name} and its value as two arguments")),
+    }
+}
+
 /// Parses the arguments after the program name.
-pub fn parse(args: &[String]) -> Result<Command, Usage> {
+pub fn parse(args: &[OsString]) -> Result<Command, Usage> {
     let Some((first, rest)) = args.split_first() else {
         return Ok(Command::Help);
     };
-    let command = first.as_str();
-    match command {
-        "-h" | "--help" | "help" => return Ok(Command::Help),
-        "-V" | "--version" | "version" => return Ok(Command::Version),
-        "keygen" | "seal" | "open" | "inspect" | "leftovers" => {}
-        other => return usage(format!("unknown command {other:?}")),
-    }
+    let command = match first.to_str() {
+        Some("-h" | "--help" | "help") => return Ok(Command::Help),
+        Some("-V" | "--version" | "version") => return Ok(Command::Version),
+        Some(name @ ("keygen" | "seal" | "open" | "inspect" | "leftovers")) => name,
+        _ => return usage(format!("unknown command {first:?}")),
+    };
     let mut raw = Raw::default();
     let mut it = rest.iter();
     let mut only_positional = false;
     while let Some(arg) = it.next() {
-        let arg = arg.as_str();
-        if only_positional || arg == "-" || !arg.starts_with('-') {
+        if only_positional || arg == "-" || !arg.as_encoded_bytes().starts_with(b"-") {
             raw.positional.push(PathBuf::from(arg));
             continue;
         }
-        // `--name=value` is the same as `--name value`.
-        let (name, inline) = match arg.split_once('=') {
-            Some((n, v)) if n.starts_with("--") => (n, Some(v.to_owned())),
-            _ => (arg, None),
-        };
-        let mut value = || -> Result<String, Usage> {
+        let (name, inline) = split_option(arg)?;
+        let mut value = || -> Result<OsString, Usage> {
             match &inline {
                 Some(v) => Ok(v.clone()),
                 None => it
@@ -153,27 +196,38 @@ pub fn parse(args: &[String]) -> Result<Command, Usage> {
                     .ok_or_else(|| Usage(format!("{name} needs a value"))),
             }
         };
+        // For every value that is not a file name.
+        let mut text = || -> Result<String, Usage> {
+            value()?
+                .into_string()
+                .map_err(|_| Usage(format!("the value of {name} is not valid Unicode")))
+        };
         match name {
             "--" => only_positional = true,
             "-h" | "--help" => return Ok(Command::Help),
-            "-s" | "--suite" => raw.suite = Some(parse_suite(&value()?)?),
-            "--kem" => raw.kem = Some(parse_kem(&value()?)?),
+            "-s" | "--suite" => raw.suite = Some(parse_suite(&text()?)?),
+            "--kem" => raw.kem = Some(parse_kem(&text()?)?),
             "-r" | "--recipient" => raw.recipients.push(PathBuf::from(value()?)),
             "-k" | "--key" | "-i" | "--identity" => raw.keys.push(PathBuf::from(value()?)),
             "-c" | "--context" => {
                 if raw.context.is_some() {
                     return usage("give the context once");
                 }
-                raw.context = Some(value()?.into_bytes());
+                let context = value()?.into_string().map_err(|_| {
+                    Usage(format!(
+                        "the value of {name} is not valid Unicode; --context-hex takes any bytes"
+                    ))
+                })?;
+                raw.context = Some(context.into_bytes());
             }
             "--context-hex" => {
                 if raw.context.is_some() {
                     return usage("give the context once");
                 }
-                raw.context = Some(parse_hex(&value()?)?);
+                raw.context = Some(parse_hex(&text()?)?);
             }
             "--allow-experimental" => raw.allow_experimental = true,
-            "--require-suite" => raw.require_suite = Some(parse_suite(&value()?)?),
+            "--require-suite" => raw.require_suite = Some(parse_suite(&text()?)?),
             "-a" | "--armor" => raw.armor = true,
             "-o" | "--output" => raw.output = Some(PathBuf::from(value()?)),
             "--force" => raw.force = true,
@@ -310,8 +364,174 @@ mod tests {
     use super::*;
 
     fn p(args: &str) -> Result<Command, Usage> {
-        let v: Vec<String> = args.split_whitespace().map(String::from).collect();
+        let v: Vec<OsString> = args.split_whitespace().map(OsString::from).collect();
         parse(&v)
+    }
+
+    /// `before` and `after` around something that is not valid Unicode, as a file name can have.
+    #[cfg(any(unix, windows))]
+    fn odd(before: &str, after: &str) -> OsString {
+        #[cfg(unix)]
+        let middle = <OsString as std::os::unix::ffi::OsStringExt>::from_vec(vec![0xff]);
+        // A surrogate without its other half.
+        #[cfg(windows)]
+        let middle = <OsString as std::os::windows::ffi::OsStringExt>::from_wide(&[0xd800]);
+        let mut s = OsString::from(before);
+        s.push(middle);
+        s.push(after);
+        assert!(s.to_str().is_none());
+        s
+    }
+
+    /// Issue #70: a file name reaches the command exactly as given, wherever it stands.
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn file_names_need_not_be_unicode() {
+        let command = |args: &[&OsStr]| {
+            let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+            parse(&args).unwrap()
+        };
+        let s = OsStr::new;
+        // The last has an `=` and a character of several bytes, or two units, of its own.
+        for name in [
+            odd("k", ".key"),
+            odd("", ""),
+            odd("-", ""),
+            odd("--output=", ""),
+            odd("a=\u{1f511}", "=é"),
+        ] {
+            let path = PathBuf::from(&name);
+            let inline = |option: &str| {
+                let mut arg = OsString::from(option);
+                arg.push("=");
+                arg.push(&name);
+                arg
+            };
+            let keygen = Command::Keygen(Keygen {
+                kem: None,
+                suite: None,
+                output: path.clone(),
+                force: false,
+            });
+            assert_eq!(command(&[s("keygen"), s("-o"), &name]), keygen);
+            assert_eq!(command(&[s("keygen"), s("--output"), &name]), keygen);
+            assert_eq!(command(&[s("keygen"), &inline("--output")]), keygen);
+
+            let seal = [
+                s("seal"),
+                s("-r"),
+                &name,
+                &inline("--recipient"),
+                s("--"),
+                &name,
+            ];
+            let Command::Seal(seal) = command(&seal) else {
+                panic!("not seal")
+            };
+            assert_eq!(seal.recipients, [path.clone(), path.clone()]);
+            assert_eq!(seal.input, Some(path.clone()));
+
+            let open = [
+                s("open"),
+                s("-k"),
+                &name,
+                &inline("--key"),
+                &inline("--identity"),
+            ];
+            let Command::Open(open) = command(&open) else {
+                panic!("not open")
+            };
+            assert_eq!(open.keys, [path.clone(), path.clone(), path.clone()]);
+
+            let inspect = Command::Inspect(Some(path.clone()));
+            assert_eq!(command(&[s("inspect"), s("--"), &name]), inspect);
+            if !name.as_encoded_bytes().starts_with(b"-") {
+                assert_eq!(command(&[s("inspect"), &name]), inspect);
+            }
+            assert_eq!(
+                command(&[s("leftovers"), s("--delete"), s("--"), &name]),
+                Command::Leftovers(Leftovers {
+                    file: path,
+                    delete: true,
+                })
+            );
+        }
+    }
+
+    /// Issue #70: what is not a file name must be valid Unicode.
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn text_that_is_not_unicode_is_a_usage_error() {
+        let refused = |args: &[&OsStr]| {
+            let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+            let Err(Usage(message)) = parse(&args) else {
+                panic!("accepted {args:?}")
+            };
+            message
+        };
+        let s = OsStr::new;
+        let value = odd("x-wing", "");
+        assert!(refused(&[&value]).starts_with("unknown command \"x-wing"));
+        for (command, options) in [
+            ("keygen", &["-s", "--suite", "--kem"][..]),
+            ("seal", &["-c", "--context", "--context-hex"]),
+            ("open", &["--require-suite"]),
+        ] {
+            for option in options {
+                let message = refused(&[s(command), s(option), &value]);
+                let want = format!("the value of {option} is not valid Unicode");
+                assert!(message.starts_with(&want), "{message}");
+                let is_context = matches!(*option, "-c" | "--context");
+                assert_eq!(
+                    message.ends_with("--context-hex takes any bytes"),
+                    is_context
+                );
+                if option.starts_with("--") {
+                    let inline = odd(&format!("{option}=x-wing"), "");
+                    assert_eq!(refused(&[s(command), &inline]), message);
+                }
+            }
+        }
+        for option in [
+            odd("-", ""),
+            odd("--", ""),
+            odd("--output", "=f"),
+            odd("-o=", ""),
+            odd("--=", ""),
+        ] {
+            let message = refused(&[s("keygen"), &option]);
+            assert!(message.starts_with("unknown option \"-"), "{message}");
+        }
+        let message = refused(&[s("keygen"), &odd("--force=", "")]);
+        assert_eq!(message, "--force takes no value");
+        let message = refused(&[s("keygen"), &odd("--forced=", "")]);
+        assert_eq!(message, "unknown option \"--forced\" for keygen");
+    }
+
+    #[test]
+    fn a_missing_value_is_named() {
+        for option in ["-c", "--context", "--context-hex", "--kem", "-o"] {
+            let Err(Usage(message)) = p(&format!("keygen {option}")) else {
+                panic!("accepted {option}")
+            };
+            assert_eq!(message, format!("{option} needs a value"));
+        }
+    }
+
+    #[test]
+    fn a_value_after_an_equals_sign() {
+        for (args, output) in [
+            ("keygen --output=a=b", "a=b"),
+            ("keygen --output=é=🔑", "é=🔑"),
+            ("keygen --output==", "="),
+            ("keygen --output=--force", "--force"),
+            ("keygen --output=", ""),
+        ] {
+            let Command::Keygen(k) = p(args).unwrap() else {
+                panic!("{args}")
+            };
+            assert_eq!(k.output, PathBuf::from(output), "{args}");
+        }
     }
 
     #[test]
@@ -392,6 +612,9 @@ mod tests {
             "leftovers --delete=yes a",
             "open -k a --delete",
             "inspect --delete a",
+            "inspect --=a",
+            "inspect --é=a",
+            "keygen -o=a",
             "seal -r",
         ] {
             assert!(p(bad).is_err(), "{bad}");
