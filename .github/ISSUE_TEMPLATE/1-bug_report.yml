@@ -85,7 +85,7 @@ body:
       description: Your best guess is fine.
       multiple: true
       options:
-        - CLI (keygen, seal, open, inspect)
+        - CLI (keygen, seal, open, inspect, leftovers)
         - One-shot seal / open
         - Streaming (Sealer, Opener, afterq::io)
         - Key files and armor

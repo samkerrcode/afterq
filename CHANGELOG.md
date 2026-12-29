@@ -7,6 +7,17 @@ Everything here is **experimental and unaudited**.
 
 ## [Unreleased]
 
+### Added
+
+- `afterq leftovers FILE` lists the hidden files that an interrupted command may have left next
+  to `FILE` or `FILE.pub`, without running a command that writes there. It goes by file names
+  only, and opens, changes and deletes nothing.
+  ([#28](https://github.com/samkerrcode/afterq/issues/28))
+- `afterq inspect` on a key file, and `afterq keygen`, say if `FILE` and `FILE.pub` do not belong
+  together. A `keygen --force` killed between publishing the two files leaves them so, and files
+  sealed to that `FILE.pub` cannot be opened with that `FILE`. To compare them, `inspect FILE.pub`
+  now also reads `FILE`, if it exists. (#28)
+
 ### Removed
 
 - **Breaking:** the module `afterq::hpke` is no longer public. Use `seal` and `open`, or their

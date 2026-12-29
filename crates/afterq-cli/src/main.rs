@@ -6,6 +6,7 @@
 
 mod args;
 mod inspect;
+mod recovery;
 
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, BufWriter, Cursor, IsTerminal, Read, Write};
@@ -15,13 +16,14 @@ use std::process::ExitCode;
 use afterq::armor::Label;
 use afterq::io::{
     Access, ArmorReader, ArmorWriter, Overwrite, SealWriter, StagedFile, afterq_error,
-    is_limit_exceeded, leftover_files, open_stream, open_to_path, open_to_vec, sibling_kept_path,
+    is_limit_exceeded, open_stream, open_to_path, open_to_vec, sibling_kept_path,
 };
 use afterq::{
     Error, KemId, KeySet, OpenPolicy, PublicKey, SealPolicy, SecretKey, SecretVec, Status, Suite,
 };
 
 use args::{Command, Keygen, Open, Seal, Usage};
+use recovery::{warn_leftovers, warn_mismatched_pair};
 
 /// The most plaintext `afterq open` holds in memory when it writes verified output to
 /// standard output (decision D2.3). Larger objects need `-o FILE` or `--provisional`.
@@ -37,6 +39,7 @@ Usage:
   afterq seal -r PUBKEY... [-s SUITE] [-c CONTEXT] --allow-experimental [-a] [-o OUT] [--force] [IN]
   afterq open -k KEY... [-c CONTEXT] [--require-suite SUITE] [--provisional] [-o OUT] [--force] [IN]
   afterq inspect [IN]
+  afterq leftovers FILE
   afterq --version | --help
 
 keygen   Writes a secret key to FILE and its public key to FILE.pub. On Unix the secret
@@ -49,7 +52,11 @@ open     Decrypts IN with any of the secret keys. With -o, the plaintext reaches
          leave behind); on standard output it is held in memory (up to 64 MiB) until
          then, unless --provisional streams it unverified.
 inspect  Describes an encrypted file or key file, and the status of every algorithm in it.
-         Nothing is decrypted.
+         Nothing is decrypted. For a key file (FILE or FILE.pub) it also reads the other one
+         and says whether the two belong together.
+leftovers
+         Lists hidden files that an interrupted command may have left next to FILE or
+         FILE.pub. It goes by their names: it opens, changes and deletes nothing.
 
 Options:
   -s, --suite SUITE         default, default-xchacha, cnsa2, embedded (default: default)
@@ -92,6 +99,7 @@ fn main() -> ExitCode {
         Command::Seal(s) => seal(&s),
         Command::Open(o) => open(&o),
         Command::Inspect(input) => inspect::run(input.as_deref()),
+        Command::Leftovers(file) => recovery::leftovers(&file),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -164,7 +172,7 @@ pub(crate) fn read_key_file(reader: impl Read, limit: u64) -> io::Result<SecretV
     Ok(text)
 }
 
-fn read_bounded(path: &Path, limit: u64) -> Result<SecretVec, String> {
+pub(crate) fn read_bounded(path: &Path, limit: u64) -> Result<SecretVec, String> {
     let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     read_key_file(file, limit).map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -212,63 +220,6 @@ fn exists_message(path: &Path) -> String {
     format!("{} exists; pass --force to replace it", path.display())
 }
 
-/// Warns about hidden files next to `dest` that an interrupted `afterq` command may have
-/// left (issue #13): nothing else would ever find them. A name is all it goes by, so it
-/// claims nothing about what a file holds and never says to delete one: it may be in use,
-/// or the only copy of a secret key, under a name from this release or from 0.1.0.
-/// Never fails the command: if the directory cannot be read, it says so and goes on.
-fn warn_leftovers(dest: &Path) {
-    let found = match leftover_files(dest) {
-        Ok(found) => found,
-        // No directory, or no file name: nothing can be there, and the command itself
-        // reports the bad destination.
-        Err(e)
-            if matches!(
-                e.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::InvalidInput
-            ) =>
-        {
-            return;
-        }
-        Err(e) => {
-            eprintln!(
-                "afterq: warning: could not check for hidden files an interrupted `afterq` \
-                 command may have left next to {}: {e}",
-                dest.display()
-            );
-            return;
-        }
-    };
-    for f in found {
-        if f.kept_aside {
-            eprintln!(
-                "afterq: warning: {} may be an earlier secret key for {} that an \
-                 interrupted `keygen --force` kept aside. It may be the only key that opens \
-                 files sealed to it: keep it. To restore it, make sure no `afterq keygen` is \
-                 still running, and check with `afterq inspect` that its fingerprint is the \
-                 one you expect (for example, the one senders have for your public key; the \
-                 public key file may no longer match it). Then move {} aside, without \
-                 deleting it, and rename this file to that name. Delete neither key until \
-                 you know that no file you need is sealed to it.",
-                f.path.display(),
-                dest.display(),
-                dest.display()
-            );
-        } else {
-            eprintln!(
-                "afterq: warning: {} has the name of a hidden file staged for {}. Unless an \
-                 `afterq` command is still writing it, one was interrupted. It may hold \
-                 incomplete output, plaintext that was never authenticated, or a secret key \
-                 (afterq 0.1.0 also kept the earlier secret key under this name during \
-                 `keygen --force`). Do not trust its contents, and remove it only once you \
-                 know that nothing needs it.",
-                f.path.display(),
-                dest.display()
-            );
-        }
-    }
-}
-
 /// Writes `bytes` to a new staged file for `dest` and syncs it. Nothing appears at `dest`
 /// until it is published.
 fn stage(dest: &Path, access: Access, bytes: &[u8]) -> Result<StagedFile, String> {
@@ -288,12 +239,14 @@ fn stage(dest: &Path, access: Access, bytes: &[u8]) -> Result<StagedFile, String
 /// key is first moved aside under a hidden name and put back if either file cannot be
 /// published, so a failure never loses the key that opens existing files; it is deleted
 /// only once the new pair is in place. If the process is killed in between, it is still
-/// there, as `.FILE.afterq-old-…`, and the next `keygen` for FILE says so.
+/// there, as `.FILE.afterq-old-…`, and the next `keygen` for FILE says so. It also says so if
+/// the kill left the new secret key next to the old public key.
 fn keygen(k: &Keygen) -> Result<(), String> {
     let kem = kem_for(k);
     let public_path = public_path_for(&k.output);
     warn_leftovers(&k.output);
     warn_leftovers(&public_path);
+    warn_mismatched_pair(&k.output, &public_path);
     for path in [&k.output, &public_path] {
         if !k.force && exists(path) {
             return Err(exists_message(path));
@@ -403,14 +356,14 @@ fn replace_key_pair(
     Ok(())
 }
 
-fn public_path_for(secret: &Path) -> PathBuf {
+pub(crate) fn public_path_for(secret: &Path) -> PathBuf {
     let mut name = secret.as_os_str().to_owned();
     name.push(".pub");
     PathBuf::from(name)
 }
 
 /// The input file, or standard input for none or `-`.
-fn input_path(input: Option<&Path>) -> Option<&Path> {
+pub(crate) fn input_path(input: Option<&Path>) -> Option<&Path> {
     input.filter(|p| p.as_os_str() != "-")
 }
 
