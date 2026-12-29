@@ -1,5 +1,9 @@
 //! Phase 0 demo: a KEM round trip for every post-quantum KEM in the registry, through the
-//! backend compiled into this build.
+//! `rustcrypto` backend.
+//!
+//! This demo is about layer 0, which `afterq` does not export: it uses the internal crates
+//! `afterq-core` and `afterq-backend-rustcrypto`, which promise no stability. An application
+//! seals and opens instead (`hello_seal.rs`).
 //!
 //! The KEMs are chosen by their 16-bit wire identifiers, the way a header parser will choose
 //! them in Phase 1, and include a GREASE identifier that must be refused. For each KEM the
@@ -16,8 +20,8 @@
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use afterq::primitives::DynKem;
-use afterq::{Error, KemId, KeyEncoding};
+use afterq_core::dynamic::DynKem;
+use afterq_core::{Backend, Error, KemId, KeyEncoding};
 
 /// Wire identifiers to try: ML-KEM-768, ML-KEM-1024, X-Wing, and a GREASE value.
 const WIRE_IDS: [u16; 4] = [0xFE41, 0xFE42, 0xFE7A, 0x1A1A];
@@ -27,7 +31,8 @@ const SAMPLES: usize = 51;
 
 fn main() -> ExitCode {
     println!("AfterQ Phase 0 demo: KEM round trip (experimental, unaudited)\n");
-    println!("{}", afterq::backend_info());
+    let backend = afterq_backend_rustcrypto::backend();
+    println!("{}", backend.info());
     if cfg!(debug_assertions) {
         println!("note: debug build; run with --release for representative timings\n");
     }
@@ -35,7 +40,7 @@ fn main() -> ExitCode {
     let mut failures = 0;
     for raw in WIRE_IDS {
         let id = KemId::from_u16(raw);
-        let outcome = match afterq::backend().kem(id) {
+        let outcome = match backend.kem(id) {
             Ok(kem) => round_trip(kem),
             Err(Error::UnknownAlgorithm) if id.is_grease() => {
                 println!("{id}\n  refused as expected: {}\n", Error::UnknownAlgorithm);
@@ -144,7 +149,7 @@ fn round_trip(kem: &dyn DynKem) -> Result<(), String> {
 }
 
 /// Median wall-clock time of `SAMPLES` runs of `f`.
-fn median(mut f: impl FnMut() -> afterq::Result<()>) -> Result<Duration, String> {
+fn median(mut f: impl FnMut() -> afterq_core::Result<()>) -> Result<Duration, String> {
     let mut times = Vec::with_capacity(SAMPLES);
     for _ in 0..SAMPLES {
         let start = Instant::now();

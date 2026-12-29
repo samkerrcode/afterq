@@ -44,8 +44,8 @@ pub enum Label {
 }
 
 impl Label {
-    /// Every label.
-    pub const ALL: [Label; 3] = [Label::PublicKey, Label::SecretKey, Label::EncryptedFile];
+    /// Every label. A slice, so that a new label does not change its type.
+    pub const ALL: &'static [Label] = &[Label::PublicKey, Label::SecretKey, Label::EncryptedFile];
 
     /// The label text between `BEGIN ` and the closing dashes.
     pub const fn as_str(self) -> &'static str {
@@ -80,7 +80,8 @@ impl Label {
     /// decoder: the decoder still checks everything.
     pub fn detect(text: &[u8]) -> Option<Label> {
         Label::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .find(|label| text.starts_with(label.begin_line().as_bytes()))
     }
 }
@@ -532,7 +533,7 @@ mod tests {
         );
         assert!(d.finish().is_err());
         // Every BEGIN and END line fits the line limit.
-        for label in Label::ALL {
+        for &label in Label::ALL {
             assert!(label.begin_line().len() <= MAX_LINE_LEN);
             assert!(label.end_line().len() <= MAX_LINE_LEN);
         }

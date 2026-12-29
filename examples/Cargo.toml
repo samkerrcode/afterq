@@ -11,6 +11,9 @@ publish = false
 # `afterq::io` adapters the streaming demos use.
 [dev-dependencies]
 afterq = { workspace = true, features = ["std"] }
+# Only for `kem_roundtrip`, the layer 0 demo. Applications depend on `afterq` alone.
+afterq-core = { workspace = true, features = ["alloc"] }
+afterq-backend-rustcrypto = { workspace = true, features = ["alloc"] }
 
 [[example]]
 name = "kem_roundtrip"

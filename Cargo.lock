@@ -84,6 +84,8 @@ name = "afterq-examples"
 version = "0.1.1"
 dependencies = [
  "afterq",
+ "afterq-backend-rustcrypto",
+ "afterq-core",
 ]
 
 [[package]]

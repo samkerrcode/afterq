@@ -22,7 +22,7 @@ use crate::format::{
     RawExtension, RawStanza,
 };
 use crate::hpke;
-use crate::keys::{Keys, PublicKey, SecretKey};
+use crate::keys::{Keys, PublicKey, SecretKey, find_key};
 use crate::schedule::{self, Subkeys};
 use crate::stream::{self, ChunkCounter, ChunkOpener, ChunkParams, ChunkSealer};
 
@@ -732,7 +732,7 @@ pub(crate) fn verify_header(
         .stanzas()
         .iter()
         .filter_map(|s| s.hpke)
-        .filter_map(|s| keys.find(s.kem, &s.key_id).map(|key| (s, key)))
+        .filter_map(|s| find_key(keys, s.kem, &s.key_id).map(|key| (s, key)))
         .peekable();
     if candidates.peek().is_none() {
         return Err(Error::NoRecipient);
@@ -863,7 +863,7 @@ mod tests {
     #[test]
     fn every_suite_round_trips_attached_and_detached() {
         let policy = OpenPolicy::default();
-        for suite in Suite::ALL {
+        for &suite in Suite::ALL {
             let sk = SecretKey::generate_for(suite).unwrap();
             for len in [0, 1, 255, 65536, 65537, 200_000] {
                 let pt: Vec<u8> = (0..len).map(|i: usize| (i * 7).to_le_bytes()[0]).collect();
@@ -893,7 +893,7 @@ mod tests {
     #[test]
     fn sealing_needs_an_opt_in_for_experimental_algorithms() {
         let sk = key(KemId::X_WING);
-        for suite in Suite::ALL {
+        for &suite in Suite::ALL {
             let pk = SecretKey::generate_for(suite).unwrap();
             assert_eq!(
                 seal(suite, &[pk.public_key()], b"", &SealPolicy::default(), b"x").unwrap_err(),
