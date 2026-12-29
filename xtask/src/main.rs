@@ -4,6 +4,8 @@
 //! |---|---|
 //! | `kat [--verbose]` | Known-answer and negative tests with a report |
 //! | `vectors [--check]` | Regenerates the `PQE1` golden vectors and the SPEC.md hexdump; `--check` fails if they are out of date |
+//! | `artifacts [--tags]` | Checks every released golden vector entry against `compat/released-artifacts.txt`, independently of the generator; `--tags` also checks that file against the release tags (`artifacts.rs`) |
+//! | `api` | Compares the public API with the last release (`cargo-semver-checks`, pinned) and fails on every finding not listed in `compat/api-findings.json` (`api.rs`) |
 //! | `fuzz [--seconds N] [--seed S]` | Runs the mutation fuzzer on the header parser, `open`, the streaming `Opener`, key records and armor (default 60 s) |
 //! | `examples` | Runs every demo (release build): the example programs, then the shell demos in `demos/` where `bash` is available |
 //! | `bench` | Runs the primitive and envelope benchmarks and writes `docs/benchmarks.md` |
@@ -13,8 +15,11 @@
 //! | `release prepare X.Y.Z [--dry-run] [--date YYYY-MM-DD]` | Writes the release metadata of a release PR: versions, `=` pins, `Cargo.lock`, the CHANGELOG section and links, the README's demo download (`release.rs`) |
 //! | `release check X.Y.Z` | Release preflight: versions, pins, lockfile, CHANGELOG, README, then a locked publish dry run and the packaged README and license files |
 
+mod api;
+mod artifacts;
 mod json;
 mod release;
+mod sha256;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -48,6 +53,8 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("kat") => kat(flag("--verbose")),
         Some("vectors") => vectors(flag("--check")),
+        Some("artifacts") => artifacts::main(&args[1..]),
+        Some("api") => api::check(),
         Some("fuzz") => fuzz(value("--seconds").unwrap_or("60"), value("--seed")),
         Some("examples") => examples(),
         Some("bench") => bench(),
@@ -57,8 +64,8 @@ fn main() -> ExitCode {
         Some("release") => release::main(&args[1..]),
         _ => {
             eprintln!(
-                "usage: cargo xtask <kat [--verbose] | vectors [--check] | fuzz [--seconds N] [--seed S] \
-                 | examples | bench | features | targets | ci [--strict] \
+                "usage: cargo xtask <kat [--verbose] | vectors [--check] | artifacts [--tags] | api \
+                 | fuzz [--seconds N] [--seed S] | examples | bench | features | targets | ci [--strict] \
                  | release <prepare X.Y.Z [--dry-run] [--date YYYY-MM-DD] | check X.Y.Z>>"
             );
             return ExitCode::from(2);
@@ -238,6 +245,20 @@ fn capture(program: &str, args: &[&str]) -> Option<String> {
         .status
         .success()
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// The output of a git command in the repository, or `None` if it fails or git is missing.
+fn git_bytes(args: &[&str]) -> Option<Vec<u8>> {
+    let output = Command::new("git")
+        .current_dir(root())
+        .args(args)
+        .output()
+        .ok()?;
+    output.status.success().then_some(output.stdout)
+}
+
+fn git(args: &[&str]) -> Option<String> {
+    git_bytes(args).map(|out| String::from_utf8_lossy(&out).trim().to_owned())
 }
 
 fn bench_output(name: &str) -> Result<String, String> {
@@ -470,12 +491,17 @@ fn ci(strict: bool) -> Result<(), String> {
             .env("RUSTDOCFLAGS", "-D warnings"),
     )?;
     vectors(true)?;
+    let release_tags = artifacts::has_release_tags();
+    artifacts::check(release_tags)?;
     kat(false)?;
     fuzz(CI_FUZZ_SECONDS, None)?;
     examples()?;
     features()?;
 
     let mut skipped = targets(strict)?;
+    if !release_tags {
+        skipped.push("release tags (git fetch --tags)".into());
+    }
     if has_toolchain(MSRV) {
         // The same two commands as CI's `msrv` job: `cargo test` doesn't build the benches,
         // and `--all-targets` skips doctests.
@@ -510,6 +536,11 @@ fn ci(strict: bool) -> Result<(), String> {
         )?;
     } else {
         skipped.push("cargo-deny".into());
+    }
+    if !api::installed() {
+        skipped.push(format!("cargo-semver-checks {}", api::TOOL_VERSION));
+    } else if release_tags {
+        api::check()?;
     }
 
     if skipped.is_empty() {

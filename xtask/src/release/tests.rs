@@ -151,6 +151,12 @@ fn d(text: &str) -> Date {
     Date::parse(text).unwrap()
 }
 
+/// A vector file with one entry, and its released record.
+const VECTORS: &str =
+    r#"{"format": "PQE1", "keys": [{"name": "k1"}], "key_rejects": [], "vectors": []}"#;
+const BASELINE: &str = "0.1.0 PQE1 keys k1 \
+    fea6d7c2e628d9ec95686601d015dc7e56c1f6b5fdc7b71331f9555b7755e0cf\n";
+
 /// `plan` on the given files, with a `Cargo.lock` whose workspace entries are at the
 /// manifest's version.
 fn plan_files(
@@ -167,6 +173,8 @@ fn plan_files(
         changelog,
         readme,
         lock: &lock,
+        baseline: BASELINE,
+        vectors: VECTORS,
     };
     plan(&files, v(target), d(date))
 }
@@ -424,6 +432,8 @@ fn bad_input_is_refused_before_anything_is_written() {
         changelog: CHANGELOG_0_1_0,
         readme: README_0_1_0,
         lock: &stale,
+        baseline: BASELINE,
+        vectors: VECTORS,
     };
     let error = plan(&files, v("0.1.1"), d("2026-12-20")).unwrap_err();
     assert!(error.contains("afterq-core 0.0.9"), "{error}");
@@ -715,6 +725,52 @@ fn arguments() {
     ] {
         assert!(main(&args(bad)).is_err(), "{bad:?}");
     }
+}
+
+#[test]
+fn new_golden_vectors_are_recorded_and_changed_ones_refused() {
+    let lock = lock("0.1.0", "0.1.0", "1.9.2");
+    let baseline_for = |vectors: &str| {
+        let files = Files {
+            manifest: MANIFEST_0_1_0,
+            changelog: CHANGELOG_0_1_0,
+            readme: README_0_1_0,
+            lock: &lock,
+            baseline: BASELINE,
+            vectors,
+        };
+        match plan(&files, v("0.1.1"), d("2026-12-20"))? {
+            Plan::Write { baseline, .. } => Ok(baseline),
+            Plan::AlreadyPrepared => Err("already prepared".to_owned()),
+        }
+    };
+    assert_eq!(baseline_for(VECTORS).unwrap(), BASELINE);
+    let added = VECTORS.replace(r#""k1"}"#, r#""k1"}, {"name": "k2"}"#);
+    let baseline = baseline_for(&added).unwrap();
+    let line = baseline.strip_prefix(BASELINE).unwrap();
+    assert!(line.starts_with("0.1.1 PQE1 keys k2 "), "{line}");
+    let error = baseline_for(&VECTORS.replace("k1", "k2")).unwrap_err();
+    assert!(error.contains("'k1' is missing"), "{error}");
+}
+
+#[test]
+fn breaking_entries_are_read_per_section() {
+    let text = CHANGELOG_0_1_0.replacen(
+        "### Changed\n\n",
+        "### Changed\n\n- **Breaking:** `a` is gone.\n  Use `b`\n  instead.\n- Another change.\n  \
+         More.\n* **Breaking:** `c` too.\n\nNot part of it.\n\n",
+        1,
+    );
+    let changelog = Changelog::parse(&text).unwrap();
+    assert_eq!(
+        changelog.breaking_entries(None),
+        ["`a` is gone. Use `b` instead.", "`c` too."]
+    );
+    assert_eq!(
+        changelog.breaking_entries(Some(v("0.1.0"))),
+        ["`seal` takes a `&SealPolicy` (a change made before 0.1.0)."]
+    );
+    assert!(changelog.breaking_entries(Some(v("9.9.9"))).is_empty());
 }
 
 /// The repository's non-Markdown release files are in step: the root `Cargo.toml` has the

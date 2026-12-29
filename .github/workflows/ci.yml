@@ -6,8 +6,10 @@
 #
 # Jobs:
 #   changes   decides whether the change is docs-only (see the job)
-#   lint, test, msrv, kat, fuzz, backends, deny
+#   lint, test, msrv, kat, fuzz, backends, deny, compat
 #             the checks; all skipped for a docs-only change, otherwise all run
+#   compat    released golden vectors against the release tags, and the public API against the
+#             last release (docs/RELEASING.md › Compatibility checks in CI); skipped likewise
 #   release   release preflight (`cargo xtask release check X.Y.Z`), only on a pull request
 #             from a `release/X.Y.Z` branch, docs-only or not: it reads CHANGELOG.md and
 #             README.md. The release workflow runs the same check on the tag.
@@ -41,6 +43,8 @@ env:
   CARGO_TERM_COLOR: always
   # Also `rust-version` in Cargo.toml, `MSRV` in xtask/src/main.rs and the `msrv` job's name.
   MSRV: "1.88.0"
+  # Also `TOOL_VERSION` in xtask/src/api.rs; a test compares them.
+  SEMVER_CHECKS: "0.52.0"
 
 jobs:
   # Sets `docs_only` to `true` only on positive proof that every changed file is Markdown
@@ -269,6 +273,31 @@ jobs:
         with:
           command: check
 
+  # What a release shipped stays as it was (docs/RELEASING.md › Compatibility checks in CI).
+  # Both checks need the release tags, which the shallow checkout lacks. The fetch gets all of
+  # them or fails, so a tag that is missing afterwards does not exist.
+  compat:
+    name: released artifacts and public API
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the release tags
+        run: git fetch --no-tags --depth=1 origin '+refs/tags/v*:refs/tags/v*'
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - run: cargo --locked xtask artifacts --tags
+      # The steps after a failed artifact check still run, to report both.
+      - name: Install cargo-semver-checks
+        if: ${{ !cancelled() }}
+        run: cargo install cargo-semver-checks --version "$SEMVER_CHECKS" --locked
+      - run: cargo --locked xtask api
+        if: ${{ !cancelled() }}
+
   # The release checks of docs/RELEASING.md, before the tag: versions, `=` pins, lockfile,
   # CHANGELOG section and links, README, then a locked publish dry run and the packaged
   # README and license files. `cargo --locked` so that running xtask cannot refresh a stale
@@ -299,7 +328,7 @@ jobs:
   result:
     name: CI result
     if: ${{ always() }}
-    needs: [changes, lint, test, msrv, kat, fuzz, backends, deny, release]
+    needs: [changes, lint, test, msrv, kat, fuzz, backends, deny, compat, release]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

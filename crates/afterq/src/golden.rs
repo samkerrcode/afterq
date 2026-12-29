@@ -1604,9 +1604,10 @@ fn vectors_json(keys: &[NamedKey], vectors: &[Vector]) -> String {
         (
             "status_note",
             s(
-                "Generated before gate G1 (independent review of the transcript). These \
-               vectors pin development behaviour and are regenerated if a G1 decision \
-               changes the format; they become normative when 0.1 ships (ROADMAP D2.5).",
+                "Released and frozen since 0.1.0 (ROADMAP D2.5): entries may be added, never \
+               changed or removed. PQE1's cryptographic assurance is provisional until the \
+               external expert review closes (ROADMAP G1b); if that review calls for a \
+               change, it is made in a new format, PQE2, and these vectors stay as they are.",
             ),
         ),
         (

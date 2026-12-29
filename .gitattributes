@@ -9,3 +9,5 @@ Cargo.toml text eol=lf
 Cargo.lock text eol=lf
 CHANGELOG.md text eol=lf
 README.md text eol=lf
+# The compatibility records: read line by line, and hashes are compared with the release tags.
+compat/*.txt text eol=lf
