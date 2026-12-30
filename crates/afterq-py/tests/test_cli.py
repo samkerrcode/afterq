@@ -1,6 +1,7 @@
 """Files and keys go both ways between the package and the `afterq` command.
 
-AFTERQ_CLI names the command. Without it these tests are skipped; CI always sets it.
+AFTERQ_CLI names the command. Without it these tests are skipped. In CI, `cargo xtask python` and
+the `test` jobs of python.yml set it; the container and source-install jobs don't.
 """
 
 import os

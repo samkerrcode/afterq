@@ -537,5 +537,4 @@ one-week rule applies.
 - **maturin, mypy:** edit `requirements/*.in` (and `pyproject.toml` for maturin), then regenerate the
   `.txt` file with the command in its first lines.
 - **The manylinux containers:** both digests in `python.yml`, from the same build date.
-- **A new Python version:** `NEWEST_PYTHON` and the `test` matrix in `python.yml`. The `abi3` wheels
-  need no change.
+- **A new Python version:** `NEWEST_PYTHON` in `python.yml`. The `abi3` wheels need no change.
