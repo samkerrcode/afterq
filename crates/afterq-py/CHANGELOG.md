@@ -7,6 +7,8 @@ is that of the Rust library inside; patch versions are independent. Everything h
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-30
+
 ### Added
 
 - The first version: `seal`, `open`, `seal_file` and `open_file`, with `SecretKey`, `PublicKey`,
