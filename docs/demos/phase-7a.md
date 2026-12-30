@@ -12,15 +12,13 @@ the `afterq` command in both directions. GitHub shows it with its output.
 
 ## Run it
 
-It needs Python 3.11 or later and no accounts or secrets. The package is not on PyPI yet, so build
-it from the clone, which needs Rust:
+It needs a clone of the repository, Python 3.11 or later, and no accounts or secrets:
 
 ```sh
 python3 -m venv /tmp/afterq-demo
-/tmp/afterq-demo/bin/pip install ./crates/afterq-py
-cargo build --release -p afterq-cli        # for the last part; it is skipped without the command
-AFTERQ_CLI=$PWD/target/release/afterq \
-  /tmp/afterq-demo/bin/python -I examples/python/run_notebook.py examples/python/demo.ipynb
+/tmp/afterq-demo/bin/python -m pip install afterq
+cargo install --locked afterq-cli          # for the last part; it is skipped without the command
+/tmp/afterq-demo/bin/python -I examples/python/run_notebook.py examples/python/demo.ipynb
 ```
 
 `run_notebook.py` runs the code cells in order without Jupyter, and fails if any of them does. The

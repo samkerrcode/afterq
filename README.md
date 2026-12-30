@@ -97,7 +97,7 @@ The context names the object. Opening with any other context, such as `b"tenant-
 | Backend | RustCrypto (pure Rust); exactly one backend per build |
 | Rust | 1.88 or later. `no_std` + `alloc`, optional `std`. Cross-compiled in CI for bare-metal ARM and WebAssembly, where the application supplies the entropy source |
 
-Planned: key rotation and managed keyrings, more backends, KMS and HSM key stores, sender signatures, COSE interoperability, embedded integration, and C, Python and browser bindings ([roadmap](#roadmap)).
+Planned: key rotation and managed keyrings, more backends, KMS and HSM key stores, sender signatures, COSE interoperability, embedded integration, and C and browser bindings ([roadmap](#roadmap)).
 
 ## How it works
 
@@ -185,20 +185,20 @@ AfterQ is built in four layers. Each depends only on the one below it, and only 
 | **L0 Primitives** | The algorithm registry, and the KEMs, AEADs, KDFs, MACs and hashes behind common traits. One backend per build: an algorithm it lacks gives an "unsupported" error, never a fallback to another library | RustCrypto available; libcrux and aws-lc-rs planned |
 | **L1 Envelope** | Seals and opens data, one-shot or streaming, for one or more recipients. Works without the keyring | Available |
 | **L2 Keyring** | Key versions and lifecycle states, rotation, re-seal, and a signed key history and audit log. The root key stays in a KMS or HSM; a classical asymmetric root (RSA, ECC) is refused | Planned |
-| **L3 Adapters** | The CLI; C, Python and WASM bindings; Vault, KMS and HSM key stores | CLI available; others planned |
+| **L3 Adapters** | The CLI; C, Python and WASM bindings; Vault, KMS and HSM key stores | CLI and Python available; others planned |
 
 The target architecture, with a diagram: [docs/DESIGN.md › Layered architecture](docs/DESIGN.md#layered-architecture).
 
 ## Roadmap
 
-**Status:** Phases 0–2 are done. The current release, 0.2.0, consolidates the public API. A first Python package follows it, and then the second cryptographic backend in 0.3.0.
+**Status:** Phases 0–2 are done. The current release, 0.2.0, consolidates the public API, and the [Python package](crates/afterq-py/README.md) 0.2.0 wraps it. Next is the second cryptographic backend, in 0.3.0.
 
 | Release | What it brings | Status |
 |---|---|---|
 | 0.1.0 | Envelope encryption, streaming, several recipients and the CLI (Phases 0–2) | Released |
 | 0.1.1 | Maintenance: warnings about leftover files, safety fixes, release automation | Released |
 | 0.2.0 | Public API consolidation, a safer `--force`, cleanup of leftover files, and compatibility checks against the last release in CI | Current release |
-| Python 0.2.0 | A first Python package, `afterq` on PyPI, wrapping Rust 0.2 (Phase 7A, [`crates/afterq-py`](crates/afterq-py/README.md)) | In progress, not published yet |
+| Python 0.2.0 | A first Python package, `afterq` on PyPI, wrapping Rust 0.2 (Phase 7A, [`crates/afterq-py`](crates/afterq-py/README.md)) | Released |
 | 0.3.0 | A second cryptographic backend, libcrux (Phase 3A) | Planned |
 | Later | aws-lc-rs and embedded targets (Phases 3B–3C), key lifecycle and rotation (4), KMS and HSM key stores (5), sender signatures and COSE (6), C and WASM bindings (7B), hardening (8) | Planned |
 
