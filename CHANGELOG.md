@@ -7,6 +7,8 @@ Everything here is **experimental and unaudited**.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-29
+
 ### Added
 
 - `afterq leftovers FILE` lists the hidden files that an interrupted command may have left next
@@ -371,6 +373,7 @@ written by this one. The `PQE1` golden vectors are frozen: they record what 0.1.
   the key-commitment claim computational; THREAT_MODEL.md narrows the timing, identity and
   memory claims.
 
-[Unreleased]: https://github.com/samkerrcode/afterq/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/samkerrcode/afterq/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/samkerrcode/afterq/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/samkerrcode/afterq/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/samkerrcode/afterq/releases/tag/v0.1.0
