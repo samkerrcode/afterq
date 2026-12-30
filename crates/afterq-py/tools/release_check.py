@@ -73,14 +73,10 @@ def check_build_tool():
         check(pins == [maturin], f"{name}: has {pins}, but pyproject.toml requires {maturin}")
 
 
-def check_readme(release):
-    """README.md is the page on PyPI, and can't be changed there after a release."""
+def check_readme():
     readme = read("README.md")
     rust = tomllib.loads(read("Cargo.toml"))["package"]["rust-version"]
     check(f"Rust {rust} or later" in readme, f"README.md: does not ask for Rust {rust} or later")
-    if release:
-        note = "not on PyPI yet" in readme
-        check(not note, "README.md: remove the note that the package is not on PyPI yet")
 
 
 def check_license_files():
@@ -206,7 +202,7 @@ def main():
 
     version = check_versions()
     check_build_tool()
-    check_readme(release=args.release is not None)
+    check_readme()
     check_license_files()
     check(args.release in (None, version), f"Cargo.toml has version {version}, not {args.release}")
     check_changelog(version, release=args.release is not None)

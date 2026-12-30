@@ -501,9 +501,8 @@ No API token is needed or stored at any point.
    - `crates/afterq-py/CHANGELOG.md`: put `## [X.Y.Z] - YYYY-MM-DD` between `## [Unreleased]` and
      its notes.
    - The status in `README.md`.
-   - For the first release only: remove the note in `crates/afterq-py/README.md` that the package is
-     not on PyPI yet (the release check insists on it), the "none yet" in `SECURITY.md`, and the
-     build from the clone in `docs/demos/phase-7a.md`.
+   - For the first release only: remove the "none yet" in `SECURITY.md` and the build from the clone
+     in `docs/demos/phase-7a.md`.
 2. `python3 crates/afterq-py/tools/release_check.py X.Y.Z` and `cargo xtask python`. Open the PR.
    From the branch's name, CI knows to check the release's metadata, and it builds and tests every
    file.

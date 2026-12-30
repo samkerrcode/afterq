@@ -23,10 +23,6 @@ command share one file format and the same keys.
 python -m pip install afterq
 ```
 
-> **The package is not on PyPI yet.** Until it is, don't run that command: the name could be someone
-> else's. Install from a clone of [the repository](https://github.com/samkerrcode/afterq) instead,
-> which needs Rust: `python -m pip install ./crates/afterq-py`
-
 There are wheels for CPython 3.11 and later on Linux (x86-64 and ARM64, glibc 2.28 or later),
 macOS 11 or later (Apple silicon and Intel) and Windows (x86-64). They need neither Rust nor any
 other Python package. Elsewhere pip builds the package from source, which needs Rust 1.88 or later
