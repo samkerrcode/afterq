@@ -1,0 +1,2 @@
+# Type-checks the stubs. Used in development and CI only.
+mypy==2.5.0

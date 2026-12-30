@@ -5,7 +5,8 @@
 # rust-toolchain.toml.
 #
 # Jobs:
-#   changes   decides whether the change is docs-only (see the job)
+#   changes   decides whether the change is docs-only, and whether it can affect the Python
+#             package (see the job)
 #   lint, test, msrv, kat, fuzz, backends, deny, compat
 #             the checks; all skipped for a docs-only change, otherwise all run
 #   compat    released golden vectors against the release tags, and the public API against the
@@ -13,9 +14,13 @@
 #   release   release preflight (`cargo xtask release check X.Y.Z`), only on a pull request
 #             from a `release/X.Y.Z` branch, docs-only or not: it reads CHANGELOG.md and
 #             README.md. The release workflow runs the same check on the tag.
+#   python    the Python package's wheels (python.yml), only if the change can affect them,
+#             docs-only or not. A PR from a `release/py-X.Y.Z` branch also gets the checks of
+#             that release
 #   result    "CI result", the only check the main-branch ruleset requires. It passes only
 #             if every check passed, or every check was skipped for a docs-only change, and
-#             the release preflight passed on a release PR and was skipped otherwise.
+#             the release preflight and the Python package passed where they had to run and
+#             were skipped otherwise.
 #             A new job must be added to its `needs:`.
 
 name: CI
@@ -60,13 +65,20 @@ jobs:
   #                        run arrives as a `push` of a tag: tags are tested for explicitly.
   # `--no-renames` lists a rename as a deletion plus an addition, so a file renamed to `.md`
   # still counts as a code change; `-z` handles any file name.
+  #
+  # Sets `python` to `true` if a changed file can affect the Python package, or if that can't be
+  # determined. The package wraps the `afterq` published on crates.io, not the sources here, so
+  # most changes can't. For the same reason it is `false` for a tag: a `vX.Y.Z` tag releases
+  # crates that no wheel contains yet, and `py-vX.Y.Z` tags have their own workflow.
   changes:
     name: classify changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       docs_only: ${{ steps.classify.outputs.docs_only }}
+      python: ${{ steps.classify.outputs.python }}
       release_version: ${{ steps.release.outputs.version }}
+      python_release_version: ${{ steps.release.outputs.python_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/'))
@@ -80,6 +92,7 @@ jobs:
           REF: ${{ github.ref }}
           BEFORE: ${{ github.event.before }}
           SHA: ${{ github.sha }}
+          HEAD_REF: ${{ github.head_ref }}
         run: |
           set -euo pipefail
           files="$RUNNER_TEMP/changed-files"
@@ -98,10 +111,27 @@ jobs:
             echo "$any"
           }
 
+          # Prints `true` if the NUL-separated list on stdin has a file that the Python package is
+          # built from or tested with. README.md in its directory counts: a test runs its code.
+          affects_python() {
+            local file
+            while IFS= read -r -d '' file; do
+              case "$file" in
+                crates/afterq-py/* | examples/python/* | tests/vectors/pqe1/* | xtask/src/python.rs | \
+                  .github/workflows/ci.yml | .github/workflows/python.yml | \
+                  .github/workflows/release-python.yml | \
+                  deny.toml | rust-toolchain.toml | LICENSE-*) echo true; return ;;
+              esac
+            done
+            echo false
+          }
+
           result=false
+          python=true
           if [ "$EVENT" = pull_request ]; then
             if git diff --name-only --no-renames -z HEAD^1 HEAD > "$files"; then
               result=$(docs_only < "$files")
+              python=$(affects_python < "$files")
             else
               echo "Could not diff the merge commit: running every check."
             fi
@@ -112,12 +142,18 @@ jobs:
                    git fetch --quiet --no-tags --depth=1 origin "$BEFORE"; } &&
                  git diff --name-only --no-renames -z "$BEFORE" "$SHA" > "$files"; then
               result=$(docs_only < "$files")
+              python=$(affects_python < "$files")
             else
               echo "Could not diff $BEFORE..$SHA: running every check."
             fi
+          elif [[ "$REF" == refs/tags/* ]]; then
+            echo "$EVENT on $REF: running every check except the Python package's."
+            python=false
           else
             echo "$EVENT on $REF: running every check."
           fi
+          # A release PR is checked in full, whatever it changes.
+          if [[ "$HEAD_REF" == release/py-* ]]; then python=true; fi
 
           if [ -s "$files" ]; then
             echo "Changed files:"
@@ -125,9 +161,12 @@ jobs:
           fi
           echo "docs_only=$result"
           echo "docs_only=$result" >> "$GITHUB_OUTPUT"
+          echo "python=$python"
+          echo "python=$python" >> "$GITHUB_OUTPUT"
       # `release/` branches are for release PRs (docs/RELEASING.md › Steps): a PR from one
-      # gets the release preflight for the version in its name. A misnamed one fails here
-      # rather than silently skipping the preflight.
+      # gets the release preflight for the version in its name, and one from `release/py-X.Y.Z`
+      # the Python package's release checks. A misnamed one fails here rather than silently
+      # skipping them.
       - name: Release PR?
         id: release
         env:
@@ -136,16 +175,21 @@ jobs:
         run: |
           set -euo pipefail
           version=""
+          python_version=""
           if [ "$EVENT" = pull_request ] && [[ "$HEAD_REF" == release/* ]]; then
             if [[ "$HEAD_REF" =~ ^release/([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
               version="${BASH_REMATCH[1]}"
               echo "Release PR for $version: the release preflight runs."
+            elif [[ "$HEAD_REF" =~ ^release/py-([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+              python_version="${BASH_REMATCH[1]}"
+              echo "Release PR for the Python package $python_version: its release checks run."
             else
-              echo "::error::release/ branches are for release PRs and are named release/X.Y.Z, not '$HEAD_REF'"
+              echo "::error::release/ branches are for release PRs and are named release/X.Y.Z or release/py-X.Y.Z, not '$HEAD_REF'"
               exit 1
             fi
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "python_version=$python_version" >> "$GITHUB_OUTPUT"
 
   lint:
     name: lint (fmt, clippy, rustdoc)
@@ -328,15 +372,24 @@ jobs:
           VERSION: ${{ needs.changes.outputs.release_version }}
         run: cargo --locked xtask release check "$VERSION"
 
+  python:
+    name: Python package
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    uses: ./.github/workflows/python.yml
+    with:
+      release-version: ${{ needs.changes.outputs.python_release_version }}
+
   # Fails closed: it passes only if `changes` succeeded with a `docs_only` of `true` or
   # `false`, and then every other job was skipped (`true`) or succeeded (`false`), except
-  # the release preflight, which must have succeeded on a release PR and been skipped
-  # otherwise. Any failure, cancellation, unexpected skip or missing output fails it.
+  # two. The release preflight must have succeeded on a release PR and been skipped otherwise,
+  # and the Python package must have succeeded if `changes` gave `python` as `true` and been
+  # skipped if it gave `false`. Any failure, cancellation, unexpected skip or missing output fails it.
   # `needs` sees only direct dependencies, so a new job must be added here.
   result:
     name: CI result
     if: ${{ always() }}
-    needs: [changes, lint, test, msrv, kat, fuzz, backends, deny, compat, release]
+    needs: [changes, lint, test, msrv, kat, fuzz, backends, deny, compat, release, python]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -364,11 +417,21 @@ jobs:
             echo "::error::expected the release preflight to be $want_release (release_version='$release_version'), but it is $release"
             exit 1
           fi
+          case "$(jq -r '.changes.outputs.python // ""' <<< "$NEEDS")" in
+            true) want_python=success ;;
+            false) want_python=skipped ;;
+            *) echo "::error::classify changes gave no valid python"; exit 1 ;;
+          esac
+          python=$(jq -r '.python.result' <<< "$NEEDS")
+          if [ "$python" != "$want_python" ]; then
+            echo "::error::expected the Python package to be $want_python, but it is $python"
+            exit 1
+          fi
           bad=$(jq -r --arg want "$want" \
-            'del(.changes, .release) | to_entries[] | select(.value.result != $want) | "\(.key): \(.value.result)"' \
+            'del(.changes, .release, .python) | to_entries[] | select(.value.result != $want) | "\(.key): \(.value.result)"' \
             <<< "$NEEDS")
           if [ -n "$bad" ]; then
             echo "::error::expected every check to be $want (docs_only=$docs_only), but: ${bad//$'\n'/; }"
             exit 1
           fi
-          echo "CI result: every check $want (docs_only=$docs_only); release preflight $want_release"
+          echo "CI result: every check $want (docs_only=$docs_only); release preflight $want_release; Python package $want_python"

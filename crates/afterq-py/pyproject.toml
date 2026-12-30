@@ -1,0 +1,45 @@
+[build-system]
+# Exact: the same version that builds the wheels (requirements/build.in, docs/STANDARDS.md).
+requires = ["maturin==1.16.0"]
+build-backend = "maturin"
+
+[project]
+name = "afterq"
+description = "Post-quantum envelope encryption for files and messages with ML-KEM and X-Wing (experimental, unaudited)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT OR Apache-2.0"
+license-files = ["LICENSE-MIT", "LICENSE-APACHE", "LICENSE-THIRD-PARTY.txt"]
+keywords = ["post-quantum", "encryption", "ml-kem", "x-wing", "envelope"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
+    "Topic :: Security :: Cryptography",
+    "Typing :: Typed",
+]
+# From Cargo.toml.
+dynamic = ["version"]
+
+[project.urls]
+Repository = "https://github.com/samkerrcode/afterq"
+Changelog = "https://github.com/samkerrcode/afterq/blob/main/crates/afterq-py/CHANGELOG.md"
+Issues = "https://github.com/samkerrcode/afterq/issues"
+Security = "https://github.com/samkerrcode/afterq/blob/main/SECURITY.md"
+
+[tool.maturin]
+# The compiled module is private; python/afterq/__init__.py re-exports it.
+module-name = "afterq._native"
+python-source = "python"
+# Build with the committed Cargo.lock, also from the source distribution.
+locked = true

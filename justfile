@@ -44,6 +44,14 @@ demo-multi-recipient:
 demo-tamper:
     bash demos/tamper.sh
 
+# Phase 7A demo: the Python notebook, in the environment that `just python` made.
+demo-python:
+    crates/afterq-py/target/xtask/test/bin/python -I examples/python/run_notebook.py examples/python/demo.ipynb
+
+# Build the Python package and check the installed wheel, notebook included.
+python:
+    cargo xtask python
+
 # The afterq CLI, built in release mode: just afterq keygen -o my.key
 afterq *ARGS:
     cargo run --quiet --release -p afterq-cli -- {{ARGS}}

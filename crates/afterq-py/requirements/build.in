@@ -1,0 +1,2 @@
+# The build tool of the wheels, at the version that pyproject.toml requires.
+maturin==1.16.0

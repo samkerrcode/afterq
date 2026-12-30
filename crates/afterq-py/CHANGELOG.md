@@ -1,0 +1,14 @@
+# Changelog of the Python package
+
+The Rust crates have [their own](https://github.com/samkerrcode/afterq/blob/main/CHANGELOG.md).
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The minor version
+is that of the Rust library inside; patch versions are independent. Everything here is
+**experimental and unaudited**.
+
+## [Unreleased]
+
+### Added
+
+- The first version: `seal`, `open`, `seal_file` and `open_file`, with `SecretKey`, `PublicKey`,
+  `Fingerprint` and `Suite`, one exception for each error of the Rust library, and type hints. It
+  wraps the Rust library 0.2.0. ([#58](https://github.com/samkerrcode/afterq/issues/58))
