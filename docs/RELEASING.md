@@ -1,8 +1,8 @@
 # Releasing
 
-How to publish the Rust crates. Bindings (PyPI in Phase 7A, npm and C in Phase 7B) get their
-own sections when they exist. The Python package will have its own workflow and `py-vX.Y.Z`
-tags, which don't match the `vX.Y.Z` tags that release the crates. The bindings' naming and
+How to publish the Rust crates and, in [its own section](#the-python-package), the Python
+package, which has its own workflow and `py-vX.Y.Z` tags. Those don't match the `vX.Y.Z` tags
+that release the crates. The npm and C bindings (Phase 7B) get sections when they exist. The bindings' naming and
 version rules are in [ROADMAP.md › MVP](../ROADMAP.md#mvp-afterq-01-after-phase-2-only-when-the-maintainer-asks).
 
 Nothing is published without the maintainer's explicit go-ahead: a maintainer pushes the
@@ -442,3 +442,102 @@ Only the latest minor series gets patch releases while the project is `0.x`
   publish a fixed patch release. Yanking stops new lockfiles from choosing the version; it
   does not delete it.
 - A security problem: follow [SECURITY.md](../SECURITY.md) first.
+
+## The Python package
+
+`afterq` on PyPI is built from `crates/afterq-py` (D7.2-Py). It has its own version, changelog
+(`crates/afterq-py/CHANGELOG.md`), tags (`py-vX.Y.Z`) and workflow
+([`release-python.yml`](../.github/workflows/release-python.yml)). It wraps an `afterq` that is
+already on crates.io, so the Rust release always comes first. Its minor version is that of the Rust
+library inside; patch versions are independent.
+
+### When a Rust release needs a Python release
+
+A wheel contains its Rust code, and its users can't update that code themselves.
+
+- **A new Rust minor:** a new Python minor, when the maintainer decides to follow.
+- **A Rust patch, or a new version of a dependency, that fixes a security or correctness bug the
+  package is exposed to:** a Python patch release, soon after.
+- **Any other Rust patch:** none needed.
+
+The [advisory workflow](../.github/workflows/advisories.yml) checks the lockfile of the newest
+`py-v*` tag and of `main` every week. When it fails, decide whether the package is exposed.
+
+### One-time setup of the Python release
+
+A maintainer does this by hand, in this order, so that the workflow can never publish without an
+approval.
+
+1. Look at `https://pypi.org/project/afterq/`: it must not exist. If the name is taken, D7.2-Py
+   needs another one.
+2. **The `pypi` environment** (repository Settings → Environments → New environment, named `pypi`):
+   the maintainers as **required reviewers** ("Prevent self-review" stays off while there is only
+   one), and under deployment branches and tags only tags matching `py-v*`.
+3. **A tag ruleset** (Settings → Rules → Rulesets → New tag ruleset) for tags matching `py-v*`, with
+   the same rules and bypass as the one for `v*`.
+4. **The Trusted Publisher on PyPI.** The project doesn't exist before its first release, so add a
+   *pending* publisher: PyPI account → Publishing → Add a new pending publisher → GitHub.
+
+   | Field | Value |
+   |---|---|
+   | PyPI project name | `afterq` |
+   | Owner | `samkerrcode` |
+   | Repository name | `afterq` |
+   | Workflow name | `release-python.yml` |
+   | Environment name | `pypi` |
+
+   A pending publisher does **not** reserve the name. The first release creates the project and
+   turns this into its ordinary publisher.
+5. After the first release, add a second owner to the PyPI project, so that it can't be orphaned.
+
+No API token is needed or stored at any point.
+
+### Steps of a Python release
+
+1. On a branch `release/py-X.Y.Z` from `main`:
+   - `crates/afterq-py/Cargo.toml`: the version and, to wrap another Rust release, the `=` pin on
+     `afterq`. Then `cargo update --manifest-path crates/afterq-py/Cargo.toml --workspace`, and
+     `python3 crates/afterq-py/tools/third_party_licenses.py` if dependencies changed.
+   - `crates/afterq-py/CHANGELOG.md`: put `## [X.Y.Z] - YYYY-MM-DD` between `## [Unreleased]` and
+     its notes.
+   - The status in `README.md`.
+   - For the first release only: remove the "none yet" in `SECURITY.md` and the build from the clone
+     in `docs/demos/phase-7a.md`.
+2. `python3 crates/afterq-py/tools/release_check.py X.Y.Z` and `cargo xtask python`. Open the PR.
+   From the branch's name, CI knows to check the release's metadata, and it builds and tests every
+   file.
+3. Merge it, then tag the merged commit on `main` and push the tag: `git tag -a py-vX.Y.Z -m
+   "Python afterq X.Y.Z"`, `git push origin py-vX.Y.Z`.
+4. The workflow checks that the tag is on `main` or a `hotfix/` branch, and builds and tests every
+   file again. The job "files to publish" checks the metadata and the contents of each file, and the
+   run's summary page lists them with their SHA-256. Look at that list, then approve the `pypi`
+   environment. The publish job runs no code from the repository: it compares the files with those
+   checksums and uploads them, each with a provenance attestation.
+5. In a new environment, `pip install afterq==X.Y.Z`, then run the
+   [notebook](demos/phase-7a.md). Look at the project page: the warning comes first, the links
+   work, and each file shows its provenance.
+
+Never upload a wheel built on your own machine: it has local paths in it, no attestation, and has
+not been through the tests on the other platforms. A hotfix works as for the crates, from a branch
+`hotfix/py-X.Y.Z` made from the tag `py-vX.Y.(Z-1)`.
+
+### If a Python release goes wrong
+
+- **Before the publish job:** nothing is on PyPI. Delete the tag (this needs the ruleset's bypass),
+  fix the cause through a PR, and tag again.
+- **PyPI refuses the publisher** (`invalid-publisher`): nothing was published. Compare PyPI's
+  setting with the table above, then re-run the failed job.
+- **The upload stops part-way:** re-run the failed job. PyPI accepts a file it already has if it is
+  identical. Re-run only that job: a new build makes different files, which PyPI refuses.
+- **A broken release:** yank it on PyPI (project → Manage → Releases → Options → Yank) and publish a
+  fixed patch. A file name can never be used again, even after a deletion.
+
+### Updating the build tools
+
+Versions and reasons are in [STANDARDS.md](STANDARDS.md#python-package-pyo3-and-build-tools); the
+one-week rule applies.
+
+- **maturin, mypy:** edit `requirements/*.in` (and `pyproject.toml` for maturin), then regenerate the
+  `.txt` file with the command in its first lines.
+- **The manylinux containers:** both digests in `python.yml`, from the same build date.
+- **A new Python version:** `NEWEST_PYTHON` in `python.yml`. The `abi3` wheels need no change.

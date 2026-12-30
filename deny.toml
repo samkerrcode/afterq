@@ -16,6 +16,10 @@ version = 2
 # Permissive licenses only, compatible with AfterQ's "MIT OR Apache-2.0".
 allow = ["MIT", "Apache-2.0", "BSD-3-Clause", "Unicode-3.0"]
 confidence-threshold = 0.93
+# PyO3's build script uses it; it is not in the wheels (decision D7.2-Py). Only the Python
+# package's lockfile has it, so checking the root workspace never needs this.
+exceptions = [{ crate = "target-lexicon", allow = ["Apache-2.0 WITH LLVM-exception"] }]
+unused-license-exception = "allow"
 
 [bans]
 multiple-versions = "warn"

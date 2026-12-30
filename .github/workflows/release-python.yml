@@ -1,0 +1,100 @@
+# Release of the Python package: runs when a maintainer pushes a tag py-vX.Y.Z. The tags vX.Y.Z
+# release the Rust crates (release.yml). The procedure, and the one-time setup this workflow
+# relies on, are in docs/RELEASING.md › The Python package.
+#
+# 1. verify   the tagged commit is on main or a hotfix/ branch
+# 2. build    python.yml: checks the metadata for the tag's version, builds every file, tests those
+#             files, and lists them with their checksums
+# 3. publish  waits for a maintainer's approval in the `pypi` environment, then publishes the files
+#             that `build` tested, with no rebuild, through PyPI Trusted Publishing: GitHub vouches
+#             for this workflow and PyPI issues a short-lived token, so none is stored. Each file
+#             gets a provenance attestation. It is the only job that can publish, so it runs no
+#             code from the repository and doesn't check it out: whatever needs that is in `build`
+#
+# PyPI's Trusted Publisher names this file and the environment `pypi`: renaming either breaks
+# publishing until PyPI's setting is changed too.
+# Third-party actions are pinned by commit SHA (the tag is in the comment).
+
+name: Release Python
+
+on:
+  push:
+    tags: ["py-v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-python-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: tag and branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The version from the tag
+        id: version
+        run: echo "version=${GITHUB_REF_NAME#py-v}" >> "$GITHUB_OUTPUT"
+      - name: The tagged commit is on main or a hotfix branch
+        run: |
+          for branch in $(git for-each-ref --format='%(refname)' refs/remotes/origin/main 'refs/remotes/origin/hotfix/*'); do
+            if git merge-base --is-ancestor "$GITHUB_SHA" "$branch"; then
+              echo "$GITHUB_REF_NAME is on ${branch#refs/remotes/origin/}"
+              exit 0
+            fi
+          done
+          echo "::error::$GITHUB_REF_NAME is not on main or a hotfix/ branch: merge the release PR first"
+          exit 1
+
+  build:
+    needs: verify
+    uses: ./.github/workflows/python.yml
+    with:
+      release-version: ${{ needs.verify.outputs.version }}
+
+  publish:
+    name: publish to PyPI
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    # Required reviewers on this environment make the job wait for a maintainer's approval.
+    environment:
+      name: pypi
+      url: https://pypi.org/project/afterq/${{ needs.verify.outputs.version }}/
+    timeout-minutes: 15
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: dist
+      # The checksums come from the job that checked the files, not from the artifact.
+      - name: Exactly the files that were checked
+        env:
+          CHECKSUMS: ${{ needs.build.outputs.checksums }}
+        run: |
+          (cd dist && sha256sum -- *) > found
+          printf '%s\n' "$CHECKSUMS" | diff - found
+          cat found
+      # No `skip-existing`: it would also accept a different file under a published name. PyPI
+      # accepts the same file again, so the failed job can be re-run after a partial upload.
+      - name: Publish
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist
+      - name: Summary
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          {
+            echo
+            echo "Published. Still to do by hand (docs/RELEASING.md › The Python package): install \`afterq==$VERSION\` from PyPI in a new environment and look at the project page."
+          } >> "$GITHUB_STEP_SUMMARY"

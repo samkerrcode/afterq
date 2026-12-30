@@ -90,7 +90,8 @@ These are outside what layer 1 gives. The README states them (decision D2.4).
   by the operating system (swap, core dumps) or by the compiler. This includes the `std`
   adapters' plaintext and key-text buffers, which grow without leaving copies; buffers the
   caller passes in (the output of `Opener::update`, the plaintext `open` or `open_to_vec`
-  returns) are the caller's to wipe.
+  returns) are the caller's to wipe. In Python nobody can: decrypted data and exported keys are
+  `bytes` objects, which can't be wiped reliably.
 
 ## Error and timing notes
 

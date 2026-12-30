@@ -198,7 +198,7 @@ The target architecture, with a diagram: [docs/DESIGN.md › Layered architectur
 | 0.1.0 | Envelope encryption, streaming, several recipients and the CLI (Phases 0–2) | Released |
 | 0.1.1 | Maintenance: warnings about leftover files, safety fixes, release automation | Released |
 | 0.2.0 | Public API consolidation, a safer `--force`, cleanup of leftover files, and compatibility checks against the last release in CI | Current release |
-| Python 0.2.0 | A first Python package, `afterq` on PyPI, wrapping Rust 0.2 (Phase 7A) | Planned |
+| Python 0.2.0 | A first Python package, `afterq` on PyPI, wrapping Rust 0.2 (Phase 7A, [`crates/afterq-py`](crates/afterq-py/README.md)) | In progress, not published yet |
 | 0.3.0 | A second cryptographic backend, libcrux (Phase 3A) | Planned |
 | Later | aws-lc-rs and embedded targets (Phases 3B–3C), key lifecycle and rotation (4), KMS and HSM key stores (5), sender signatures and COSE (6), C and WASM bindings (7B), hardening (8) | Planned |
 
@@ -218,7 +218,7 @@ Every phase ends with a demo that runs from a clean clone, with no cloud account
 | [tests/vectors/README.md](tests/vectors/README.md) | Where every test vector comes from |
 | [docs/demos/](docs/demos/phase-2.md) | How to run each phase's demos, with captured output and VHS tapes |
 | [docs/benchmarks.md](docs/benchmarks.md) | Primitive and envelope timings on one machine |
-| [docs/RELEASING.md](docs/RELEASING.md) | How the crates are published, and the names used on each registry |
+| [docs/RELEASING.md](docs/RELEASING.md) | How the crates and the Python package are published, and the names used on each registry |
 
 ## Development process
 

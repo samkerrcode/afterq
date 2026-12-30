@@ -1,0 +1,50 @@
+# Weekly: security advisories for the Rust code inside the published wheels. Users of a wheel
+# can't update that code themselves, so an advisory may need a release of the Python package
+# (docs/RELEASING.md › The Python package), even when nothing in the repository changes.
+# A failed scheduled run notifies the maintainer who last changed the schedule.
+
+name: Advisories
+
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: lockfile of the Python package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # What users have now is the newest release, which main may have moved on from.
+      - name: Check out the newest release
+        id: released
+        run: |
+          tag=$(git tag --list 'py-v*' --sort=-version:refname | head -n 1)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ -n "$tag" ]; then
+            git worktree add --detach released "$tag"
+          else
+            echo "The Python package has no release yet."
+          fi
+      - name: The newest release
+        if: steps.released.outputs.tag != ''
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: released/crates/afterq-py/Cargo.toml
+          arguments: --config deny.toml
+          command-arguments: advisories
+      - name: This branch
+        if: ${{ !cancelled() }}
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: crates/afterq-py/Cargo.toml
+          arguments: --config deny.toml
+          command-arguments: advisories

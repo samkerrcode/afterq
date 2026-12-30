@@ -1,3 +1,6 @@
 /target
 **/*.rs.bk
 .DS_Store
+/crates/afterq-py/target
+__pycache__/
+.mypy_cache/

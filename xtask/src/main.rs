@@ -11,6 +11,7 @@
 //! | `bench` | Runs the primitive and envelope benchmarks and writes `docs/benchmarks.md` |
 //! | `features` | Checks the backend-selection rule (no backend, or two, must not build) |
 //! | `targets` | Builds for `thumbv7em-none-eabihf` (`no_std`) and `wasm32-unknown-unknown` |
+//! | `python` | Builds the Python package (`crates/afterq-py`) and checks the installed wheel: tests, type hints and the notebook, after the package's metadata, lints and dependency policy (`python.rs`) |
 //! | `ci [--strict]` | Everything CI runs, in order. Targets, toolchains and tools that are not installed are skipped with a notice, or fail with `--strict` |
 //! | `release prepare X.Y.Z [--dry-run] [--date YYYY-MM-DD]` | Writes the release metadata of a release PR: versions, `=` pins, `Cargo.lock`, the CHANGELOG section and links, the README's demo download (`release.rs`) |
 //! | `release check X.Y.Z` | Release preflight: versions, pins, lockfile, CHANGELOG, README, then a locked publish dry run and the packaged README and license files |
@@ -19,6 +20,7 @@ mod api;
 mod artifacts;
 mod history;
 mod json;
+mod python;
 mod release;
 mod sha256;
 
@@ -61,12 +63,14 @@ fn main() -> ExitCode {
         Some("bench") => bench(),
         Some("features") => features(),
         Some("targets") => targets(true).map(drop),
+        Some("python") => python::check(),
         Some("ci") => ci(flag("--strict")),
         Some("release") => release::main(&args[1..]),
         _ => {
             eprintln!(
                 "usage: cargo xtask <kat [--verbose] | vectors [--check] | artifacts [--tags] | api \
-                 | fuzz [--seconds N] [--seed S] | examples | bench | features | targets | ci [--strict] \
+                 | fuzz [--seconds N] [--seed S] | examples | bench | features | targets | python \
+                 | ci [--strict] \
                  | release <prepare X.Y.Z [--dry-run] [--date YYYY-MM-DD] | check X.Y.Z>>"
             );
             return ExitCode::from(2);
@@ -524,6 +528,11 @@ fn ci(strict: bool) -> Result<(), String> {
         )?;
     } else {
         skipped.push("cargo-deny".into());
+    }
+    if python::interpreter().is_some() {
+        python::check()?;
+    } else {
+        skipped.push("Python 3.11 or later, for the Python package".into());
     }
     if !api::installed() {
         skipped.push(format!("cargo-semver-checks {}", api::TOOL_VERSION));

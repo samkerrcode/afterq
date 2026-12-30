@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "examples", "xtask"]
+# The Python package is a workspace of its own, with its own lockfile (DESIGN.md › Python).
+exclude = ["crates/afterq-py"]
 default-members = ["crates/*", "examples"]
 
 [workspace.package]

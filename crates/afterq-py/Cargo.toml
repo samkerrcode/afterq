@@ -1,0 +1,57 @@
+# The Python package `afterq` (Phase 7A; docs/DESIGN.md › Python). Built with maturin, published
+# on PyPI only.
+[package]
+name = "afterq-py"
+description = "Python bindings for AfterQ (published on PyPI as afterq)"
+# Also the version of the Python package. It follows the Rust minor: 0.2.x wraps afterq 0.2.x
+# (decision D7.2-Py). tools/release_check.py checks that.
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/samkerrcode/afterq"
+readme = "README.md"
+publish = false
+# What the source distribution holds, besides what maturin adds.
+include = [
+    "/src/**/*.rs",
+    "/python/**/*.py",
+    "/python/**/*.pyi",
+    "/python/afterq/py.typed",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/LICENSE-*",
+    "/Cargo.lock",
+]
+
+# Its own workspace, so that PyO3 never enters the lockfile of the published crates and building
+# those needs no Python. The root Cargo.toml excludes this directory.
+[workspace]
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+doc = false
+doctest = false
+# Nothing to run without a Python interpreter: the tests are in tests/, against the built wheel.
+test = false
+
+[dependencies]
+# The release on crates.io, never the sources next door: a wheel wraps released code.
+afterq = { version = "=0.2.0", features = ["std"] }
+# Exact, like every direct dependency (docs/STANDARDS.md). `abi3-py311` builds one wheel per
+# platform for CPython 3.11 and later.
+pyo3 = { version = "=0.30.1", default-features = false, features = ["macros", "abi3-py311"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+# Not `doc_markdown`: the doc comments are Python docstrings.
+semicolon_if_nothing_returned = "warn"
+
+# The release profile of the Rust crates, without the symbol table.
+[profile.release]
+strip = true

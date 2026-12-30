@@ -120,6 +120,22 @@ crate's deprecated `ExpandedKeyEncoding`, which performs the §7.3 hash check; t
 for the ACVP and Wycheproof vectors and for decision D3.1. The other backends are compared in
 [backend-api-check.md](backend-api-check.md).
 
+## Python package: PyO3 and build tools
+
+The Python package (`crates/afterq-py`, D7.2-Py) has its own lockfile, whose shared crates are at
+the versions above. Its additions:
+
+| Item | Version | Released | Used for | Why this version |
+|---|---|---|---|---|
+| `pyo3` | 0.30.1 | 2026-10-14 | The binding to Python's C API (`abi3-py311`); in every wheel | Latest on 2026-12-28; exact pin |
+| `maturin` | 1.16.0 | 2026-10-29 | Builds the wheels and the source distribution | 1.17 was less than a week old. Pinned by hash in `requirements/build.txt`, and exactly in `pyproject.toml` for builds from source |
+| `mypy` | 2.5.0 | 2026-12-16 | Checks the type hints in CI; never shipped | Pinned by hash in `requirements/typecheck.txt` |
+| `quay.io/pypa/manylinux_2_28_{x86_64,aarch64}` | builds of 2026-12-19 | — | The containers that link the Linux wheels against glibc 2.28 | Pinned by digest in `.github/workflows/python.yml` |
+
+PyO3's `target-lexicon` (Apache-2.0 WITH LLVM-exception) runs only at build time and has the one
+license exception in `deny.toml`. How to update these: [RELEASING.md › The Python
+package](RELEASING.md#the-python-package).
+
 ## Test vectors
 
 Details, digests and licenses: [tests/vectors/README.md](../tests/vectors/README.md) and

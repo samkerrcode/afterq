@@ -35,6 +35,7 @@ Out of scope, but please report them upstream: vulnerabilities inside a dependen
 |---|---|
 | [Latest release on crates.io](https://crates.io/crates/afterq) | Yes |
 | `main` | Yes: security fixes land here first |
+| Latest release of the Python package on PyPI (none yet) | Yes: a fix in the Rust code it contains needs a release of its own |
 | Older releases | No: upgrade to the latest release |
 
 Security fixes are made on `main` and ship in the next release. If a fix is urgent and `main`
