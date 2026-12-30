@@ -575,8 +575,8 @@ A design review on 2026-12-29 ([record](docs/reviews/pre-0.2.0.md)) found nothin
 
 Phase 7 waited behind the keyring, the stores and COSE, but a binding for `seal` and `open` needs none of them. It follows 0.2.0 because it should wrap the consolidated API (R3), and stays out of the 0.2.0 milestone so that wheel building cannot delay that release. The aim is to reach Python users, and possible reviewers, earlier. The cost is a second release process and a Python release for every breaking Rust minor. If packaging stalls, Phase 3A starts anyway: the two share no code beyond the published crate. The decisions were reviewed on 2026-12-28 ([record](docs/reviews/pr-59.md)).
 
-- [ ] A maintainer checks by hand that `afterq` is still free on PyPI.
-- [ ] Build, test and publish Python `afterq` 0.2.0 ([#58](https://github.com/samkerrcode/afterq/issues/58)).
+- [x] A maintainer checks by hand that `afterq` is still free on PyPI. Done 2026-12-30.
+- [x] Build, test and publish Python `afterq` 0.2.0 ([#58](https://github.com/samkerrcode/afterq/issues/58)). Done 2026-12-30 ([#97](https://github.com/samkerrcode/afterq/pull/97), [#101](https://github.com/samkerrcode/afterq/pull/101), tag `py-v0.2.0`). The release run tested each of the five wheels on its own platform, and the source distribution, before publishing those same files. All six files on PyPI have the checksums of that run and a provenance attestation that names `release-python.yml`. Installed from PyPI on macOS x86_64, the wheel passes the package's tests and runs the notebook, which exchanges files with the CLI; the source distribution builds and imports there too. The other four wheels were not installed again from PyPI.
 
 **WASM adapter (Phase 7B, draft): the first npm package.** Drafted 2026-12-29 from the design review above; nothing in it is decided. It starts after Python 0.2.0 is published and follows the same pattern: decisions first (D7.1-Wasm, D7.2-Wasm), a separate workspace, and a wrapper around the published crate. It is tracked in [#85](https://github.com/samkerrcode/afterq/issues/85), in its own milestone.
 
