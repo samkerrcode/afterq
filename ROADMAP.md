@@ -528,7 +528,7 @@ crates.io and PyPI treat a release with no working code as name squatting, so a 
 
 Patch releases carry fixes that break no caller. Breaking cleanups wait for the next minor release ([Stability promises](#stability-promises-for-embedding)). Each release has a GitHub milestone.
 
-**Release plan** (decided 2026-12-17, [#44](https://github.com/samkerrcode/afterq/issues/44)): 0.1.1, a maintenance release; 0.2.0, API consolidation and compatibility; 0.3.0, Phase 3A (the second backend). Between the last two comes the first Python package, Python `afterq` 0.2.0 (Phase 7A, decided 2026-12-28); it has its own version and release, so it changes no Rust release number. The WASM package follows Python in the same way ([#85](https://github.com/samkerrcode/afterq/issues/85), a draft milestone of 2026-12-29). Re-evaluated 2026-12-28, before building 0.2.0: the plan stands, and no Phase 3A or later work joins 0.2.0 (below). Later phases get release numbers as they start.
+**Release plan** (decided 2026-12-17, [#44](https://github.com/samkerrcode/afterq/issues/44)): 0.1.1, a maintenance release; 0.2.0, API consolidation and compatibility; 0.3.0, Phase 3A (the second backend). Between the last two comes the first Python package, Python `afterq` 0.2.0 (Phase 7A, decided 2026-12-28); it has its own version and release, so it changes no Rust release number. The WASM package follows Python in the same way ([#85](https://github.com/samkerrcode/afterq/issues/85), a draft milestone of 2026-12-29). Re-evaluated 2026-12-28, before building 0.2.0: the plan stands, and no Phase 3A or later work joins 0.2.0 (below). Later phases get release numbers as they start. Added 2026-12-30: 0.2.1, a maintenance release before 0.3.0, followed by Python 0.2.1.
 
 **0.1.1 (patch).**
 
@@ -578,11 +578,27 @@ Phase 7 waited behind the keyring, the stores and COSE, but a binding for `seal`
 - [x] A maintainer checks by hand that `afterq` is still free on PyPI. Done 2026-12-30.
 - [x] Build, test and publish Python `afterq` 0.2.0 ([#58](https://github.com/samkerrcode/afterq/issues/58)). Done 2026-12-30 ([#97](https://github.com/samkerrcode/afterq/pull/97), [#101](https://github.com/samkerrcode/afterq/pull/101), tag `py-v0.2.0`). The release run tested each of the five wheels on its own platform, and the source distribution, before publishing those same files. All six files on PyPI have the checksums of that run and a provenance attestation that names `release-python.yml`. Installed from PyPI on macOS x86_64, the wheel passes the package's tests and runs the notebook, which exchanges files with the CLI; the source distribution builds and imports there too. The other four wheels were not installed again from PyPI.
 
+**0.2.1 (patch): maintenance and supply chain.** Planned 2026-12-30, in its own milestone. It breaks no caller and changes no wire format. It does not hold up Phase 3A or the WASM adapter: an item that stalls moves to a later release.
+
+- [ ] Update `getrandom` to 0.4.4 ([#83](https://github.com/samkerrcode/afterq/issues/83)). Early, because it changes the source of randomness on macOS.
+- [ ] Run the tests on a 32-bit target in CI ([#87](https://github.com/samkerrcode/afterq/issues/87)). Today 32-bit code is only built. Early, so that a bug it finds can be fixed in this release. Moved here from the WASM milestone, because it does not depend on the rest of it.
+- [ ] CLI messages tell apart file names that are not valid Unicode ([#80](https://github.com/samkerrcode/afterq/issues/80)).
+- [ ] Decide how a package records its Git commit, and refuse a release from a folder with uncommitted files ([#94](https://github.com/samkerrcode/afterq/issues/94)).
+- [ ] Rename the crates.io publishing environment from `release` to `crates-io` ([#96](https://github.com/samkerrcode/afterq/issues/96)). The new environment and Trusted Publishers come before the release; the old ones are removed after it.
+- [ ] Update the pinned GitHub Actions with Dependabot ([#104](https://github.com/samkerrcode/afterq/issues/104)). Crates stay with the [watch list](docs/STANDARDS.md#watch-list-and-triggers).
+- [ ] Run OpenSSF Scorecard on the repository, and publish the result ([#103](https://github.com/samkerrcode/afterq/issues/103)). One workflow covers the Rust crates and the Python package. It rates how the repository is run, not the cryptography.
+- [ ] Release 0.2.1 of the four crates, following [RELEASING.md › Steps](docs/RELEASING.md#steps).
+
+**Python 0.2.1 (patch).** Planned 2026-12-30, in its own milestone. It follows Rust 0.2.1 and wraps it, so Python users get the `getrandom` update too. The package's API does not change.
+
+- [ ] Logo and badges in the README, for the PyPI page ([#105](https://github.com/samkerrcode/afterq/issues/105)).
+- [ ] The workflow drafts a GitHub release for each Python release ([#107](https://github.com/samkerrcode/afterq/issues/107)). Publishing it adds notes and locks the tag, as for the crates.
+- [ ] Release Python 0.2.1, following [RELEASING.md › Steps of a Python release](docs/RELEASING.md#steps-of-a-python-release).
+
 **WASM adapter (Phase 7B, draft): the first npm package.** Drafted 2026-12-29 from the design review above; nothing in it is decided. It starts after Python 0.2.0 is published and follows the same pattern: decisions first (D7.1-Wasm, D7.2-Wasm), a separate workspace, and a wrapper around the published crate. It is tracked in [#85](https://github.com/samkerrcode/afterq/issues/85), in its own milestone.
 
 It is time-boxed, because it adds a third release that has to follow every Rust minor, and Phase 3A reduces more risk. The two share no code, so they can overlap; if one has to wait, it is this one. The demo is a file sealed in the browser and opened by the CLI, and back (U7), with a small sealed inbox (U11). It is not a chat: anyone can seal to a public key, and there is no sender authentication before Phase 6, so the page must not present an item as coming from someone.
 
-- [ ] Run the tests on a 32-bit target in CI ([#87](https://github.com/samkerrcode/afterq/issues/87)). Today 32-bit code is only built. This does not depend on the rest and can come sooner.
 - [ ] Prototype, then record D7.1-Wasm and D7.2-Wasm.
 - [ ] If the first version streams, and the prototype confirms the need: an `Opener` that owns its keys, in a Rust 0.x release ([#86](https://github.com/samkerrcode/afterq/issues/86)).
 - [ ] Build and test the package, with the golden vectors on `wasm32` ([#85](https://github.com/samkerrcode/afterq/issues/85)).
