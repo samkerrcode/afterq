@@ -528,7 +528,7 @@ crates.io and PyPI treat a release with no working code as name squatting, so a 
 
 Patch releases carry fixes that break no caller. Breaking cleanups wait for the next minor release ([Stability promises](#stability-promises-for-embedding)). Each release has a GitHub milestone.
 
-**Release plan** (decided 2026-12-17, [#44](https://github.com/samkerrcode/afterq/issues/44)): 0.1.1, a maintenance release; 0.2.0, API consolidation and compatibility; 0.3.0, Phase 3A (the second backend). Between the last two comes the first Python package, Python `afterq` 0.2.0 (Phase 7A, decided 2026-12-28); it has its own version and release, so it changes no Rust release number. The WASM package follows Python in the same way ([#85](https://github.com/samkerrcode/afterq/issues/85), a draft milestone of 2026-12-29). Re-evaluated 2026-12-28, before building 0.2.0: the plan stands, and no Phase 3A or later work joins 0.2.0 (below). Later phases get release numbers as they start. Added 2026-12-30: 0.2.1, a maintenance release before 0.3.0.
+**Release plan** (decided 2026-12-17, [#44](https://github.com/samkerrcode/afterq/issues/44)): 0.1.1, a maintenance release; 0.2.0, API consolidation and compatibility; 0.3.0, Phase 3A (the second backend). Between the last two comes the first Python package, Python `afterq` 0.2.0 (Phase 7A, decided 2026-12-28); it has its own version and release, so it changes no Rust release number. The WASM package follows Python in the same way ([#85](https://github.com/samkerrcode/afterq/issues/85), a draft milestone of 2026-12-29). Re-evaluated 2026-12-28, before building 0.2.0: the plan stands, and no Phase 3A or later work joins 0.2.0 (below). Later phases get release numbers as they start. Added 2026-12-30: 0.2.1, a maintenance release before 0.3.0, followed by Python 0.2.1.
 
 **0.1.1 (patch).**
 
@@ -587,8 +587,13 @@ Phase 7 waited behind the keyring, the stores and COSE, but a binding for `seal`
 - [ ] Rename the crates.io publishing environment from `release` to `crates-io` ([#96](https://github.com/samkerrcode/afterq/issues/96)). The new environment and Trusted Publishers come before the release; the old ones are removed after it.
 - [ ] Update the pinned GitHub Actions with Dependabot ([#104](https://github.com/samkerrcode/afterq/issues/104)). Crates stay with the [watch list](docs/STANDARDS.md#watch-list-and-triggers).
 - [ ] Run OpenSSF Scorecard on the repository, and publish the result ([#103](https://github.com/samkerrcode/afterq/issues/103)). One workflow covers the Rust crates and the Python package. It rates how the repository is run, not the cryptography.
-- [ ] Logo and badges in the Python README, for the PyPI page ([#105](https://github.com/samkerrcode/afterq/issues/105)). They reach PyPI with the next Python release, which has its own version and tag.
 - [ ] Release 0.2.1 of the four crates, following [RELEASING.md › Steps](docs/RELEASING.md#steps).
+
+**Python 0.2.1 (patch).** Planned 2026-12-30, in its own milestone. It follows Rust 0.2.1 and wraps it, so Python users get the `getrandom` update too. The package's API does not change.
+
+- [ ] Logo and badges in the README, for the PyPI page ([#105](https://github.com/samkerrcode/afterq/issues/105)).
+- [ ] The workflow drafts a GitHub release for each Python release ([#107](https://github.com/samkerrcode/afterq/issues/107)). Publishing it adds notes and locks the tag, as for the crates.
+- [ ] Release Python 0.2.1, following [RELEASING.md › Steps of a Python release](docs/RELEASING.md#steps-of-a-python-release).
 
 **WASM adapter (Phase 7B, draft): the first npm package.** Drafted 2026-12-29 from the design review above; nothing in it is decided. It starts after Python 0.2.0 is published and follows the same pattern: decisions first (D7.1-Wasm, D7.2-Wasm), a separate workspace, and a wrapper around the published crate. It is tracked in [#85](https://github.com/samkerrcode/afterq/issues/85), in its own milestone.
 
