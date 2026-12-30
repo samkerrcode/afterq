@@ -9,6 +9,9 @@ Cargo.toml text eol=lf
 Cargo.lock text eol=lf
 CHANGELOG.md text eol=lf
 README.md text eol=lf
+# Part of the Python wheels, whose files must be the same whichever platform builds them
+# (crates/afterq-py/tools/release_check.py).
+crates/afterq-py/** text eol=lf
 # The compatibility records: read line by line, and hashes are compared with the release tags.
 compat/*.txt text eol=lf
 # Recorded tool output (`xtask/src/api/tests.rs`), read line by line.

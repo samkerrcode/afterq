@@ -120,7 +120,7 @@ jobs:
                 crates/afterq-py/* | examples/python/* | tests/vectors/pqe1/* | xtask/src/python.rs | \
                   .github/workflows/ci.yml | .github/workflows/python.yml | \
                   .github/workflows/release-python.yml | \
-                  deny.toml | rust-toolchain.toml | LICENSE-*) echo true; return ;;
+                  .gitattributes | deny.toml | rust-toolchain.toml | LICENSE-*) echo true; return ;;
               esac
             done
             echo false

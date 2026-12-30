@@ -2,18 +2,21 @@
 
     python3 tools/release_check.py                       on every change
     python3 tools/release_check.py X.Y.Z                 on a release PR and on the tag py-vX.Y.Z
-    python3 tools/release_check.py [X.Y.Z] --dist DIR    DIR holds exactly the files to publish
+    python3 tools/release_check.py [X.Y.Z] --dist DIR    DIR holds exactly the files to publish,
+                                                         with the right metadata and contents
 
 It changes nothing. Standard library only; needs Python 3.11 or later.
 """
 
 import argparse
 import datetime
-import hashlib
+import email
 import pathlib
 import re
 import sys
+import tarfile
 import tomllib
+import zipfile
 
 PACKAGE = pathlib.Path(__file__).resolve().parents[1]
 REPOSITORY = PACKAGE.parents[1]
@@ -70,6 +73,16 @@ def check_build_tool():
         check(pins == [maturin], f"{name}: has {pins}, but pyproject.toml requires {maturin}")
 
 
+def check_readme(release):
+    """README.md is the page on PyPI, and can't be changed there after a release."""
+    readme = read("README.md")
+    rust = tomllib.loads(read("Cargo.toml"))["package"]["rust-version"]
+    check(f"Rust {rust} or later" in readme, f"README.md: does not ask for Rust {rust} or later")
+    if release:
+        note = "not on PyPI yet" in readme
+        check(not note, "README.md: remove the note that the package is not on PyPI yet")
+
+
 def check_license_files():
     for name in ("LICENSE-MIT", "LICENSE-APACHE"):
         same = (PACKAGE / name).read_bytes() == (REPOSITORY / name).read_bytes()
@@ -103,16 +116,86 @@ def check_changelog(version, release):
     check(date <= tomorrow, f"CHANGELOG.md: [{version}] is dated in the future")
 
 
-def check_files(directory, version):
-    expected = {f"afterq-{version}.tar.gz"}
-    expected |= {f"afterq-{version}-cp311-abi3-{platform}.whl" for platform in PLATFORMS}
-    found = {path.name for path in directory.iterdir()}
+def check_names(where, found, expected):
     for name in sorted(expected - found):
-        problems.append(f"{directory}: {name} is missing")
+        problems.append(f"{where}: {name} is missing")
     for name in sorted(found - expected):
-        problems.append(f"{directory}: {name} is not expected")
-    for name in sorted(expected & found):
-        print(hashlib.sha256((directory / name).read_bytes()).hexdigest(), name)
+        problems.append(f"{where}: {name} is not expected")
+
+
+def check_metadata(where, text, version):
+    """What PyPI shows and pip goes by is what pyproject.toml and README.md say."""
+    project = tomllib.loads(read("pyproject.toml"))["project"]
+    metadata = email.message_from_string(text)
+    for field, expected in {
+        "Name": [project["name"]],
+        "Version": [version],
+        "Summary": [project["description"]],
+        "Requires-Python": [project["requires-python"]],
+        "Requires-Dist": [],  # no other Python package (decision D7.2-Py)
+        "License-Expression": [project["license"]],
+        "License-File": project["license-files"],
+        "Classifier": project["classifiers"],
+        "Project-URL": [f"{name}, {url}" for name, url in project["urls"].items()],
+    }.items():
+        found = metadata.get_all(field, [])
+        check(sorted(found) == sorted(expected), f"{where}: {field} is {found}, not {expected}")
+    kind = metadata.get("Description-Content-Type", "")
+    check(kind.startswith("text/markdown"), f"{where}: the description is {kind or 'untyped'}")
+    same = metadata.get_payload().rstrip() == read("README.md").rstrip()  # maturin adds a newline
+    check(same, f"{where}: the description is not README.md")
+
+
+def check_contents(where, contents, sources):
+    """`contents` (name to bytes) has the files of this directory that `sources` names."""
+    for name, source in sources.items():
+        same = contents.get(name) in (None, (PACKAGE / source).read_bytes())  # None: reported
+        check(same, f"{where}: {name} differs from {source}")
+
+
+def check_wheel(path, version, platform):
+    with zipfile.ZipFile(path) as wheel:
+        contents = {name: wheel.read(name) for name in wheel.namelist()}
+    info = f"afterq-{version}.dist-info"
+    sources = {f"afterq/{n}": f"python/afterq/{n}" for n in ("__init__.py", "_native.pyi", "py.typed")}
+    licenses = tomllib.loads(read("pyproject.toml"))["project"]["license-files"]
+    sources |= {f"{info}/licenses/{name}": name for name in licenses}
+    module = "afterq/_native.pyd" if platform.startswith("win") else "afterq/_native.abi3.so"
+    generated = {f"{info}/{n}" for n in ("METADATA", "RECORD", "WHEEL", "sboms/afterq-py.cyclonedx.json")}
+    check_names(path.name, contents.keys(), sources.keys() | generated | {module})
+    check_contents(path.name, contents, sources)
+    check_metadata(path.name, contents.get(f"{info}/METADATA", b"").decode(), version)
+    tags = email.message_from_bytes(contents.get(f"{info}/WHEEL", b"")).get_all("Tag")
+    check(tags == [f"cp311-abi3-{platform}"], f"{path.name}: its tags are {tags}")
+
+
+def check_sdist(path, version):
+    with tarfile.open(path) as sdist:
+        contents = {file.name: sdist.extractfile(file).read() for file in sdist if file.isfile()}
+        links = [file.name for file in sdist if not (file.isfile() or file.isdir())]
+    check(not links, f"{path.name}: {links} are not ordinary files")
+    names = [
+        "CHANGELOG.md", "Cargo.lock", "Cargo.toml", "LICENSE-APACHE", "LICENSE-MIT",
+        "LICENSE-THIRD-PARTY.txt", "README.md", "pyproject.toml", "python/afterq/__init__.py",
+        "python/afterq/_native.pyi", "python/afterq/py.typed",
+    ]
+    names += [f"src/{file.name}" for file in (PACKAGE / "src").glob("*.rs")]
+    sources = {f"afterq-{version}/{name}": name for name in names}
+    metadata = f"afterq-{version}/PKG-INFO"
+    check_names(path.name, contents.keys(), sources.keys() | {metadata})
+    check_contents(path.name, contents, sources)
+    check_metadata(path.name, contents.get(metadata, b"").decode(), version)
+
+
+def check_files(directory, version):
+    sdist = f"afterq-{version}.tar.gz"
+    wheels = {f"afterq-{version}-cp311-abi3-{platform}.whl": platform for platform in PLATFORMS}
+    found = {path.name for path in directory.iterdir()}
+    check_names(directory, found, {sdist, *wheels})
+    if sdist in found:
+        check_sdist(directory / sdist, version)
+    for name in sorted(found & wheels.keys()):
+        check_wheel(directory / name, version, wheels[name])
 
 
 def main():
@@ -123,6 +206,7 @@ def main():
 
     version = check_versions()
     check_build_tool()
+    check_readme(release=args.release is not None)
     check_license_files()
     check(args.release in (None, version), f"Cargo.toml has version {version}, not {args.release}")
     check_changelog(version, release=args.release is not None)

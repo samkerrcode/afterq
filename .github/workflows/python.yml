@@ -8,10 +8,12 @@
 #            release inside it
 #   test     each wheel on its platform, on the oldest and the newest supported Python, offline
 #   sdist, sdist-test
-#            the source distribution, then an installation from it in a clean job
-#   files    the artifacts together are exactly the files that a release publishes
+#            the source distribution, then an installation from it in a clean job, with the oldest
+#            Rust that the package supports
+#   files    the wheels and the source distribution are exactly what a release publishes, inside
+#            too. They become one artifact, `release-files`, with their checksums as an output
 #
-# Artifacts: `dist-*` hold what is published, `cli-*` only serve the tests.
+# The other artifacts are parts: `dist-*` for `release-files`, `cli-*` for the tests.
 # Third-party actions are pinned by commit SHA (the tag is in the comment), the build tool by hash
 # (crates/afterq-py/requirements/) and the containers by digest.
 
@@ -24,6 +26,10 @@ on:
         description: The version being released (X.Y.Z), on a release PR and on a tag
         type: string
         default: ""
+    outputs:
+      checksums:
+        description: The SHA-256 checksums of the files in the artifact `release-files`
+        value: ${{ jobs.files.outputs.checksums }}
 
 permissions:
   contents: read
@@ -93,6 +99,7 @@ jobs:
         run: |
           version=$(sed -n 's/^afterq = { version = "=\([0-9.]*\)".*/\1/p' crates/afterq-py/Cargo.toml)
           cargo install --locked "afterq-cli@$version" --root cli
+          [ "$(cli/bin/afterq --version)" = "afterq $version" ]
       # Rust comes from the runner: its toolchains need an older glibc than the container has. The
       # tests run in the container too, which has the oldest supported glibc.
       - name: Build in the manylinux container
@@ -236,13 +243,6 @@ jobs:
           python -m pip install --disable-pip-version-check --only-binary=:all: \
             --require-hashes -r requirements/build.txt
           python -m maturin sdist --out ../../dist
-      # The lockfile, so that a build from source uses the tested dependencies.
-      - name: It contains what it must
-        run: |
-          tar -tzf dist/*.tar.gz | sed 's,^[^/]*/,,' | sort | tee contents
-          for file in Cargo.lock LICENSE-APACHE LICENSE-MIT LICENSE-THIRD-PARTY.txt README.md; do
-            grep -qx "$file" contents || { echo "::error::$file is missing"; exit 1; }
-          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-source
@@ -265,11 +265,18 @@ jobs:
         with:
           name: dist-source
           path: ${{ runner.temp }}/dist
-      # As a user would, with the runner's own Rust: outside the repository, so that its
-      # rust-toolchain.toml doesn't apply.
+      # What README.md promises. The `msrv` job of ci.yml doesn't cover this package, which is not
+      # in that workspace.
+      - name: Install the oldest supported Rust
+        run: |
+          msrv=$(sed -n 's/^rust-version = "\([0-9.]*\)"$/\1/p' crates/afterq-py/Cargo.toml)
+          rustup toolchain install "$msrv" --profile minimal
+          echo "RUSTUP_TOOLCHAIN=$msrv" >> "$GITHUB_ENV"
+      # As a user would, outside the source tree.
       - name: Install and test
         working-directory: ${{ runner.temp }}
         run: |
+          rustc --version
           python -m pip install --disable-pip-version-check dist/*.tar.gz
           python -I -B -m unittest discover -s "$GITHUB_WORKSPACE/crates/afterq-py/tests"
 
@@ -278,6 +285,8 @@ jobs:
     needs: [wheel, sdist]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      checksums: ${{ steps.checksums.outputs.checksums }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -287,4 +296,23 @@ jobs:
           pattern: dist-*
           merge-multiple: true
           path: dist
-      - run: python3 crates/afterq-py/tools/release_check.py --dist dist
+      - name: Check their names, metadata and contents
+        run: python3 crates/afterq-py/tools/release_check.py --dist dist
+      # What a maintainer looks at before approving a release.
+      - name: Checksums
+        id: checksums
+        run: |
+          (cd dist && sha256sum -- *) | tee SHA256SUMS
+          { echo "checksums<<END"; cat SHA256SUMS; echo "END"; } >> "$GITHUB_OUTPUT"
+          {
+            echo "## Python package: files to publish"
+            echo
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: dist/*
+          if-no-files-found: error

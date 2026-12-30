@@ -500,16 +500,20 @@ No API token is needed or stored at any point.
      `python3 crates/afterq-py/tools/third_party_licenses.py` if dependencies changed.
    - `crates/afterq-py/CHANGELOG.md`: put `## [X.Y.Z] - YYYY-MM-DD` between `## [Unreleased]` and
      its notes.
-   - The status in `README.md`, and for the first release the "none yet" in `SECURITY.md`.
+   - The status in `README.md`.
+   - For the first release only: remove the note in `crates/afterq-py/README.md` that the package is
+     not on PyPI yet (the release check insists on it), the "none yet" in `SECURITY.md`, and the
+     build from the clone in `docs/demos/phase-7a.md`.
 2. `python3 crates/afterq-py/tools/release_check.py X.Y.Z` and `cargo xtask python`. Open the PR.
    From the branch's name, CI knows to check the release's metadata, and it builds and tests every
    file.
 3. Merge it, then tag the merged commit on `main` and push the tag: `git tag -a py-vX.Y.Z -m
    "Python afterq X.Y.Z"`, `git push origin py-vX.Y.Z`.
 4. The workflow checks that the tag is on `main` or a `hotfix/` branch, and builds and tests every
-   file again. Its job "files to publish" lists the files with their SHA-256. Look at it, then
-   approve the `pypi` environment. The publish job uploads exactly those files, each with a
-   provenance attestation.
+   file again. The job "files to publish" checks the metadata and the contents of each file, and the
+   run's summary page lists them with their SHA-256. Look at that list, then approve the `pypi`
+   environment. The publish job runs no code from the repository: it compares the files with those
+   checksums and uploads them, each with a provenance attestation.
 5. In a new environment, `pip install afterq==X.Y.Z`, then run the
    [notebook](demos/phase-7a.md). Look at the project page: the warning comes first, the links
    work, and each file shows its provenance.
