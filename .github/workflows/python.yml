@@ -99,7 +99,7 @@ jobs:
         run: |
           version=$(sed -n 's/^afterq = { version = "=\([0-9.]*\)".*/\1/p' crates/afterq-py/Cargo.toml)
           cargo install --locked "afterq-cli@$version" --root cli
-          [ "$(cli/bin/afterq --version)" = "afterq $version" ]
+          [[ "$(cli/bin/afterq --version)" == "afterq $version "* ]]
       # Rust comes from the runner: its toolchains need an older glibc than the container has. The
       # tests run in the container too, which has the oldest supported glibc.
       - name: Build in the manylinux container
