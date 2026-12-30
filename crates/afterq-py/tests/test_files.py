@@ -199,28 +199,64 @@ class Files(FileTestCase):
             afterq.PolicyError, seal_file, self.plain, self.opened, suite=afterq.Suite.CNSA2
         )
 
-    @unittest.skipUnless(sys.platform == "darwin", "makes the removal fail with a macOS ACL")
-    def test_a_leftover_hidden_name_is_a_warning(self):
+
+@unittest.skipUnless(sys.platform == "darwin", "makes the removal fail with a macOS ACL")
+class LeftoverHiddenNames(FileTestCase):
+    """The file is published, but its hidden name can't be removed: the call has succeeded."""
+
+    def setUp(self):
+        super().setUp()
+        plain, sealed = self.dir / "plain", self.dir / "sealed"
+        plain.write_bytes(b"data")
+        seal_file(plain, sealed)
+        self.calls = ((seal_file, plain, KEY.public_key), (afterq.open_file, sealed, KEY))
         # Files can be created and linked in this directory, but not removed.
-        out = self.dir / "out"
-        out.mkdir()
+        self.out = self.dir / "out"
+        self.out.mkdir()
         rule = "everyone deny delete_child"
-        subprocess.run(["chmod", "+a", rule, out], check=True)
-        self.addCleanup(subprocess.run, ["chmod", "-N", out], check=True)
-        for call, source, key in (
-            (seal_file, self.plain, KEY.public_key),
-            (afterq.open_file, self.sealed, KEY),
-        ):
-            destination = out / call.__name__
+        subprocess.run(["chmod", "+a", rule, self.out], check=True)
+        self.addCleanup(subprocess.run, ["chmod", "-N", self.out], check=True)
+
+    def check_published(self, destination, message):
+        self.assertTrue(destination.exists())
+        prefix = f".{destination.name}.afterq-"
+        (hidden,) = [path for path in self.out.iterdir() if path.name.startswith(prefix)]
+        self.assertIn(str(hidden), message)
+
+    def test_a_warning(self):
+        for call, source, key in self.calls:
+            destination = self.out / call.__name__
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
                 call(source, destination, key)
-            self.assertTrue(destination.exists())
             (warning,) = caught
             self.assertIs(warning.category, RuntimeWarning)
-            hidden = [p for p in out.iterdir() if p.name.startswith(f".{call.__name__}.afterq-")]
-            self.assertEqual(len(hidden), 1)
-            self.assertIn(str(hidden[0]), str(warning.message))
+            self.check_published(destination, str(warning.message))
+
+    def test_not_an_exception_where_warnings_are_errors(self):
+        unraisable = []
+        self.addCleanup(setattr, sys, "unraisablehook", sys.unraisablehook)
+        sys.unraisablehook = lambda e: unraisable.append((e.exc_type, str(e.exc_value)))
+        for call, source, key in self.calls:
+            destination = self.out / call.__name__
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                call(source, destination, key)
+            ((category, message),) = unraisable
+            unraisable.clear()
+            self.assertIs(category, RuntimeWarning)
+            self.check_published(destination, message)
+
+    def test_an_interrupt_is_not_swallowed(self):
+        def interrupt(*_, **__):
+            raise KeyboardInterrupt
+
+        for call, source, key in self.calls:
+            with warnings.catch_warnings():
+                warnings.simplefilter("always")
+                warnings.showwarning = interrupt
+                with self.assertRaises(KeyboardInterrupt):
+                    call(source, self.out / call.__name__, key)
 
 
 class LongCalls(FileTestCase):
@@ -250,6 +286,16 @@ class LongCalls(FileTestCase):
         thread.join()
         # A smoke test: without releasing the lock there would be none.
         self.assertGreater(sum(start < t < end for t in ticks), 3)
+
+    @unittest.skipIf(os.name == "nt", "needs a named pipe")
+    def test_a_pipe_that_another_thread_writes(self):
+        # Opening a pipe waits for its writer, which needs the lock.
+        os.mkfifo(self.plain)
+        writer = threading.Timer(0.1, self.plain.write_bytes, [b"data"])
+        writer.start()
+        seal_file(self.plain, self.sealed)
+        writer.join()
+        self.assertEqual(afterq.open(self.sealed.read_bytes(), KEY), b"data")
 
     def test_an_exception_from_a_signal_stops_the_call(self):
         class Stop(Exception):

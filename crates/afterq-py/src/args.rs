@@ -1,13 +1,13 @@
 //! Argument types that accept exactly what DESIGN.md › Python says and nothing similar.
 
-use afterq::KeySet;
+use afterq::{KeySet, MAX_RECIPIENTS};
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::pyclass::boolean_struct::True;
 use pyo3::types::{PyBool, PyBytes};
 use pyo3::{Borrowed, PyClass};
 
-use crate::keys::SecretKey;
+use crate::keys::{PublicKey, SecretKey};
 
 /// A keyword that only a real `bool` can turn on: `"false"` and `1` are a `TypeError`, not
 /// consent.
@@ -41,16 +41,20 @@ impl<'py> FromPyObject<'_, 'py> for Context<'py> {
     }
 }
 
-/// One key, or an iterable of keys.
-pub struct OneOrMore<T>(Vec<Py<T>>);
+/// One key, or an iterable of keys, of which at most `MOST` are taken.
+pub struct OneOrMore<T, const MOST: usize = { usize::MAX }>(Vec<Py<T>>);
 
-impl<T: PyClass<Frozen = True> + Sync> OneOrMore<T> {
+/// The recipients of a seal. An endless iterable must not fill the memory, so this takes one more
+/// than the library accepts, and the library then refuses them with its own error.
+pub type Recipients = OneOrMore<PublicKey, { MAX_RECIPIENTS + 1 }>;
+
+impl<T: PyClass<Frozen = True> + Sync, const MOST: usize> OneOrMore<T, MOST> {
     pub fn get(&self) -> Vec<&T> {
         self.0.iter().map(Py::get).collect()
     }
 }
 
-impl<'py, T: PyClass> FromPyObject<'_, 'py> for OneOrMore<T> {
+impl<'py, T: PyClass, const MOST: usize> FromPyObject<'_, 'py> for OneOrMore<T, MOST> {
     type Error = PyErr;
 
     fn extract(obj: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
@@ -67,8 +71,14 @@ impl<'py, T: PyClass> FromPyObject<'_, 'py> for OneOrMore<T> {
                 "expected a {name} or an iterable of {name}, found {found}"
             ))
         };
+        let items = match obj.try_iter() {
+            Ok(items) => items,
+            // An error of the object's own `__iter__` is the caller's to see.
+            Err(e) if obj.hasattr("__iter__")? => return Err(e),
+            Err(_) => return Err(wrong(&obj)),
+        };
         let mut keys = Vec::new();
-        for item in obj.try_iter().map_err(|_| wrong(&obj))? {
+        for item in items.take(MOST) {
             let item = item?;
             keys.push(item.cast::<T>().map_err(|_| wrong(&item))?.clone().unbind());
         }

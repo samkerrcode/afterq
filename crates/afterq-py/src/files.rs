@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 
 use afterq::io::{Access, Overwrite, PublishOutcome, StagedFile, io_error};
 use afterq::{OpenPolicy, SealPolicy};
-use pyo3::exceptions::{PyFileNotFoundError, PyRuntimeWarning, PyValueError};
+use pyo3::exceptions::{PyException, PyFileNotFoundError, PyRuntimeWarning, PyValueError};
 use pyo3::prelude::*;
 
-use crate::args::{Context, Flag, OneOrMore, with_keys};
+use crate::args::{Context, Flag, OneOrMore, Recipients, with_keys};
 use crate::errors::from_io;
-use crate::keys::{PublicKey, SecretKey, Suite};
+use crate::keys::{SecretKey, Suite};
 use crate::message::seal_policy;
 
 /// How much is read between two looks at Python's pending signals.
@@ -59,7 +59,10 @@ impl Read for Source {
 /// this, `overwrite=True` would replace the only copy of the data. `os.path.samefile` compares
 /// file identities on every platform, which stable Rust can't do on Windows.
 fn open_source(py: Python<'_>, source: &Path, destination: &Path) -> PyResult<Source> {
-    let opened = Source::open(source).map_err(|e| from_io(e, source, true))?;
+    // This can block: on a pipe until there is a writer, which may be another Python thread.
+    let opened = py
+        .detach(|| Source::open(source))
+        .map_err(|e| from_io(e, source, true))?;
     let same = py
         .import("os.path")?
         .call_method1("samefile", (source.as_os_str(), destination.as_os_str()));
@@ -111,7 +114,7 @@ fn seal_to_path(
 }
 
 /// Warns if the published file may have kept its hidden name too. The call succeeded, so this
-/// is not an exception.
+/// is never an exception, which would say that the destination is as it was.
 fn warn_leftover(py: Python<'_>, outcome: &PublishOutcome, dest: &Path) -> PyResult<()> {
     let Some(hidden) = &outcome.leftover else {
         return Ok(());
@@ -123,7 +126,15 @@ fn warn_leftover(py: Python<'_>, outcome: &PublishOutcome, dest: &Path) -> PyRes
         hidden.display()
     );
     let message = std::ffi::CString::new(message).expect("a path has no NUL");
-    PyErr::warn(py, &py.get_type::<PyRuntimeWarning>(), &message, 1)
+    match PyErr::warn(py, &py.get_type::<PyRuntimeWarning>(), &message, 1) {
+        // The caller made warnings errors (`-W error`). `sys.unraisablehook` still reports it.
+        Err(e) if e.is_instance_of::<PyException>(py) => {
+            e.write_unraisable(py, None);
+            Ok(())
+        }
+        // `Err` is now `KeyboardInterrupt` or the like, which is not about this call.
+        result => result,
+    }
 }
 
 /// Encrypts the file source into the new file destination, in constant memory.
@@ -144,7 +155,7 @@ pub fn seal_file(
     py: Python<'_>,
     source: PathBuf,
     destination: PathBuf,
-    recipients: OneOrMore<PublicKey>,
+    recipients: Recipients,
     context: Context<'_>,
     suite: Suite,
     allow_experimental: Flag,
@@ -176,7 +187,7 @@ pub fn seal_file(
 ///
 /// destination appears only after all of source has been verified. Until then the data is in a
 /// hidden file next to it, which stays behind if the process is killed. On Unix, only the owner
-/// can read either file.
+/// can read either file; on Windows, both have the permissions that the directory gives new files.
 ///
 /// An existing destination raises FileExistsError unless overwrite=True, and is left as it was
 /// if anything fails. Source and destination must be different files. The other arguments and

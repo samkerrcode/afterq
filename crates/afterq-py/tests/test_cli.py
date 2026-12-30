@@ -1,7 +1,11 @@
 """Files and keys go both ways between the package and the `afterq` command.
 
-AFTERQ_CLI names the command. Without it these tests are skipped. In CI, `cargo xtask python` and
-the `test` jobs of python.yml set it; the container and source-install jobs don't.
+AFTERQ_CLI names the command. Without it these tests are skipped. What must agree is the format,
+not the version, so they don't compare versions:
+
+- The `test` jobs of python.yml use the released command of the Rust version inside the wheel.
+- `cargo xtask python` uses the command built from this repository, which may be newer.
+- The container and source-install jobs of python.yml have no command.
 """
 
 import os
@@ -28,11 +32,6 @@ class CommandLine(FileTestCase):
         self.py_key = afterq.SecretKey.generate(afterq.Suite.EMBEDDED)
         (self.dir / "py.key").write_bytes(self.py_key.to_armor())
         (self.dir / "py.key.pub").write_bytes(self.py_key.public_key.to_armor())
-
-    def test_same_release(self):
-        # The wheel wraps a release of the crate; the command is of the same Rust minor.
-        version = self.cli("--version").stdout.decode().split()[1]
-        self.assertEqual(version.split(".")[:2], afterq.rust_version.split(".")[:2])
 
     def test_keys_are_the_same(self):
         public = (self.dir / "cli.key.pub").read_bytes()

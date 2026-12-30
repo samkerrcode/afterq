@@ -14,12 +14,12 @@ performance claim. Times are medians. The Rust library's own figures are in
 
 | Message | seal | open |
 |---|--:|--:|
-| empty | 143 µs | 187 µs |
-| 256 bytes | 144 µs | 183 µs |
-| 64 KiB | 198 µs | 239 µs |
-| 16 MiB | 18,542 µs (863 MiB/s) | 19,310 µs (829 MiB/s) |
+| empty | 143 µs | 188 µs |
+| 256 bytes | 151 µs | 184 µs |
+| 64 KiB | 198 µs | 240 µs |
+| 16 MiB | 18,403 µs (869 MiB/s) | 19,124 µs (837 MiB/s) |
 
-Opening an empty message with ten keys instead of one takes 1,008 µs: with several
+Opening an empty message with ten keys instead of one takes 1,016 µs: with several
 keys, each call copies all of them. A call that Rust refuses at once takes
 1.1 µs, exception included.
 
@@ -27,4 +27,4 @@ keys, each call copies all of them. A call that Rust refuses at once takes
 
 | File | seal_file | open_file | Growth of peak memory |
 |---|--:|--:|--:|
-| 512 MiB | 453 MiB/s | 314 MiB/s | 0.6 MiB |
+| 512 MiB | 449 MiB/s | 332 MiB/s | 0.4 MiB |

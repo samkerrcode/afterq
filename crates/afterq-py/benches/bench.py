@@ -2,10 +2,11 @@
 
     python benches/bench.py > ../../docs/benchmarks-python.md
 
-The figures are recorded, not enforced. Takes about 20 seconds.
+The figures are recorded, not enforced. Takes about 30 seconds.
 """
 
 import datetime
+import json
 import os
 import pathlib
 import platform
@@ -50,31 +51,43 @@ def cpu():
     return platform.processor() or platform.machine()
 
 
-def files(mebibytes):
-    """Seconds to seal and to open a file, and how much the peak memory grew."""
+def files(mebibytes, runs=5):
+    """The median seconds to seal and to open a file, and how much the peak memory grew at most
+    (None where Python can't tell). Each run is a new process, so that its peak is its own."""
     script = """if True:
-        import sys, time, afterq
+        import json, sys, time, afterq
         def peak():
             try:
                 import resource
             except ImportError:
-                return 0
+                return None
             unit = 1 if sys.platform == "darwin" else 1024
             return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * unit
         key = afterq.SecretKey.generate()
         before, t0 = peak(), time.perf_counter()
-        afterq.seal_file("plain", "sealed", key.public_key, allow_experimental=True)
+        afterq.seal_file(
+            "plain", "sealed", key.public_key, allow_experimental=True, overwrite=True
+        )
         t1 = time.perf_counter()
-        afterq.open_file("sealed", "opened", key)
-        print(t1 - t0, time.perf_counter() - t1, peak() - before)
+        afterq.open_file("sealed", "opened", key, overwrite=True)
+        t2 = time.perf_counter()
+        print(json.dumps([t1 - t0, t2 - t1, None if before is None else peak() - before]))
     """
     with tempfile.TemporaryDirectory() as directory:
         with open(pathlib.Path(directory, "plain"), "wb") as file:
             for _ in range(mebibytes):
                 file.write(os.urandom(MIB))
         command = [sys.executable, "-I", "-c", script]
-        output = subprocess.run(command, cwd=directory, capture_output=True, check=True).stdout
-    return map(float, output.split())
+        results = [
+            json.loads(subprocess.check_output(command, cwd=directory))
+            for _ in range(runs)
+        ]
+    sealing, opening, growth = zip(*results)
+    return (
+        statistics.median(sealing),
+        statistics.median(opening),
+        None if None in growth else max(growth),
+    )
 
 
 print(f"""\
@@ -108,6 +121,7 @@ envelope = seal(b"")
 several = median(lambda: afterq.open(envelope, [*others, KEY], context=b"bench"))
 size = 512
 sealing, opening, growth = files(size)
+growth = "not measured" if growth is None else f"{growth / MIB:.1f} MiB"
 print(f"""
 Opening an empty message with ten keys instead of one takes {several * 1e6:,.0f} µs: with several
 keys, each call copies all of them. A call that Rust refuses at once takes
@@ -117,4 +131,4 @@ keys, each call copies all of them. A call that Rust refuses at once takes
 
 | File | seal_file | open_file | Growth of peak memory |
 |---|--:|--:|--:|
-| {size} MiB | {size / sealing:,.0f} MiB/s | {size / opening:,.0f} MiB/s | {growth / MIB:.1f} MiB |""")
+| {size} MiB | {size / sealing:,.0f} MiB/s | {size / opening:,.0f} MiB/s | {growth} |""")

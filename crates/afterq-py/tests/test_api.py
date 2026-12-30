@@ -141,6 +141,24 @@ class SealAndOpen(unittest.TestCase):
         for recipients in ([], [KEY.public_key] * 257):
             with self.assertRaises(afterq.InvalidLengthError):
                 sealed(keys=recipients)
+        envelope = sealed(keys=iter([KEY.public_key] * 256))
+        self.assertEqual(afterq.open(envelope, KEY), b"data")
+
+    def test_an_endless_iterable_of_recipients(self):
+        taken = 0
+
+        def endless():
+            nonlocal taken
+            while taken < 10_000:
+                taken += 1
+                yield KEY.public_key
+
+        with self.assertRaises(afterq.InvalidLengthError):
+            sealed(keys=endless())
+        self.assertEqual(taken, 257)
+
+    def test_the_limit_is_not_for_secret_keys(self):
+        self.assertEqual(afterq.open(sealed(), [OTHER] * 300 + [KEY]), b"data")
 
     def test_context_length(self):
         with self.assertRaises(afterq.InvalidLengthError):
@@ -203,6 +221,16 @@ class Arguments(unittest.TestCase):
 
         with self.assertRaisesRegex(LookupError, "mine"):
             sealed(keys=broken())
+
+        class Broken:
+            def __iter__(self):
+                raise self.error
+
+        for Broken.error in (LookupError("mine"), TypeError("mine")):
+            with self.assertRaisesRegex(type(Broken.error), "^mine$"):
+                sealed(keys=Broken())
+            with self.assertRaisesRegex(type(Broken.error), "^mine$"):
+                afterq.open(sealed(), Broken())
 
     def test_the_suite_takes_only_a_suite(self):
         for wrong in ("DEFAULT", 0, None):

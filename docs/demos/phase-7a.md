@@ -35,10 +35,10 @@ Keys and fingerprints differ on every run.
 [1] afterq 0.2.0 with the Rust library 0.2.0
 reads PQE1
 [2] -----BEGIN AFTERQ PUBLIC KEY-----
-UFFQMf56kAIPa8k7tQmylgdi09O7ZkaRfLtzx0tuWphPnQOmN4OY00g7P5y9Bmmy
-4Em ...
-fingerprint: 5fd05ae1676e7a274c38d039be6d1a194824e90ad6d81fa86ff8055361201266
-SecretKey(X-Wing, key_id 5fd05ae1676e7a274c38d039be6d1a19, [REDACTED])
+UFFQMf56CMo3eDODZoKAl8qb/KHNxcsxk4F2X4afeyp8CPqZDKtuSftJOPILtncu
+xCg ...
+fingerprint: edcfd343fffed91694b2a0fb8deea2dd1edbc71b6d4e5c02647a892661aa6473
+SecretKey(X-Wing, key_id edcfd343fffed91694b2a0fb8deea2dd, [REDACTED])
 [3] 21 bytes sealed into 2957
 alice reads b'the quarterly numbers'
 bob reads b'the quarterly numbers'
@@ -46,14 +46,14 @@ bob reads b'the quarterly numbers'
 someone else's key: NoRecipientError: no recipient stanza for this key
 another context: CryptoError: cryptographic operation failed
 one bit changed: CryptoError: cryptographic operation failed
-[5] restored: True
+[5] restored: the same 5000000 bytes
 truncated: CryptoError: cryptographic operation failed
-left behind: False
+left behind: nothing
 [6] $ afterq open -k alice.key -c backups/1 -o from-python archive.pqe
-same data: True
+the command opened Python's file
 $ afterq keygen -o carol.key
 $ afterq seal -r carol.key.pub --allow-experimental -o for-carol.pqe archive
-same data: True
+Python opened the command's file
 [7]
 ```
 

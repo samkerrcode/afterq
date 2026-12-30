@@ -146,6 +146,8 @@ pub fn check() -> Result<(), String> {
             pip(python).arg("--no-index").arg(&wheel),
         )?;
     }
+    // From this workspace, so it may be newer than the `afterq` in the wheel: they still have to
+    // read each other's files. The wheel jobs in python.yml test with the released command.
     run(
         "build the afterq CLI",
         cargo().args(["build", "--quiet", "--release", "--package", "afterq-cli"]),

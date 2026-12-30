@@ -4,9 +4,9 @@ use afterq::{OpenPolicy, SealPolicy, SecretVec};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
-use crate::args::{Context, Flag, OneOrMore, with_keys};
+use crate::args::{Context, Flag, OneOrMore, Recipients, with_keys};
 use crate::errors::{from_afterq, from_sealing};
-use crate::keys::{PublicKey, SecretKey, Suite};
+use crate::keys::{SecretKey, Suite};
 
 /// The policy for sealing: the library's default unless the caller opted in on this call.
 pub fn seal_policy(allow_experimental: Flag) -> SealPolicy {
@@ -42,7 +42,7 @@ fn to_bytes<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, PyBytes>> 
 pub fn seal<'py>(
     py: Python<'py>,
     data: &Bound<'py, PyBytes>,
-    recipients: OneOrMore<PublicKey>,
+    recipients: Recipients,
     context: Context<'py>,
     suite: Suite,
     allow_experimental: Flag,
