@@ -578,9 +578,8 @@ Phase 7 waited behind the keyring, the stores and COSE, but a binding for `seal`
 - [x] A maintainer checks by hand that `afterq` is still free on PyPI. Done 2026-12-30.
 - [x] Build, test and publish Python `afterq` 0.2.0 ([#58](https://github.com/samkerrcode/afterq/issues/58)). Done 2026-12-30 ([#97](https://github.com/samkerrcode/afterq/pull/97), [#101](https://github.com/samkerrcode/afterq/pull/101), tag `py-v0.2.0`). The release run tested each of the five wheels on its own platform, and the source distribution, before publishing those same files. All six files on PyPI have the checksums of that run and a provenance attestation that names `release-python.yml`. Installed from PyPI on macOS x86_64, the wheel passes the package's tests and runs the notebook, which exchanges files with the CLI; the source distribution builds and imports there too. The other four wheels were not installed again from PyPI.
 
-**0.2.1 (patch): maintenance and supply chain.** Planned 2026-12-30, in its own milestone. It breaks no caller and changes no wire format. It does not hold up Phase 3A or the WASM adapter: an item that stalls moves to a later release.
+**0.2.1 (patch): maintenance and supply chain.** Planned 2026-12-30, in its own milestone. It breaks no caller and changes no wire format. It does not hold up Phase 3A or the WASM adapter: an item that stalls moves to a later release. The `getrandom` update ([#83](https://github.com/samkerrcode/afterq/issues/83)) was moved out on 2026-12-31: it waits for 0.4.5 ([watch list](docs/STANDARDS.md#watch-list-and-triggers)).
 
-- [ ] Update `getrandom` to 0.4.4 ([#83](https://github.com/samkerrcode/afterq/issues/83)). Early, because it changes the source of randomness on macOS.
 - [ ] Run the tests on a 32-bit target in CI ([#87](https://github.com/samkerrcode/afterq/issues/87)). Today 32-bit code is only built. Early, so that a bug it finds can be fixed in this release. Moved here from the WASM milestone, because it does not depend on the rest of it.
 - [ ] CLI messages tell apart file names that are not valid Unicode ([#80](https://github.com/samkerrcode/afterq/issues/80)).
 - [ ] Decide how a package records its Git commit, and refuse a release from a folder with uncommitted files ([#94](https://github.com/samkerrcode/afterq/issues/94)).
@@ -589,7 +588,7 @@ Phase 7 waited behind the keyring, the stores and COSE, but a binding for `seal`
 - [ ] Run OpenSSF Scorecard on the repository, and publish the result ([#103](https://github.com/samkerrcode/afterq/issues/103)). One workflow covers the Rust crates and the Python package. It rates how the repository is run, not the cryptography.
 - [ ] Release 0.2.1 of the four crates, following [RELEASING.md › Steps](docs/RELEASING.md#steps).
 
-**Python 0.2.1 (patch).** Planned 2026-12-30, in its own milestone. It follows Rust 0.2.1 and wraps it, so Python users get the `getrandom` update too. The package's API does not change.
+**Python 0.2.1 (patch).** Planned 2026-12-30, in its own milestone. It follows Rust 0.2.1 and wraps it. The package's API does not change.
 
 - [ ] Logo and badges in the README, for the PyPI page ([#105](https://github.com/samkerrcode/afterq/issues/105)).
 - [ ] The workflow drafts a GitHub release for each Python release ([#107](https://github.com/samkerrcode/afterq/issues/107)). Publishing it adds notes and locks the tag, as for the crates.
