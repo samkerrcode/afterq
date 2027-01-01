@@ -22,6 +22,10 @@ on:
     - cron: "41 6 * * 1"
 
 permissions: {}
+# Without this, a push to main may write to the Actions cache, from which CI restores a program
+# that it runs (cargo-semver-checks). actionlint 1.7.12 and older don't know the key yet
+# (https://github.com/rhysd/actionlint/issues/762).
+cache-mode: none
 
 jobs:
   analysis:
@@ -47,7 +51,9 @@ jobs:
           results_file: results.json
           results_format: json
           publish_results: true
-          # Without this, a rejected result is only a warning.
+          # Without this, a rejected result is only a warning. A network error or an outage of the
+          # API still is, so a green run doesn't prove that the result was published: the job
+          # summary says whether it was.
           fail_on_publish_error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
