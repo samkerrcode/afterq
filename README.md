@@ -9,12 +9,13 @@
 
 [![CI](https://github.com/samkerrcode/afterq/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/samkerrcode/afterq/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/afterq)](https://crates.io/crates/afterq)
+[![PyPI](https://img.shields.io/pypi/v/afterq?label=PyPI)](https://pypi.org/project/afterq/)
 [![docs.rs](https://img.shields.io/docsrs/afterq)](https://docs.rs/afterq)
 [![Security: unaudited](https://img.shields.io/badge/security-unaudited-critical)](SECURITY.md)
 [![MSRV 1.88](https://img.shields.io/badge/MSRV-1.88-blue?logo=rust)](Cargo.toml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
-AfterQ is an experimental Rust library and command-line tool that encrypts files and messages for one or more recipients with post-quantum (ML-KEM) or hybrid (X-Wing) key encapsulation. It is designed so that ciphertext recorded today resists decryption by a future quantum computer ("harvest now, decrypt later").
+AfterQ is an experimental Rust library, with a Python package and a command-line tool, that encrypts files and messages for one or more recipients with post-quantum (ML-KEM) or hybrid (X-Wing) key encapsulation. It is designed so that ciphertext recorded today resists decryption by a future quantum computer ("harvest now, decrypt later").
 
 - **Streams large files in constant memory,** up to the suite's per-object limit (256 GiB of plaintext with AES-256-GCM).
 - **Encrypts once for up to 256 recipients,** who may use different KEMs.
@@ -24,7 +25,17 @@ AfterQ is an experimental Rust library and command-line tool that encrypts files
 > [!WARNING]
 > **Experimental and unaudited. Don't use AfterQ to protect real data.** It has not undergone an independent expert security review or audit. The `PQE1` wire format has been fixed since 0.1.0, but its cryptographic assurance awaits independent expert review. Details: [Security and limitations](#security-and-limitations).
 
-**[Quick start](#quick-start) · [Available today](#available-today) · [How it works](#how-it-works) · [Security](#security-and-limitations) · [Roadmap](#roadmap) · [API docs](https://docs.rs/afterq)**
+**[Packages](#packages) · [Quick start](#quick-start) · [Available today](#available-today) · [How it works](#how-it-works) · [Security](#security-and-limitations) · [Roadmap](#roadmap) · [API docs](https://docs.rs/afterq)**
+
+## Packages
+
+| Use it from | Install | Requires | Documentation |
+|---|---|---|---|
+| **Rust** | `cargo add afterq` | Rust 1.88 or later | [docs.rs](https://docs.rs/afterq) |
+| **Command line** | `cargo install --locked afterq-cli` | Rust 1.88 or later | [Quick start](#command-line) |
+| **Python** | `python -m pip install afterq` | CPython 3.11 or later; wheels for Linux, macOS and Windows | [Python README](crates/afterq-py/README.md) |
+
+All three share one file format and the same keys. Planned: JavaScript/WebAssembly, then C ([roadmap](#roadmap)).
 
 ## Quick start
 
@@ -77,7 +88,30 @@ fn main() -> Result<(), afterq::Error> {
 
 The context names the object. Opening with any other context, such as `b"tenant-7/invoice-43"`, fails before any plaintext is released.
 
-### Streaming and file I/O
+### Python
+
+`python -m pip install afterq`, then:
+
+```python
+import afterq
+
+recipient = afterq.SecretKey.generate()
+context = b"tenant-7/invoice-42"
+
+sealed = afterq.seal(
+    b"hello",
+    recipient.public_key,  # or a list of up to 256
+    context=context,
+    allow_experimental=True,
+)
+
+opened = afterq.open(sealed, recipient, context=context)
+assert opened == b"hello"
+```
+
+`seal_file` and `open_file` do the same for files, in bounded memory. Files, several recipients, key storage and errors: [Python README](crates/afterq-py/README.md).
+
+### Streaming and file I/O in Rust
 
 `Sealer` and `Opener` do the same in pieces, for large data in constant memory. The `std` feature (`cargo add afterq --features std`) adds `afterq::io`: adapters over readers and writers, armored or not, and `io::open_to_path`, which puts plaintext at its destination only once the whole object is authenticated. Output from `Opener` is provisional until `finish` returns `Ok`. See the [API documentation](https://docs.rs/afterq) and the [examples](#examples).
 
@@ -96,6 +130,7 @@ The context names the object. Opening with any other context, such as `b"tenant-
 | Keys | Key files with fingerprints, binary or ASCII armor |
 | Backend | RustCrypto (pure Rust); exactly one backend per build |
 | Rust | 1.88 or later. `no_std` + `alloc`, optional `std`. Cross-compiled in CI for bare-metal ARM and WebAssembly, where the application supplies the entropy source |
+| Python | CPython 3.11 or later: one-shot and file encryption, several recipients and key import/export, over the Rust library ([details](crates/afterq-py/README.md)) |
 
 Planned: key rotation and managed keyrings, more backends, KMS and HSM key stores, sender signatures, COSE interoperability, embedded integration, and C and browser bindings ([roadmap](#roadmap)).
 
@@ -139,6 +174,8 @@ demos/multi-recipient.sh
 demos/tamper.sh
 cargo run --release --example queue_message   # a library example, built from the source
 ```
+
+From Python: a [notebook](examples/python/demo.ipynb) with keys, several recipients, files, and files exchanged with the `afterq` command ([how to run it](docs/demos/phase-7a.md)).
 
 Earlier phases' demos: [Phase 0](docs/demos/phase-0.md) (KEM round trip, first benchmarks) and [Phase 1](docs/demos/phase-1.md) (`hello_seal`, golden test vectors).
 
@@ -210,6 +247,7 @@ Every phase ends with a demo that runs from a clean clone, with no cloud account
 |---|---|
 | [ROADMAP.md](ROADMAP.md) | Phases, tasks, use cases, demos and the decision register |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in each release |
+| [crates/afterq-py/README.md](crates/afterq-py/README.md) | How to use the Python package |
 | [docs/DESIGN.md](docs/DESIGN.md) | Architecture, suites, key lifecycle, crypto agility and open questions |
 | [docs/SPEC.md](docs/SPEC.md) | The exact wire format, the must-reject rules and the transcript under review |
 | [docs/STANDARDS.md](docs/STANDARDS.md) | The standards and drafts used, with versions, codepoints and crate versions |
@@ -218,6 +256,7 @@ Every phase ends with a demo that runs from a clean clone, with no cloud account
 | [tests/vectors/README.md](tests/vectors/README.md) | Where every test vector comes from |
 | [docs/demos/](docs/demos/phase-2.md) | How to run each phase's demos, with captured output and VHS tapes |
 | [docs/benchmarks.md](docs/benchmarks.md) | Primitive and envelope timings on one machine |
+| [docs/benchmarks-python.md](docs/benchmarks-python.md) | Python package timings on one machine |
 | [docs/RELEASING.md](docs/RELEASING.md) | How the crates and the Python package are published, and the names used on each registry |
 
 ## Development process
