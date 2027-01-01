@@ -375,7 +375,7 @@ jobs:
 
   # The release checks of docs/RELEASING.md, before the tag: versions, `=` pins, lockfile,
   # CHANGELOG section and links, README, then a locked publish dry run and the packaged
-  # README and license files. `cargo --locked` so that running xtask cannot refresh a stale
+  # files, compared with the commit. `cargo --locked` so that running xtask cannot refresh a stale
   # Cargo.lock before it is checked.
   release:
     # A fixed name: GitHub shows a skipped job's name unevaluated.
