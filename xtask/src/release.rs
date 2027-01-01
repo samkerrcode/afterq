@@ -7,9 +7,10 @@
 //!   README's demo download, and the baseline of released golden vectors
 //!   (`compat/released-artifacts.txt`), which gets the entries this release ships first.
 //!   `--dry-run` validates and reports without writing anything.
-//! - `release check X.Y.Z` verifies the same things read-only, then runs a locked publish dry
-//!   run of the published crates and checks what was packaged. CI runs it on `release/X.Y.Z`
-//!   pull requests, and the release workflow on the pushed tag.
+//! - `release check X.Y.Z` verifies the same things read-only, and that everything is committed,
+//!   then runs a locked publish dry run of the published crates and checks that what was packaged
+//!   is what the commit holds (`release/commit.rs`). CI runs it on `release/X.Y.Z` pull requests,
+//!   and the release workflow on the pushed tag.
 //!
 //! Neither commits, pushes, tags or publishes. Every transformation checks the layout it
 //! expects and stops with a message on anything else, rather than guessing. Checks enforce
@@ -22,6 +23,8 @@ use std::path::{Path, PathBuf};
 use crate::artifacts::{self, FILE_BASELINE, FILE_VECTORS};
 use crate::json::Json;
 use crate::{cargo, git, root, run};
+
+mod commit;
 
 /// The published crates, in publish order: each depends only on those before it. The
 /// release workflow's `CRATES` must list the same, in the same order.
@@ -1306,8 +1309,9 @@ fn prepare(target: Version, date: Date, dry_run: bool) -> Result<(), String> {
     apply().map_err(restore)?;
 
     println!(
-        "\nPrepared {target}. Review and check it (docs/RELEASING.md › Steps):\n  \
-         git diff\n  cargo xtask ci --strict\n  cargo --locked xtask release check {target}\n\
+        "\nPrepared {target}. Review, commit and check it (docs/RELEASING.md › Steps):\n  \
+         git diff\n  git commit\n  cargo xtask ci --strict\n  \
+         cargo --locked xtask release check {target}\n\
          Nothing was committed, pushed or tagged."
     );
     Ok(())
@@ -1483,6 +1487,12 @@ fn report(stage: &str, problems: &[String]) -> Result<(), String> {
 fn check(target: Version) -> Result<(), String> {
     let root = root();
     println!("==> release check {target}");
+    let uncommitted: Vec<String> = commit::uncommitted(&root)
+        .map_err(|e| format!("could not tell whether everything is committed: {e}"))?
+        .iter()
+        .map(|file| format!("{file}: not committed (commit, move or remove it)"))
+        .collect();
+    let committed = report("clean working tree", &uncommitted);
     let mut problems = Vec::new();
 
     let repository = match Manifest::parse(&read(&root.join("Cargo.toml"))?) {
@@ -1547,7 +1557,7 @@ fn check(target: Version) -> Result<(), String> {
             target,
         ),
     );
-    packages.and(documents).and(artifacts)?;
+    committed.and(packages).and(documents).and(artifacts)?;
 
     // The dry run packages each crate and unpacks it into target/package to build it, as
     // crates.io will; those unpacked copies are what is checked below. Remove stale ones first.
@@ -1577,11 +1587,25 @@ fn check(target: Version) -> Result<(), String> {
     for package in &published {
         check_package_files(package, &unpacked(&package.name), &mut problems);
     }
-    report("packaged README and license files", &problems)?;
+    let documents = report("packaged README and license files", &problems);
+    let commit = commit::Commit::head(&root)?;
+    let mut problems = Vec::new();
+    for package in &published {
+        problems.extend(commit.check_package(
+            &package.name,
+            &package.manifest_dir,
+            package.readme.as_deref(),
+            &unpacked(&package.name),
+        )?);
+    }
+    let sources = report("packaged files, compared with the commit", &problems);
+    documents.and(sources)?;
 
     println!(
-        "\nrelease check {target}: passed ({}). Nothing was committed, pushed, tagged or published.",
-        PUBLISHED.join(", ")
+        "\nrelease check {target}: passed ({}) at commit {}. Nothing was committed, pushed, \
+         tagged or published.",
+        PUBLISHED.join(", "),
+        commit.id
     );
     Ok(())
 }

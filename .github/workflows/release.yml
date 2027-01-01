@@ -5,7 +5,7 @@
 # 2. verify   the tagged commit is on main or a hotfix/ branch, and the release preflight
 #             passes for the tag's version (`cargo xtask release check`, the same check CI
 #             runs on the release PR): versions, pins, lockfile, CHANGELOG, README, a locked
-#             publish dry run and the packaged README and license files
+#             publish dry run, and every packaged file compared with the tagged commit
 # 3. draft    a draft GitHub release with a notes outline and the CHANGELOG section; the
 #             maintainer rewrites the notes and publishes it by hand
 # 4. publish  waits for a maintainer's approval in the `release` environment, then publishes
@@ -78,7 +78,7 @@ jobs:
             echo "## AfterQ $VERSION"
             echo
             echo "- Tag: \`$GITHUB_REF_NAME\` at \`$GITHUB_SHA\`"
-            echo "- Release preflight passed: versions, pins, Cargo.lock, CHANGELOG, README, publish dry run of $CRATES"
+            echo "- Release preflight passed: versions, pins, Cargo.lock, CHANGELOG, README, publish dry run of $CRATES, packaged files identical to the commit's"
           } >> "$GITHUB_STEP_SUMMARY"
 
   draft:

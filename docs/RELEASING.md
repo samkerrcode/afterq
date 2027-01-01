@@ -203,6 +203,23 @@ The release carries no binaries: the CLI is installed from crates.io with `cargo
 afterq-cli`, which builds it from the published sources (decision in
 [ROADMAP.md › Release automation](../ROADMAP.md#release-automation-after-the-mvp)).
 
+### Which commit a package was built from
+
+The release tag is the record: version X.Y.Z of every crate is built from the commit that `vX.Y.Z`
+points to. A tag ruleset protects it from being moved or deleted ([One-time
+setup](#one-time-setup), step 2), and the release workflow publishes from a fresh checkout of it.
+
+The packages themselves don't name their commit. Cargo normally writes it to
+`.cargo_vcs_info.json`, but it can't open this repository, which uses Git's SHA-256 object format
+([rust-lang/cargo#14942](https://github.com/rust-lang/cargo/issues/14942)). For the same reason
+Cargo does not refuse uncommitted changes here, and it packages files that `.gitignore` names,
+without a warning. The [release preflight](#the-release-preflight) makes up for both: it refuses
+them, and compares every packaged file with the commit. Keep those checks when Cargo supports the
+format: they don't depend on it.
+
+To check a published package, compare its files with the tag. Only `Cargo.toml` and `Cargo.lock`
+are written by Cargo; the crate's own manifest is in the package as `Cargo.toml.orig`.
+
 ## One-time setup
 
 Do these in this order, so the workflow can never publish without an approval.
@@ -282,21 +299,19 @@ commits, pushes, tags or publishes.
    under Roadmap (the new version becomes "Current release", the one before it "Released"),
    and check that the status line above that table still matches.
    ROADMAP.md is updated by hand too, and only for what has actually happened.
-3. **Check** locally:
-
-   ```sh
-   cargo xtask ci --strict
-   cargo --locked xtask release check X.Y.Z
-   ```
-
-   `release check` is described [below](#the-release-preflight).
-4. **Open the release PR** with only the release files:
+3. **Commit** only the release files, then **check** locally:
 
    ```sh
    git add Cargo.toml Cargo.lock CHANGELOG.md README.md compat/released-artifacts.txt
    git commit -m "chore(release): prepare X.Y.Z"
-   git push -u origin release/X.Y.Z
+   cargo xtask ci --strict
+   cargo --locked xtask release check X.Y.Z
    ```
+
+   `release check` is described [below](#the-release-preflight). It refuses uncommitted and
+   untracked files, so commit first, ROADMAP.md included if you changed it. If it finds a
+   problem, fix it, commit and run it again.
+4. **Open the release PR:** `git push -u origin release/X.Y.Z`.
 
    Title it `chore(release): prepare X.Y.Z`. On a pull request from a `release/X.Y.Z` branch,
    CI also runs the release preflight (the `release preflight` job), and `CI result`
@@ -340,6 +355,8 @@ commits, pushes, tags or publishes.
 `cargo --locked xtask release check X.Y.Z` runs locally (step 3), on the release PR and on
 the tag. It reads; it changes nothing outside `target/`. It checks that:
 
+- everything is committed: no file is changed or untracked, anywhere in the repository. If git is
+  missing or fails, so does the check;
 - the workspace version is X.Y.Z, exactly the four crates above are publishable, each is at
   X.Y.Z, and each internal dependency is pinned to `=X.Y.Z` and published before the crate
   that uses it; the release workflow's `CRATES` lists the same crates in the same order;
@@ -355,7 +372,10 @@ the tag. It reads; it changes nothing outside `target/`. It checks that:
   `compat/released-artifacts.txt`;
 - the four crates pass a locked `cargo publish --dry-run`, which packages each crate and
   builds it from its packaged sources as crates.io will; the packaged README and license
-  files are then compared with the repository's.
+  files are then compared with the repository's;
+- every packaged file is byte for byte the commit's, except the `Cargo.toml` and `Cargo.lock` that
+  Cargo writes. This finds ignored files too, which Cargo packages here
+  ([why](#which-commit-a-package-was-built-from)).
 
 It does not replace the compatibility review, and it cannot tell whether the tag will be on
 `main`: the release workflow checks that separately.
@@ -368,11 +388,14 @@ down, or a crate must be published that the workflow doesn't know about):
 1. On crates.io, create an API token with the scopes `publish-new` and `publish-update`,
    limited to the crate pattern `afterq*`, with a short expiry. Run `cargo login` and paste
    it.
-2. From the tagged commit, with steps 1–5 done:
+2. With steps 1–5 done, publish from a fresh clone of the tag, never from your working folder:
+   Cargo would not warn about uncommitted or ignored files there
+   ([why](#which-commit-a-package-was-built-from)).
 
    ```sh
-   cargo publish --dry-run -p afterq-core -p afterq-backend-rustcrypto -p afterq -p afterq-cli
-   cargo publish           -p afterq-core -p afterq-backend-rustcrypto -p afterq -p afterq-cli
+   git clone --branch vX.Y.Z https://github.com/samkerrcode/afterq afterq-X.Y.Z && cd afterq-X.Y.Z
+   cargo --locked xtask release check X.Y.Z   # includes the publish dry run
+   cargo publish --locked -p afterq-core -p afterq-backend-rustcrypto -p afterq -p afterq-cli
    ```
 
    If it stops part-way, fix the cause and re-run for the crates not yet published.
@@ -388,7 +411,7 @@ wait and `main` holds changes that aren't ready to release (or that need a minor
 2. Apply only the fix there (cherry-pick it from `main`, or make it on the branch and then on
    `main`) with its notes under `[Unreleased]`, then run
    `cargo --locked xtask release prepare X.Y.Z+1` on the branch.
-3. Check as in [Steps](#steps) 3. CI runs the release preflight only on `release/` PRs, so
+3. Commit and check as in [Steps](#steps) 3. CI runs the release preflight only on `release/` PRs, so
    run `cargo --locked xtask release check X.Y.Z+1` yourself; the tag run repeats it. Push
    the hotfix branch, then tag its last commit and push the tag as in step 5 (from the
    hotfix branch instead of `main`). The workflow accepts a tag on a pushed `hotfix/`
