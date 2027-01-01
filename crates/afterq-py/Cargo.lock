@@ -41,9 +41,9 @@ dependencies = [
 
 [[package]]
 name = "afterq"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "477391b8ae7d0194dff8d7a179efbc96f19d5f6535c6eb28abc67c040d8fd507"
+checksum = "16906ec40d4eeadf79e8dee7c663282b004c675718ddfd85924c9b073aa610fc"
 dependencies = [
  "afterq-backend-rustcrypto",
  "afterq-core",
@@ -52,9 +52,9 @@ dependencies = [
 
 [[package]]
 name = "afterq-backend-rustcrypto"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8012a85e8ea235c0b9b011d0485c6765a4799349eec29fcac687c1bbad19a6a"
+checksum = "a9ab30f414c4f71a0644c5fcad5c10b71ea4ece117358bfca2cc64a38c46c728"
 dependencies = [
  "aes-gcm",
  "afterq-core",
@@ -70,9 +70,9 @@ dependencies = [
 
 [[package]]
 name = "afterq-core"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa2d794672f53eff5a0f79ba37dbae6a6267ee52300a343b0c661b80eafe190a"
+checksum = "7f317240dc20b31bdc761016c7ebbb912bbece71b451ba35d776ab03f5c9ee0a"
 dependencies = [
  "subtle",
  "zeroize",
@@ -80,7 +80,7 @@ dependencies = [
 
 [[package]]
 name = "afterq-py"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "afterq",
  "pyo3",

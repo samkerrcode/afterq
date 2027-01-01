@@ -5,7 +5,7 @@ name = "afterq-py"
 description = "Python bindings for AfterQ (published on PyPI as afterq)"
 # Also the version of the Python package. It follows the Rust minor: 0.2.x wraps afterq 0.2.x
 # (decision D7.2-Py). tools/release_check.py checks that.
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
@@ -38,7 +38,7 @@ test = false
 
 [dependencies]
 # The release on crates.io, never the sources next door: a wheel wraps released code.
-afterq = { version = "=0.2.0", features = ["std"] }
+afterq = { version = "=0.2.1", features = ["std"] }
 # Exact, like every direct dependency (docs/STANDARDS.md). `abi3-py311` builds one wheel per
 # platform for CPython 3.11 and later.
 pyo3 = { version = "=0.30.1", default-features = false, features = ["macros", "abi3-py311"] }
