@@ -2041,6 +2041,46 @@ fn arguments_that_are_not_unicode_do_not_panic() {
     assert_eq!(d.names(), ["k.key", "k.key.pub"]);
 }
 
+/// What a command printed, which must show `name` without loss (issue #80).
+#[cfg(any(unix, windows))]
+fn says(out: &Output, name: &OsStr) -> String {
+    let text = [&out.stdout[..], &out.stderr[..]].concat();
+    let text = String::from_utf8(text).unwrap();
+    assert!(!text.contains('\u{fffd}'), "{text}");
+    assert!(text.contains(&format!("{name:?}")), "{name:?}: {text}");
+    text
+}
+
+/// Issue #80: messages about two files whose names are not valid Unicode differ. This holds on
+/// every file system: neither file exists.
+#[cfg(any(unix, windows))]
+#[test]
+fn messages_tell_names_that_are_not_unicode_apart() {
+    let d = Dir::new("not-unicode-messages");
+    let dir = &d.0;
+    ok(dir, &["keygen", "-o", "k.key"]);
+    let s = OsStr::new;
+    let names = [0, 1].map(|which| not_unicode("alice-", which, ".key"));
+    let commands: [&[&OsStr]; 5] = [
+        &[s("inspect")],
+        &[s("leftovers")],
+        &[s("leftovers"), s("--delete")],
+        &[s("open"), s("-k")],
+        &[
+            s("seal"),
+            s("--allow-experimental"),
+            s("-r"),
+            s("k.key.pub"),
+        ],
+    ];
+    for command in commands {
+        let [a, b] = names
+            .each_ref()
+            .map(|name| says(&afterq(dir, &[command, &[name]].concat(), None), name));
+        assert_ne!(a, b);
+    }
+}
+
 /// Issue #70: every command works on files whose names are not valid Unicode, and only on those
 /// files, not on ones whose names look the same when they are printed.
 #[cfg(any(unix, windows))]
@@ -2080,7 +2120,9 @@ fn files_whose_names_are_not_unicode() {
         let inline = |option: &str, rest: &str| not_unicode(option, which, rest);
         fs::write(dir.join(&plain), message).unwrap();
 
-        ok(dir, &[s("keygen"), &inline("--output=-k", ".key")]);
+        let made = ok(dir, &[s("keygen"), &inline("--output=-k", ".key")]);
+        says(&made, &key);
+        says(&made, &public);
         let seal = [
             s("seal"),
             s("--allow-experimental"),
@@ -2112,8 +2154,7 @@ fn files_whose_names_are_not_unicode() {
             1,
             "is the input file",
         );
-        let inspected = ok(dir, &[s("inspect"), s("--"), &key]);
-        let inspected = String::from_utf8_lossy(&inspected.stdout);
+        let inspected = says(&ok(dir, &[s("inspect"), s("--"), &key]), &public);
         assert!(inspected.contains("key pair:    matches"), "{inspected}");
         expected.extend([key, public, plain, sealed, opened]);
     }
@@ -2128,9 +2169,30 @@ fn files_whose_names_are_not_unicode() {
         fs::write(dir.join(name), b"unfinished").unwrap();
     }
     let file = not_unicode("m", 1, ".pqe");
-    let out = ok(dir, &[s("leftovers"), &file]);
-    assert!(String::from_utf8_lossy(&out.stdout).contains(": 1. This goes by"));
-    ok(dir, &[s("leftovers"), s("--delete"), &file]);
+    let listed = says(&ok(dir, &[s("leftovers"), &file]), &hidden[1]);
+    assert!(listed.contains(": 1. This goes by"), "{listed}");
+    let deleted = ok(dir, &[s("leftovers"), s("--delete"), &file]);
+    says(&deleted, &hidden[1]);
     assert!(dir.join(&hidden[0]).exists());
     assert!(!dir.join(&hidden[1]).exists());
+
+    // The messages that ask the user to find a file by its name show it exactly (issue #80).
+    let [key, other] = [0, 1].map(|which| not_unicode("-k", which, ".key"));
+    let kept = not_unicode(".-k", 0, ".key.afterq-old-0123456789abcdef");
+    fs::write(dir.join(&kept), b"an earlier key").unwrap();
+    let listed = says(&ok(dir, &[s("leftovers"), s("--"), &key]), &kept);
+    assert!(listed.contains("earlier secret key"), "{listed}");
+    let public = not_unicode("-k", 0, ".key.pub");
+    fs::copy(
+        dir.join(not_unicode("-k", 1, ".key.pub")),
+        dir.join(&public),
+    )
+    .unwrap();
+    let out = ok(dir, &[s("inspect"), s("--"), &key]);
+    let warning = says(&out, &public);
+    assert!(warning.contains("is not the public key of"), "{warning}");
+    assert!(!warning.contains(&format!("{other:?}")), "{warning}");
+    let seal = [s("seal"), s("-r"), &key];
+    let advice = says(&afterq(dir, &seal, None), &public);
+    assert!(advice.contains("give the public key"), "{advice}");
 }
