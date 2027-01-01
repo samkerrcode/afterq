@@ -17,10 +17,10 @@
 > **Experimental and unaudited. Don't use AfterQ to protect real data.** It has not had an
 > independent expert security review or audit, and the assurance of its file format is provisional.
 
-AfterQ is a Python library for experimenting with post-quantum encryption of files and messages.
-Encrypt data once for one or more recipients, and each of them can decrypt it with their own secret
-key. AfterQ is designed so that encrypted data recorded today resists decryption by a future quantum
-computer ("harvest now, decrypt later").
+AfterQ is a Python library for post-quantum encryption of files and messages. Encrypt data once for
+one or more recipients, and each of them can decrypt it with their own secret key. AfterQ is
+designed so that encrypted data recorded today resists decryption by a future quantum computer
+("harvest now, decrypt later").
 
 It uses ML-KEM and hybrid X-Wing keys through AfterQ's Rust library. Python, Rust and the `afterq`
 command share one file format and the same keys.
