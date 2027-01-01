@@ -12,6 +12,9 @@ is that of the Rust library inside; patch versions are independent. Everything h
 - The project page on PyPI starts with the logo and with badges, among them the supported Python
   versions, the security status ("unaudited") and the repository's OpenSSF Scorecard.
   ([#105](https://github.com/samkerrcode/afterq/issues/105))
+- The README gets to the first example sooner. It adds a list of features, links to its sections,
+  an example with keys of different algorithms, and an overview of the API. The package has more
+  keywords and a documentation link on PyPI.
 
 ## [0.2.0] - 2026-12-30
 

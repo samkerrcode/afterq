@@ -5,21 +5,22 @@
   </picture>
 </h1>
 
-**Post-quantum encryption for files and messages, in Python.**
+**Post-quantum encryption for files and messages in Python.**
 
-[![CI](https://github.com/samkerrcode/afterq/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/samkerrcode/afterq/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/afterq?label=PyPI)](https://pypi.org/project/afterq/)
 [![Python versions](https://img.shields.io/pypi/pyversions/afterq)](https://pypi.org/project/afterq/)
+[![CI](https://github.com/samkerrcode/afterq/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/samkerrcode/afterq/actions/workflows/ci.yml)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](https://github.com/samkerrcode/afterq#license)
 [![Security: unaudited](https://img.shields.io/badge/security-unaudited-critical)](https://github.com/samkerrcode/afterq/blob/main/SECURITY.md)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/samkerrcode/afterq/badge)](https://scorecard.dev/viewer/?uri=github.com/samkerrcode/afterq)
-[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](https://github.com/samkerrcode/afterq#license)
 
 > **Experimental and unaudited. Don't use AfterQ to protect real data.** It has not had an
 > independent expert security review or audit, and the assurance of its file format is provisional.
 
-AfterQ is a Python library for experimenting with post-quantum encryption of files and messages.
-Encrypt data once for one or more recipients, and each of them can decrypt it with their own secret
-key.
+AfterQ is a Python library for post-quantum encryption of files and messages. Encrypt data once for
+one or more recipients, and each of them can decrypt it with their own secret key. AfterQ is
+designed so that encrypted data recorded today resists decryption by a future quantum computer
+("harvest now, decrypt later").
 
 It uses ML-KEM and hybrid X-Wing keys through AfterQ's Rust library. Python, Rust and the `afterq`
 command share one file format and the same keys.
@@ -31,19 +32,35 @@ command share one file format and the same keys.
 - Share one encrypted file with several people.
 - Exchange encrypted files between Python and the `afterq` command.
 
+**What you get**
+
+- **A choice of keys:** X-Wing, which combines ML-KEM-768 with X25519, or
+  [ML-KEM alone](#choose-the-key-algorithm). One envelope can mix them, for up to 256 recipients.
+- **Files of up to 256 GiB** with the default suite, in bounded memory.
+- **Protection against mix-ups:** an encrypted object can't be passed off as another if each has its
+  own [context](#bind-data-to-a-context), such as `b"tenant-7/invoices/42"`.
+- **A good fit for Python:** type hints, no other Python package to install, and other threads keep
+  running while Rust works.
+
+**Find your way:**
+[Quick start](#quick-start) ·
+[Several recipients](#encrypt-for-several-recipients) ·
+[Algorithms](#choose-the-key-algorithm) ·
+[Files](#encrypt-and-decrypt-files) ·
+[Keys](#export-and-import-keys) ·
+[API](#api-overview) ·
+[Security](#security-considerations-and-limits) ·
+[Notebook](https://github.com/samkerrcode/afterq/blob/main/examples/python/demo.ipynb)
+
 ## Installation
 
 ```sh
 python -m pip install afterq
 ```
 
-There are wheels for CPython 3.11 and later on Linux (x86-64 and ARM64, glibc 2.28 or later),
-macOS 11 or later (Apple silicon and Intel) and Windows (x86-64). They need neither Rust nor any
-other Python package. Elsewhere pip builds the package from source, which needs Rust 1.88 or later
-and may not work. There are no wheels for free-threaded Python.
-
-This installs the library only. The `afterq` command is
-[a separate installation](https://github.com/samkerrcode/afterq#readme).
+This needs CPython 3.11 or later. There are wheels for Linux, macOS and Windows, which don't need
+Rust ([supported platforms](#supported-platforms)). The `afterq` command is
+[installed separately](https://github.com/samkerrcode/afterq#command-line).
 
 ## Quick start
 
@@ -97,6 +114,49 @@ for recipient in (alice, bob):
 
 Alice and Bob receive the same envelope, and each can decrypt it alone. They don't share a secret
 key. An envelope can have up to 256 recipients.
+
+## Choose the key algorithm
+
+Keys are X-Wing unless you pass a suite to `generate`. Recipients of one envelope can have keys of
+different kinds:
+
+```python
+import afterq
+
+alice = afterq.SecretKey.generate()  # X-Wing: ML-KEM-768 combined with X25519
+bob = afterq.SecretKey.generate(afterq.Suite.EMBEDDED)  # ML-KEM-768
+carol = afterq.SecretKey.generate(afterq.Suite.CNSA2)  # ML-KEM-1024
+
+encrypted = afterq.seal(
+    b"Quarterly report",
+    [alice.public_key, bob.public_key, carol.public_key],
+    context=b"reports/2026/q4",
+    allow_experimental=True,
+)
+for recipient in (alice, bob, carol):
+    report = afterq.open(encrypted, recipient, context=b"reports/2026/q4")
+    assert report == b"Quarterly report"
+
+# With suite=, `seal` also encrypts the data itself with that suite's algorithms.
+for_carol = afterq.seal(
+    b"Quarterly report",
+    carol.public_key,
+    suite=afterq.Suite.CNSA2,
+    context=b"reports/2026/q4",
+    allow_experimental=True,
+)
+assert afterq.open(for_carol, carol, context=b"reports/2026/q4") == b"Quarterly report"
+```
+
+| Suite | `generate` makes | `seal` encrypts the data with |
+|---|---|---|
+| `DEFAULT` | X-Wing keys | AES-256-GCM |
+| `DEFAULT_XCHACHA` | X-Wing keys | XChaCha20-Poly1305, for machines without AES instructions |
+| `CNSA2` | ML-KEM-1024 keys | AES-256-GCM with SHA-384, and only to ML-KEM-1024 keys |
+| `EMBEDDED` | ML-KEM-768 keys | ChaCha20-Poly1305 |
+
+Each recipient's key protects the same data, so the weakest one decides how well it is protected.
+Decrypting needs no suite: the envelope says which algorithms it uses.
 
 ## Encrypt and decrypt files
 
@@ -199,6 +259,20 @@ through another channel.
 `to_armor` returns `bytes`, in the form that `afterq keygen` writes. Write them as bytes: text mode
 changes the line endings on Windows, and the key can then not be read.
 
+## API overview
+
+| Call | What it does |
+|---|---|
+| `SecretKey.generate()` | Makes a key pair |
+| `key.public_key` | The public key, which senders need |
+| `key.fingerprint` | Identifies a key pair; the same for both keys |
+| `key.to_armor()` | Exports a secret or public key |
+| `SecretKey.from_armor()`, `PublicKey.from_armor()` | Import one |
+| `seal()`, `open()` | Encrypt and decrypt bytes |
+| `seal_file()`, `open_file()` | Encrypt and decrypt a file |
+
+`generate`, `seal` and `seal_file` take a [suite](#choose-the-key-algorithm) as `suite=`.
+
 ## Handle errors
 
 ```python
@@ -257,13 +331,19 @@ If a file is complete but may also have kept its hidden name, the call succeeds 
 The [threat model](https://github.com/samkerrcode/afterq/blob/main/docs/THREAT_MODEL.md) has the
 rest.
 
+## Supported platforms
+
+There are wheels for CPython 3.11 and later on Linux (x86-64 and ARM64, glibc 2.28 or later),
+macOS 11 or later (Apple silicon and Intel) and Windows (x86-64). They need neither Rust nor any
+other Python package. Elsewhere pip builds the package from source, which needs Rust 1.88 or later
+and may not work. There are no wheels for free-threaded Python.
+
 ## Compatibility and performance
 
 - What matters between Python, Rust and the command is the file format, not matching versions.
   `afterq.supported_formats` lists the formats this package reads, `afterq.__version__` is its own
   version, and `afterq.rust_version` that of the Rust library in it.
-- Every call releases Python's global interpreter lock while Rust works, so other threads keep
-  running. In async code, use `asyncio.to_thread`.
+- In async code, use `asyncio.to_thread`: other threads keep running while Rust works.
 - Decrypting with several secret keys copies all of them on every call. If you know which key an
   envelope is for, pass only that one.
 - [Benchmarks](https://github.com/samkerrcode/afterq/blob/main/docs/benchmarks-python.md), on one
