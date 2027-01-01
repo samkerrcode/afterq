@@ -1,0 +1,25 @@
+# Updates for the GitHub Actions pinned in .github/workflows/, at most one grouped pull request
+# a month. How to review one: docs/RELEASING.md › Updating the GitHub Actions.
+#
+# Left out on purpose:
+#   crates              the cryptography crates are pinned with `=`, and updating one is a
+#                       decision recorded in docs/STANDARDS.md (watch list and triggers)
+#   Python build tools  maturin's version must match in several files
+#                       (docs/RELEASING.md › Updating the build tools)
+# Security updates are a repository setting, not part of this file.
+
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    # The one-week rule of docs/STANDARDS.md. It doesn't delay security updates.
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    # Pull request titles are `<type>: summary` (CONTRIBUTING.md).
+    commit-message:
+      prefix: ci

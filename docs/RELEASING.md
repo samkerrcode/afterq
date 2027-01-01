@@ -479,6 +479,27 @@ Only the latest minor series gets patch releases while the project is `0.x`
   does not delete it.
 - A security problem: follow [SECURITY.md](../SECURITY.md) first.
 
+## Updating the GitHub Actions
+
+Every action in `.github/workflows/` is pinned to a commit, with its version in a comment.
+[Dependabot](../.github/dependabot.yml) looks for new versions once a month, skips those less than
+a week old, and puts the updates in one pull request. Nothing merges by itself.
+
+Review an update to an action that `release.yml` or `release-python.yml` uses, directly or through
+a workflow they call, like any other change to publishing:
+
+1. **Read the action's changes, not only its version or release notes:** the pull request links
+   them, or open `https://github.com/OWNER/ACTION/compare/OLD_COMMIT...NEW_COMMIT`. For an action
+   that runs bundled code (`dist/`), check that its source changes explain the change to the bundle.
+2. **Check that the pin is the commit of the version in the comment:**
+   `gh api repos/OWNER/ACTION/commits/vX.Y.Z --jq .sha` prints that commit.
+3. **Look for changes in the permissions, inputs or network access it needs.**
+
+Passing CI is not enough for `rust-lang/crates-io-auth-action` and
+`pypa/gh-action-pypi-publish`: they run only when a release is published, so no pull request tests
+them. They also handle the credentials that publish the packages. If a change is unclear, leave
+that action at its old version.
+
 ## The Python package
 
 `afterq` on PyPI is built from `crates/afterq-py` (D7.2-Py). It has its own version, changelog
