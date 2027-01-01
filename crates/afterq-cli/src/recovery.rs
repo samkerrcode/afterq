@@ -14,7 +14,7 @@ use afterq::format::SECRET_KEY_MAGIC;
 use afterq::io::{LeftoverFile, leftover_files};
 use afterq::{Fingerprint, PublicKey, SecretKey, SecretVec};
 
-use crate::{MAX_KEY_FILE, describe, input_path, public_path_for, read_bounded};
+use crate::{MAX_KEY_FILE, describe, input_path, public_path_for, read_bounded, show};
 
 /// What to say about a hidden file next to `dest`. A name is all it goes by, so it claims
 /// nothing about what the file holds and never says to delete one: it may be in use, or the
@@ -30,9 +30,9 @@ fn leftover_text(f: &LeftoverFile, dest: &Path) -> String {
              public key file may no longer match it). Then move {} aside, without \
              deleting it, and rename this file to that name. Delete neither key until \
              you know that no file you need is sealed to it.",
-            f.path.display(),
-            dest.display(),
-            dest.display()
+            show(&f.path),
+            show(dest),
+            show(dest)
         )
     } else {
         format!(
@@ -42,8 +42,8 @@ fn leftover_text(f: &LeftoverFile, dest: &Path) -> String {
              (afterq 0.1.0 also kept the earlier secret key under this name during \
              `keygen --force`). Do not trust its contents, and remove it only once you \
              know that nothing needs it.",
-            f.path.display(),
-            dest.display()
+            show(&f.path),
+            show(dest)
         )
     }
 }
@@ -76,7 +76,7 @@ pub fn warn_leftovers(dest: &Path, is_key: bool) {
                 eprintln!(
                     "afterq: warning: {rest} more hidden files have the name of one staged for \
                      {0}. `afterq leftovers {0}` lists them all.",
-                    dest.display()
+                    show(dest)
                 );
             }
         }
@@ -90,7 +90,7 @@ pub fn warn_leftovers(dest: &Path, is_key: bool) {
         Err(e) => eprintln!(
             "afterq: warning: could not check for hidden files an interrupted `afterq` \
              command may have left next to {}: {e}",
-            dest.display()
+            show(dest)
         ),
     }
 }
@@ -106,7 +106,7 @@ pub fn leftovers(file: &Path, delete: bool) -> Result<(), String> {
     check_names_a_file(file)?;
     let public = public_path_for(file);
     let scan = |dest: &Path| {
-        leftover_files(dest).map_err(|e| format!("could not check next to {}: {e}", dest.display()))
+        leftover_files(dest).map_err(|e| format!("could not check next to {}: {e}", show(dest)))
     };
     // Both before anything is printed or deleted, so a failure never follows a partial list.
     let found = [(file, scan(file)?), (public.as_path(), scan(&public)?)];
@@ -114,8 +114,8 @@ pub fn leftovers(file: &Path, delete: bool) -> Result<(), String> {
     if count == 0 {
         println!(
             "No hidden files with the names an interrupted `afterq` command leaves for {} or {}.",
-            file.display(),
-            public.display()
+            show(file),
+            show(&public)
         );
         return Ok(());
     }
@@ -128,7 +128,7 @@ pub fn leftovers(file: &Path, delete: bool) -> Result<(), String> {
     println!(
         "Hidden files that an interrupted `afterq` command may have left next to {}: {}. This \
          goes by their names only; none was opened.",
-        file.display(),
+        show(file),
         count
     );
     for (f, dest) in found {
@@ -155,7 +155,7 @@ fn check_names_a_file(file: &Path) -> Result<(), String> {
     Err(format!(
         "{} is a directory, not a file: give the output or key file that the interrupted \
          command was writing",
-        file.display()
+        show(file)
     ))
 }
 
@@ -167,7 +167,7 @@ fn delete_unfinished<'a>(
 ) -> Result<(), String> {
     let (mut deleted, mut kept, mut failed) = (Vec::new(), Vec::new(), Vec::new());
     for (f, dest) in found {
-        let path = f.path.display();
+        let path = show(&f.path);
         let result = examine(f).and_then(|contents| {
             if contents == Contents::Unfinished {
                 // Removes the name itself, never what a link points to.
@@ -176,14 +176,14 @@ fn delete_unfinished<'a>(
             Ok(contents)
         });
         match result {
-            Ok(Contents::Unfinished) => deleted.push(path.to_string()),
+            Ok(Contents::Unfinished) => deleted.push(path),
             Ok(Contents::KeptAside) => kept.push(leftover_text(f, dest)),
             Ok(Contents::SecretKey) => kept.push(format!(
                 "{path} seems to hold a secret key: one that `keygen` had not published yet, or \
                  an earlier one for {} that afterq 0.1.0 kept aside. That may be the only key \
                  that opens files sealed to it: keep it until you know that no file you need is \
                  sealed to it. `afterq inspect` shows its fingerprint.",
-                dest.display()
+                show(dest)
             )),
             Ok(Contents::NotAFile) => kept.push(format!(
                 "{path} is not a regular file, so `afterq` did not make it."
@@ -197,7 +197,7 @@ fn delete_unfinished<'a>(
         "Deleted {} of the hidden files that an interrupted `afterq` command may have left next \
          to {}.",
         deleted.len(),
-        file.display()
+        show(file)
     );
     for path in deleted {
         println!("  {path}");
@@ -369,7 +369,7 @@ fn not_comparable(paths: &[&Path]) -> Option<Pair> {
     for path in paths {
         match fs::metadata(path) {
             Ok(m) if m.is_file() => {}
-            Ok(_) => problem = Some(format!("{} is not a regular file", path.display())),
+            Ok(_) => problem = Some(format!("{} is not a regular file", show(path))),
             Err(e)
                 if matches!(
                     e.kind(),
@@ -378,7 +378,7 @@ fn not_comparable(paths: &[&Path]) -> Option<Pair> {
             {
                 return Some(Pair::Incomplete);
             }
-            Err(e) => problem = Some(format!("{}: {e}", path.display())),
+            Err(e) => problem = Some(format!("{}: {e}", show(path))),
         }
     }
     problem.map(Pair::Unknown)
@@ -393,7 +393,7 @@ fn load_half(path: &Path, half: Half) -> Result<PublicKey, String> {
         Half::Secret => SecretKey::from_armor(text).map(|key| key.public_key().clone()),
         Half::Public => PublicKey::from_armor(text),
     }
-    .map_err(|e| format!("{}: {}", path.display(), describe(e)))
+    .map_err(|e| format!("{}: {}", show(path), describe(e)))
 }
 
 /// Compares the public half of the secret key with the public key.
@@ -438,8 +438,8 @@ pub fn describe_pair(input: Option<&Path>, key: &PublicKey, half: Half) {
     let pair = check_other_half(key, half, other);
     let text = match &pair {
         Pair::Incomplete => return,
-        Pair::Matches => format!("matches {}", other.display()),
-        Pair::Differs { .. } => format!("does NOT match {}", other.display()),
+        Pair::Matches => format!("matches {}", show(other)),
+        Pair::Differs { .. } => format!("does NOT match {}", show(other)),
         Pair::Unknown(why) => format!("not checked ({why})"),
     };
     println!("  key pair:    {text}");
@@ -458,7 +458,7 @@ pub fn warn_mismatched_pair(secret: &Path, public: &Path, force: bool) {
 /// `replacing`: this command is about to replace both files, which deletes the secret key in
 /// `secret`, so advice to keep that key would be wrong.
 fn warn_pair(secret: &Path, public: &Path, pair: &Pair, replacing: bool) {
-    let (s, p) = (secret.display(), public.display());
+    let (s, p) = (show(secret), show(public));
     match pair {
         Pair::Incomplete | Pair::Matches => {}
         Pair::Differs {

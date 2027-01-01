@@ -7,6 +7,14 @@ Everything here is **experimental and unaudited**.
 
 ## [Unreleased]
 
+### Fixed
+
+- `afterq`'s messages tell apart files whose names are not valid Unicode. Such a name is now
+  quoted, with escapes for what is not Unicode, for example `"alice-\xFF.key"` on Unix. Before,
+  each such part was shown as `�`, so a message about a hidden file or a secret key kept aside
+  could fit more than one file. Other names are shown as before.
+  ([#80](https://github.com/samkerrcode/afterq/issues/80))
+
 ## [0.2.0] - 2026-12-29
 
 ### Added

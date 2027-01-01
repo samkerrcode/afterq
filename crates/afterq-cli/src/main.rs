@@ -8,6 +8,7 @@ mod args;
 mod inspect;
 mod recovery;
 
+use std::borrow::Cow;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, BufWriter, Cursor, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
@@ -133,6 +134,16 @@ fn version() {
     }
 }
 
+/// `path` as every message shows it (issue #80): as it is if it is valid Unicode, and otherwise
+/// quoted, with escapes for what is not (`"alice-\xFF.key"`). `Path::display` would show each such
+/// part as `�`, and different files alike. Only for messages, never to build a path.
+pub(crate) fn show(path: &Path) -> Cow<'_, str> {
+    match path.to_str() {
+        Some(name) => name.into(),
+        None => format!("{path:?}").into(),
+    }
+}
+
 /// Words a library error for the command line. `Crypto` stays opaque, as the library
 /// keeps it.
 fn describe(e: Error) -> String {
@@ -184,25 +195,24 @@ pub(crate) fn read_key_file(reader: impl Read, limit: u64) -> io::Result<SecretV
 }
 
 pub(crate) fn read_bounded(path: &Path, limit: u64) -> Result<SecretVec, String> {
-    let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    read_key_file(file, limit).map_err(|e| format!("{}: {e}", path.display()))
+    let file = File::open(path).map_err(|e| format!("{}: {e}", show(path)))?;
+    read_key_file(file, limit).map_err(|e| format!("{}: {e}", show(path)))
 }
 
 /// Reads the public key in `path`. Refuses `output` if it is that file: see
 /// [`refuse_same_file`].
 fn load_public(path: &Path, output: Option<&Path>) -> Result<PublicKey, String> {
     let file = open_input(path)?;
-    let text =
-        read_key_file(&file, MAX_KEY_FILE).map_err(|e| format!("{}: {e}", path.display()))?;
+    let text = read_key_file(&file, MAX_KEY_FILE).map_err(|e| format!("{}: {e}", show(path)))?;
     if Label::detect(text.expose_secret()) == Some(Label::SecretKey) {
         return Err(format!(
-            "{}: this is a secret key; give the public key ({}.pub)",
-            path.display(),
-            path.display()
+            "{}: this is a secret key; give the public key ({})",
+            show(path),
+            show(&public_path_for(path))
         ));
     }
     let key = PublicKey::from_armor(text.expose_secret())
-        .map_err(|e| format!("{}: {}", path.display(), describe(e)))?;
+        .map_err(|e| format!("{}: {}", show(path), describe(e)))?;
     refuse_key_file(path, "-r", file, output)?;
     Ok(key)
 }
@@ -216,16 +226,15 @@ fn load_secret(path: &Path, output: Option<&Path>) -> Result<SecretKey, String> 
         if meta.permissions().mode() & 0o077 != 0 {
             eprintln!(
                 "afterq: warning: {} can be read by other users; run `chmod 600 {}`",
-                path.display(),
-                path.display()
+                show(path),
+                show(path)
             );
         }
     }
     let file = open_input(path)?;
-    let text =
-        read_key_file(&file, MAX_KEY_FILE).map_err(|e| format!("{}: {e}", path.display()))?;
+    let text = read_key_file(&file, MAX_KEY_FILE).map_err(|e| format!("{}: {e}", show(path)))?;
     let key = SecretKey::from_armor(text.expose_secret())
-        .map_err(|e| format!("{}: {}", path.display(), describe(e)))?;
+        .map_err(|e| format!("{}: {}", show(path), describe(e)))?;
     refuse_key_file(path, "-k", file, output)?;
     Ok(key)
 }
@@ -243,7 +252,7 @@ fn exists(path: &Path) -> bool {
 /// publishing leaves an empty placeholder under the destination name (issue #30), which the
 /// user would not recognize, so an empty file gets a hint.
 fn exists_message(path: &Path) -> String {
-    let mut message = format!("{} exists; pass --force to replace it", path.display());
+    let mut message = format!("{} exists; pass --force to replace it", show(path));
     if fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == 0) {
         message.push_str(
             " (it is empty: it may be a placeholder that an interrupted `afterq` command left)",
@@ -255,12 +264,11 @@ fn exists_message(path: &Path) -> String {
 /// Writes `bytes` to a new staged file for `dest` and syncs it. Nothing appears at `dest`
 /// until it is published.
 fn stage(dest: &Path, access: Access, bytes: &[u8]) -> Result<StagedFile, String> {
-    let mut staged =
-        StagedFile::new(dest, access).map_err(|e| format!("{}: {e}", dest.display()))?;
+    let mut staged = StagedFile::new(dest, access).map_err(|e| format!("{}: {e}", show(dest)))?;
     staged
         .write_all(bytes)
         .and_then(|()| staged.file().sync_all())
-        .map_err(|e| format!("{}: {e}", dest.display()))?;
+        .map_err(|e| format!("{}: {e}", show(dest)))?;
     Ok(staged)
 }
 
@@ -319,10 +327,10 @@ fn keygen(k: &Keygen) -> Result<(), String> {
     } else {
         "uses default permissions; check that only you can read it"
     };
-    println!("  secret key:  {} ({protection})", k.output.display());
+    println!("  secret key:  {} ({protection})", show(&k.output));
     println!(
         "  public key:  {} (give this to senders)",
-        public_path.display()
+        show(&public_path)
     );
     println!("  fingerprint: {}", key.fingerprint());
     Ok(())
@@ -345,7 +353,7 @@ impl<'a> Destination<'a> {
         let before = match fs::symlink_metadata(path) {
             Ok(m) => Some(m),
             Err(e) if is_missing(&e) => None,
-            Err(e) => return Err(format!("{}: {e}", path.display())),
+            Err(e) => return Err(format!("{}: {e}", show(path))),
         };
         Ok(Self { path, before })
     }
@@ -367,7 +375,7 @@ impl<'a> Destination<'a> {
             Err(e) => Err(format!(
                 "could not check whether {} changed while this command ran ({e}), so it is not \
                  replaced; the new output is discarded",
-                self.path.display()
+                show(self.path)
             )),
         }
     }
@@ -381,7 +389,7 @@ impl<'a> Destination<'a> {
         format!(
             "{} {what} while this command ran, so it is not replaced; the new output is \
              discarded. Check that file, then run the command again",
-            self.path.display()
+            show(self.path)
         )
     }
 
@@ -415,7 +423,7 @@ impl<'a> Destination<'a> {
     }
 
     fn message(&self, e: &io::Error) -> String {
-        format!("{}: {e}", self.path.display())
+        format!("{}: {e}", show(self.path))
     }
 }
 
@@ -442,9 +450,9 @@ fn second_name_warning(hidden: &Path, dest: &Path) -> String {
          it is still there, it should be a second name for the same file, so the contents stay \
          on disk until both are gone. Check that {} is there and is what you expect, then remove \
          the hidden one by hand.",
-        dest.display(),
-        hidden.display(),
-        dest.display()
+        show(dest),
+        show(hidden),
+        show(dest)
     )
 }
 
@@ -482,7 +490,7 @@ fn undo_secret_key(
                 Ok(()) => why,
                 Err(e) => format!(
                     "{why}; the new secret key could not be removed ({e}) and is still at {}",
-                    path.display()
+                    show(path)
                 ),
             }
         } else if new.is_none() || is_gone() {
@@ -490,7 +498,7 @@ fn undo_secret_key(
         } else {
             format!(
                 "{why}; {} may no longer be the new secret key, so it is left alone",
-                path.display()
+                show(path)
             )
         };
     };
@@ -503,7 +511,7 @@ fn undo_secret_key(
         Ok(()) => format!("{why}; the existing secret key is back in place"),
         Err(e) => format!(
             "{why}; the previous secret key could not be put back ({e}) and is kept as {}",
-            backup.display()
+            show(backup)
         ),
     }
 }
@@ -548,7 +556,7 @@ fn publish_key_pair(
     {
         let why = format!(
             "{} changed while this command ran, so it is not replaced",
-            secret.path.display()
+            show(secret.path)
         );
         return Err(undo(None, why));
     }
@@ -570,7 +578,7 @@ fn publish_key_pair(
              {} ({e}). It may be the only copy of a key that opens your files: keep it until you \
              know that no file you need is sealed to it (`afterq inspect` shows its \
              fingerprint).",
-            b.display()
+            show(&b)
         );
     }
     Ok(())
@@ -588,7 +596,7 @@ pub(crate) fn input_path(input: Option<&Path>) -> Option<&Path> {
 }
 
 fn open_input(path: &Path) -> Result<File, String> {
-    File::open(path).map_err(|e| format!("{}: {e}", path.display()))
+    File::open(path).map_err(|e| format!("{}: {e}", show(path)))
 }
 
 pub(crate) fn raw_input(input: Option<&Path>) -> Result<Box<dyn Read>, String> {
@@ -690,7 +698,7 @@ fn refuse_key_file(
         output,
         format_args!(
             "a key file this command was given ({option} {})",
-            path.display()
+            show(path)
         ),
     )
 }
@@ -703,7 +711,7 @@ fn refuse_same_file(
     output: &Path,
     what: impl std::fmt::Display,
 ) -> Result<(), String> {
-    let output_name = output.display();
+    let output_name = show(output);
     match is_same_file(source, handle, output) {
         Ok(false) => Ok(()),
         Ok(true) => Err(format!(
@@ -731,7 +739,7 @@ fn refuse_not_a_file(dest: &Path, stdout: bool) -> Result<(), String> {
             return Err(format!(
                 "could not check whether {} is a regular file ({e}), so it is not replaced; \
                  choose another output",
-                dest.display()
+                show(dest)
             ));
         }
     };
@@ -748,7 +756,7 @@ fn refuse_not_a_file(dest: &Path, stdout: bool) -> Result<(), String> {
     };
     Err(format!(
         "{} is {link}{what}, and only a regular file is ever replaced; {advice}",
-        dest.display()
+        show(dest)
     ))
 }
 
@@ -782,12 +790,12 @@ fn refuse_secret_key(dest: &Path) -> Result<(), String> {
         Ok(true) => Err(format!(
             "{} holds a secret key, which may be the only one that opens existing files, so it is \
              not replaced; choose another output, or move it away first",
-            dest.display()
+            show(dest)
         )),
         Err(e) => Err(format!(
             "could not check whether {} holds a secret key ({e}), so it is not replaced; choose \
              another output, or move it away first",
-            dest.display()
+            show(dest)
         )),
     }
 }
@@ -941,7 +949,7 @@ fn seal(s: &Seal) -> Result<(), String> {
                 "suite {} does not seal to {} keys ({}); it takes {}",
                 s.suite.cli_name(),
                 key.kem(),
-                path.display(),
+                show(path),
                 allowed_kems(s.suite)
             ));
         }
@@ -980,7 +988,7 @@ fn seal(s: &Seal) -> Result<(), String> {
             warn_leftovers(path, exists(&public_path_for(path)));
             check_destination(s.input.as_deref(), handle, path, s.force)?;
             let staged = StagedFile::new(path, Access::Default)
-                .map_err(|e| format!("{}: {e}", path.display()))?;
+                .map_err(|e| format!("{}: {e}", show(path)))?;
             let staged = seal_into(s, &keys, &policy, input, BufWriter::new(staged))
                 .and_then(|w| w.into_inner().map_err(io::IntoInnerError::into_error))
                 .map_err(|e| io_message("seal", &e))?;
@@ -1039,7 +1047,7 @@ fn open(o: &Open) -> Result<(), String> {
         if !keys.insert(load_secret(path, o.output.as_deref())?) {
             eprintln!(
                 "afterq: warning: {} is the same key as an earlier -k; ignored",
-                path.display()
+                show(path)
             );
         }
     }
@@ -1130,6 +1138,41 @@ mod tests {
     impl Drop for Dir {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Issue #80: names that are valid Unicode are shown as they are, and no two others alike.
+    #[test]
+    fn a_name_is_shown_without_loss() {
+        for name in [
+            "k.key",
+            "a b",
+            "dir/é\u{1f511}",
+            r"C:\x",
+            "it's \"x\"",
+            "-",
+            "",
+        ] {
+            assert_eq!(show(Path::new(name)), name);
+        }
+        #[cfg(unix)]
+        {
+            use std::ffi::OsStr;
+            use std::os::unix::ffi::OsStrExt;
+            let shown = |name: &[u8]| show(Path::new(OsStr::from_bytes(name))).into_owned();
+            assert_eq!(shown(b"alice-\xfe.key"), r#""alice-\xFE.key""#);
+            assert_eq!(shown(b"alice-\xff.key"), r#""alice-\xFF.key""#);
+            // The text of an escape is not taken for one.
+            assert_ne!(shown(b"\xff\xfe"), shown(br"\xFF\xFE"));
+            assert_ne!(shown(b"\xff\xfe"), shown(b"\xff\\xFE"));
+        }
+        #[cfg(windows)]
+        {
+            use std::ffi::OsString;
+            use std::os::windows::ffi::OsStringExt;
+            let shown = |unit| show(Path::new(&OsString::from_wide(&[0x61, unit]))).into_owned();
+            assert_eq!(shown(0xd800), r#""a\u{d800}""#);
+            assert_eq!(shown(0xd801), r#""a\u{d801}""#);
         }
     }
 
