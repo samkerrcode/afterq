@@ -1,6 +1,6 @@
 # Design
 
-This document holds the architecture and the design rules: **what** the system is and **why**. The build order and status are in [ROADMAP.md](../ROADMAP.md). Byte-level detail lives in `docs/SPEC.md` once Phase 1 writes it, and from then on SPEC.md is authoritative for the wire format. This file then keeps only the rationale.
+This document holds the architecture and the design rules: **what** the system is and **why**. The build order and status are in [ROADMAP.md](../ROADMAP.md). Byte-level detail is in [SPEC.md](SPEC.md), which is authoritative for the wire format. This file keeps only the rationale.
 
 ## Goals
 
