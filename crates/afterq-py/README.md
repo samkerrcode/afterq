@@ -17,12 +17,31 @@
 > **Experimental and unaudited. Don't use AfterQ to protect real data.** It has not had an
 > independent expert security review or audit, and the assurance of its file format is provisional.
 
-Encrypt data once for one or more recipients, with hybrid X-Wing or ML-KEM keys. Each recipient can
-decrypt it alone, with their own secret key.
+AfterQ is a Python library for experimenting with post-quantum encryption of files and messages.
+Encrypt data once for one or more recipients, and each of them can decrypt it with their own secret
+key.
 
-The cryptography is in Rust. The package has type hints, needs no other Python package, and shares
-one file format and the same keys with the Rust library and the `afterq` command.
+It uses ML-KEM and hybrid X-Wing keys through AfterQ's Rust library. Python, Rust and the `afterq`
+command share one file format and the same keys.
 
+**What you can try**
+
+- Encrypt a message before you put it on a queue.
+- Encrypt a large archive without loading it into memory.
+- Share one encrypted file with several people.
+- Exchange encrypted files between Python and the `afterq` command.
+
+**What you get**
+
+- **A choice of keys:** X-Wing, which combines ML-KEM-768 with X25519, or
+  [ML-KEM alone](#choose-the-key-algorithm). One envelope can mix them, for up to 256 recipients.
+- **Files of up to 256 GiB** with the default suite, in bounded memory.
+- **Protection against mix-ups:** an encrypted object can't be passed off as another if each has its
+  own [context](#bind-data-to-a-context), such as `b"tenant-7/invoices/42"`.
+- **A good fit for Python:** type hints, no other Python package to install, and other threads keep
+  running while Rust works.
+
+**Find your way:**
 [Quick start](#quick-start) ·
 [Several recipients](#encrypt-for-several-recipients) ·
 [Algorithms](#choose-the-key-algorithm) ·
@@ -31,19 +50,6 @@ one file format and the same keys with the Rust library and the `afterq` command
 [API](#api-overview) ·
 [Security](#security-considerations-and-limits) ·
 [Notebook](https://github.com/samkerrcode/afterq/blob/main/examples/python/demo.ipynb)
-
-**Features**
-
-- **Post-quantum and hybrid keys:** X-Wing, which combines ML-KEM-768 with X25519, or
-  [ML-KEM alone](#choose-the-key-algorithm).
-- **Several recipients:** encrypt once for up to 256 of them.
-- **Large files:** `seal_file` and `open_file` work in bounded memory, on files of up to 256 GiB
-  with the default suite.
-- **Bound to a context:** an encrypted object can't be passed off as another if each has its own
-  [context](#bind-data-to-a-context), such as `b"tenant-7/invoices/42"`.
-- **Works with Rust and the command line:** each can open what the others encrypt.
-- **Threads:** every call releases Python's global interpreter lock while Rust works, so other
-  threads keep running.
 
 ## Installation
 
