@@ -7,6 +7,8 @@ Everything here is **experimental and unaudited**.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-31
+
 ### Fixed
 
 - `afterq`'s messages tell apart files whose names are not valid Unicode. Such a name is now
@@ -381,7 +383,8 @@ written by this one. The `PQE1` golden vectors are frozen: they record what 0.1.
   the key-commitment claim computational; THREAT_MODEL.md narrows the timing, identity and
   memory claims.
 
-[Unreleased]: https://github.com/samkerrcode/afterq/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/samkerrcode/afterq/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/samkerrcode/afterq/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/samkerrcode/afterq/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/samkerrcode/afterq/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/samkerrcode/afterq/releases/tag/v0.1.0
