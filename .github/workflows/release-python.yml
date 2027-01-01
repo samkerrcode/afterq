@@ -5,7 +5,10 @@
 # 1. verify   the tagged commit is on main or a hotfix/ branch
 # 2. build    python.yml: checks the metadata for the tag's version, builds every file, tests those
 #             files, and lists them with their checksums
-# 3. publish  waits for a maintainer's approval in the `pypi` environment, then publishes the files
+# 3. draft    a draft GitHub release with a notes outline and the CHANGELOG section; the maintainer
+#             rewrites the notes and publishes it by hand, which locks the tag. It is never marked
+#             "Latest": that stays with the Rust release. No files are attached: they are on PyPI
+# 4. publish  waits for a maintainer's approval in the `pypi` environment, then publishes the files
 #             that `build` tested, with no rebuild, through PyPI Trusted Publishing: GitHub vouches
 #             for this workflow and PyPI issues a short-lived token, so none is stored. Each file
 #             gets a provenance attestation. It is the only job that can publish, so it runs no
@@ -60,9 +63,79 @@ jobs:
     with:
       release-version: ${{ needs.verify.outputs.version }}
 
+  # A job of its own, because it needs `contents: write` and `publish` must not have that.
+  draft:
+    name: draft the GitHub release
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # As in release.yml: a re-run leaves an existing release, and the notes a maintainer wrote in
+      # it, as they are. Only "release not found" creates one: any other lookup failure stops the
+      # job, and with it the release.
+      - name: Create the draft, unless the release exists
+        run: |
+          set -euo pipefail
+          if view=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft,url 2>&1); then
+            echo "A release for $GITHUB_REF_NAME exists; leaving it as it is."
+            echo "- GitHub release: exists, left unchanged ($(jq -r '.url' <<< "$view"))" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if ! grep -qx 'release not found' <<< "$view"; then
+            echo "::error::could not tell whether a release for $GITHUB_REF_NAME exists: $view"
+            exit 1
+          fi
+          {
+            echo "<!-- Draft from release-python.yml. Rewrite these notes for a first-time reader,"
+            echo "     following docs/RELEASING.md (one line per paragraph, links to"
+            echo "     blob/$GITHUB_REF_NAME/...), and publish the release only after the files are on"
+            echo "     PyPI and have been checked. Don't mark it as the latest release. -->"
+            echo
+            echo "One-line summary, and the Rust release it wraps."
+            echo
+            echo "> [!WARNING]"
+            echo "> **Experimental, unaudited.** Format status."
+            echo
+            echo '## Install'
+            echo
+            echo '```sh'
+            echo "python -m pip install afterq==$VERSION"
+            echo '```'
+            echo
+            echo "The files are [on PyPI](https://pypi.org/project/afterq/$VERSION/), not attached here. Each has a provenance attestation that names the workflow that built it."
+            echo
+            echo '## Highlights'
+            echo
+            echo '## Not done yet'
+            echo
+            echo '## Help wanted and security reports'
+            echo
+            echo "Full changes: [CHANGELOG.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/crates/afterq-py/CHANGELOG.md)"
+            echo
+            echo "<!-- The CHANGELOG section for $VERSION, to draw from and then delete:"
+            awk -v v="$VERSION" '
+              index($0, "## [" v "] - ") == 1 { on = 1; next }
+              on && (/^## \[/ || /^\[[^]]+\]: /) { exit }
+              on { print }
+            ' crates/afterq-py/CHANGELOG.md | sed 's/-->/-- >/g'
+            echo "-->"
+          } > notes.md
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --latest=false --title "AfterQ for Python $VERSION" --notes-file notes.md
+          echo "- GitHub release: draft created; rewrite its notes before publishing it" >> "$GITHUB_STEP_SUMMARY"
+
   publish:
     name: publish to PyPI
-    needs: [verify, build]
+    # After `draft`, so that a failed draft stops the release while nothing is on PyPI yet.
+    needs: [verify, build, draft]
     runs-on: ubuntu-latest
     # Required reviewers on this environment make the job wait for a maintainer's approval.
     environment:
@@ -96,5 +169,5 @@ jobs:
         run: |
           {
             echo
-            echo "Published. Still to do by hand (docs/RELEASING.md › The Python package): install \`afterq==$VERSION\` from PyPI in a new environment and look at the project page."
+            echo "Published. Still to do by hand (docs/RELEASING.md › The Python package): install \`afterq==$VERSION\` from PyPI in a new environment and look at the project page. Then rewrite the notes of the draft GitHub release and publish it, not as the latest release."
           } >> "$GITHUB_STEP_SUMMARY"
