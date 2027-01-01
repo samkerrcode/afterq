@@ -102,7 +102,7 @@ fails if the versions `backend_info()` reports differ from `Cargo.lock`.
 | `hkdf` | 0.13.0 | 2026-03-30 | HKDF | Latest |
 | `hmac` | 0.13.0 | 2026-03-29 | HMAC | Latest |
 | `sha2` | 0.11.3 | 2026-11-30 | SHA-256, SHA-384 | 0.11.2 was yanked. 0.11.1 and later need Rust 1.88, which sets the MSRV |
-| `getrandom` | 0.4.3 | 2026-06-17 | Randomness | 0.4.4 (2026-12-07) is not a security fix and changes the macOS entropy source. Re-checked 2026-12-29: kept at 0.4.3 for 0.2.0, whose scope is frozen ([changelog](https://github.com/rust-random/getrandom/blob/master/CHANGELOG.md); watch list) |
+| `getrandom` | 0.4.3 | 2026-06-17 | Randomness | 0.4.4 (2026-12-07) is not a security fix and changes the macOS entropy source. Re-checked 2026-12-31: kept at 0.4.3 until 0.4.5 ([changelog](https://github.com/rust-random/getrandom/blob/master/CHANGELOG.md); watch list) |
 | `zeroize` | 1.9.2 | 2026-11-17 | Wiping secrets | Latest |
 | `subtle` | 2.6.1 | — | Constant-time comparison (in `afterq-core`) | Latest |
 
@@ -164,7 +164,7 @@ Details, digests and licenses: [tests/vectors/README.md](../tests/vectors/README
 | HPKE revision (draft-ietf-hpke-hpke) | New revision, or the RFC (in the RFC Editor queue on 2026-12-29) | Check for key-schedule or encoding changes against `afterq::hpke`; re-run both HPKE vector sets |
 | draft-irtf-cfrg-aead-limits | New revision or RFC | Re-check the per-object limits in SPEC.md § 9 |
 | COSE HPKE and PQ KEM drafts | New revision | Phase 6 only; record the revision here |
-| `getrandom` 0.4.4 | 0.2.0 released | Update ([#83](https://github.com/samkerrcode/afterq/issues/83)). Changelog re-read 2026-12-29: no security fix; macOS uses `CCRandomGenerateBytes` instead of `getentropy` |
+| `getrandom` 0.4.5 | Released, or [its macOS fix](https://github.com/rust-random/getrandom/pull/890) closed without merging, or a security advisory for 0.4.3 | Review and update ([#83](https://github.com/samkerrcode/afterq/issues/83)). Skip 0.4.4: it has no security fix, and it moves macOS from `getentropy` to `CCRandomGenerateBytes`, which that fix would undo on Intel Macs. Checked 2026-12-31: the fix is open |
 | `ml-kem` 0.3.8, `aes` 0.9.3+ | MSRV raised to 1.89 ([#84](https://github.com/samkerrcode/afterq/issues/84)), or a security fix | Update |
 | `ml-kem` expanded-key API | Removal of the deprecated `ExpandedKeyEncoding` | Affects the ACVP decapsulation vectors and decision D3.1 |
 | `x-wing` crate | A release that names revision 11 or later | Re-run the KATs; update this file |

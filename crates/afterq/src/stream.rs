@@ -782,6 +782,8 @@ mod tests {
             Error::InvalidLength
         );
         // A real plaintext over the limit is refused before any work, from its length alone.
+        // Only on 64-bit: no 32-bit `usize` holds a length over this limit (256 GiB).
+        #[cfg(target_pointer_width = "64")]
         assert_eq!(
             sealed_len(usize::try_from(limit + 1).unwrap(), &p).unwrap_err(),
             Error::InvalidLength
@@ -793,8 +795,21 @@ mod tests {
         );
     }
 
+    /// The longest length there is can't be sealed: on 64-bit it passes the chunk limit, and
+    /// on 32-bit, where no length does, the sealed length would not fit a `usize`.
+    #[test]
+    fn sealed_len_refuses_the_longest_length() {
+        for aead in [AeadId::AES_256_GCM, AeadId::CHACHA20_POLY1305] {
+            assert_eq!(
+                sealed_len(usize::MAX, &params(10, aead)).unwrap_err(),
+                Error::InvalidLength
+            );
+        }
+    }
+
     /// The one-shot opener checks R25 for the whole payload from its length alone, before
-    /// it reserves memory. Synthetic lengths: nothing of this size is allocated.
+    /// it reserves memory. Synthetic lengths: nothing of this size is allocated. Only on
+    /// 64-bit: no 32-bit `usize` holds the lengths at these limits.
     #[test]
     #[cfg(target_pointer_width = "64")]
     fn open_plan_checks_limits_before_allocating() {

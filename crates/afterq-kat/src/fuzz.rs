@@ -189,6 +189,13 @@ fn structural_fields(envelope: &[u8]) -> Vec<(usize, usize)> {
             .get(o..o + 4)
             .and_then(|b| usize::try_from(u32::from_be_bytes([b[0], b[1], b[2], b[3]])).ok())
     };
+    // The end of an entry at `o` whose body has `len` bytes. The length is hostile in some
+    // golden vectors: near `u32::MAX`, which overflows a 32-bit `usize` when added to.
+    let entry_end = |o: usize, len: usize| {
+        o.checked_add(6)?
+            .checked_add(len)
+            .filter(|&end| end <= envelope.len())
+    };
     let Some(stanzas) = u16_at(36) else {
         return fields;
     };
@@ -205,7 +212,10 @@ fn structural_fields(envelope: &[u8]) -> Vec<(usize, usize)> {
                 fields.push((o + 30 + enc_len, 2));
             }
         }
-        o += 6 + len;
+        let Some(end) = entry_end(o, len) else {
+            return fields;
+        };
+        o = end;
     }
     let Some(exts) = u16_at(o) else {
         return fields;
@@ -217,7 +227,10 @@ fn structural_fields(envelope: &[u8]) -> Vec<(usize, usize)> {
             return fields;
         };
         fields.extend([(o, 2), (o + 2, 4)]);
-        o += 6 + len;
+        let Some(end) = entry_end(o, len) else {
+            break;
+        };
+        o = end;
     }
     fields.retain(|&(at, width)| at + width <= envelope.len());
     fields
