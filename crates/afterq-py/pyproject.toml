@@ -10,7 +10,18 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT OR Apache-2.0"
 license-files = ["LICENSE-MIT", "LICENSE-APACHE", "LICENSE-THIRD-PARTY.txt"]
-keywords = ["post-quantum", "encryption", "ml-kem", "x-wing", "envelope"]
+keywords = [
+    "post-quantum",
+    "post-quantum-cryptography",
+    "pqc",
+    "cryptography",
+    "encryption",
+    "file-encryption",
+    "envelope-encryption",
+    "hybrid-encryption",
+    "ml-kem",
+    "x-wing",
+]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
@@ -32,6 +43,7 @@ classifiers = [
 dynamic = ["version"]
 
 [project.urls]
+Documentation = "https://github.com/samkerrcode/afterq/blob/main/crates/afterq-py/README.md"
 Repository = "https://github.com/samkerrcode/afterq"
 Changelog = "https://github.com/samkerrcode/afterq/blob/main/crates/afterq-py/CHANGELOG.md"
 Issues = "https://github.com/samkerrcode/afterq/issues"
