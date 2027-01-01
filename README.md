@@ -12,6 +12,7 @@
 [![PyPI](https://img.shields.io/pypi/v/afterq?label=PyPI)](https://pypi.org/project/afterq/)
 [![docs.rs](https://img.shields.io/docsrs/afterq)](https://docs.rs/afterq)
 [![Security: unaudited](https://img.shields.io/badge/security-unaudited-critical)](SECURITY.md)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/samkerrcode/afterq/badge)](https://scorecard.dev/viewer/?uri=github.com/samkerrcode/afterq)
 [![MSRV 1.88](https://img.shields.io/badge/MSRV-1.88-blue?logo=rust)](Cargo.toml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
