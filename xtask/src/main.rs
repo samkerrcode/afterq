@@ -14,7 +14,7 @@
 //! | `python` | Builds the Python package (`crates/afterq-py`) and checks the installed wheel: tests, type hints and the notebook, after the package's metadata, lints and dependency policy (`python.rs`) |
 //! | `ci [--strict]` | Everything CI runs, in order. Targets, toolchains and tools that are not installed are skipped with a notice, or fail with `--strict` |
 //! | `release prepare X.Y.Z [--dry-run] [--date YYYY-MM-DD]` | Writes the release metadata of a release PR: versions, `=` pins, `Cargo.lock`, the CHANGELOG section and links, the README's demo download (`release.rs`) |
-//! | `release check X.Y.Z` | Release preflight: versions, pins, lockfile, CHANGELOG, README, then a locked publish dry run and the packaged README and license files |
+//! | `release check X.Y.Z` | Release preflight: versions, pins, lockfile, CHANGELOG, README, then a locked publish dry run whose packaged files must be the commit's |
 
 mod api;
 mod artifacts;
