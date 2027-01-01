@@ -66,6 +66,8 @@ Never post real secret keys or plaintext; throwaway keys made for a report are f
   it gets its own review.
 - Security fixes use `fix/` with a neutral slug: don't name a branch, commit or PR in a way
   that discloses a vulnerability before the fix is released.
+- Dependabot opens the pull requests that update the pinned GitHub Actions. Review them as
+  described in [docs/RELEASING.md](docs/RELEASING.md#updating-the-github-actions).
 - Don't bump versions in a feature PR; releases are cut by a maintainer
   ([docs/RELEASING.md](docs/RELEASING.md)).
 
