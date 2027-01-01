@@ -20,6 +20,8 @@ All SVGs have transparent backgrounds except the icon. To pick a variant automat
 </picture>
 ```
 
+Don't move, rename or delete the two logo files. The [Python package's README](../../crates/afterq-py/README.md) loads them from `main` by absolute URL, and the page of each version on PyPI keeps the README it was published with.
+
 ## Colours
 
 | Role | Dark background | Light background |

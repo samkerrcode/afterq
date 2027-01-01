@@ -33,6 +33,13 @@ class Readme(FileTestCase):
         for link in links:
             self.assertTrue(link in anchors or link.startswith("https://"), link)
 
+    def test_images(self):
+        # The HTML ones: `test_links` covers those in Markdown. PyPI resolves no relative path.
+        images = re.findall(r"""\b(?:src|srcset)=["']?([^"'\s>]*)""", TEXT)
+        self.assertGreater(len(images), 0)
+        for image in images:
+            self.assertTrue(image.startswith("https://"), image)
+
 
 if __name__ == "__main__":
     unittest.main()

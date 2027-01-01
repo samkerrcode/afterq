@@ -1,4 +1,18 @@
-# AfterQ for Python
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/samkerrcode/afterq/main/docs/brand/afterq-logo-dark.svg">
+    <img alt="AfterQ for Python" src="https://raw.githubusercontent.com/samkerrcode/afterq/main/docs/brand/afterq-logo-light.svg" width="300">
+  </picture>
+</h1>
+
+**Post-quantum encryption for files and messages, in Python.**
+
+[![CI](https://github.com/samkerrcode/afterq/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/samkerrcode/afterq/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/afterq?label=PyPI)](https://pypi.org/project/afterq/)
+[![Python versions](https://img.shields.io/pypi/pyversions/afterq)](https://pypi.org/project/afterq/)
+[![Security: unaudited](https://img.shields.io/badge/security-unaudited-critical)](https://github.com/samkerrcode/afterq/blob/main/SECURITY.md)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/samkerrcode/afterq/badge)](https://scorecard.dev/viewer/?uri=github.com/samkerrcode/afterq)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](https://github.com/samkerrcode/afterq#license)
 
 > **Experimental and unaudited. Don't use AfterQ to protect real data.** It has not had an
 > independent expert security review or audit, and the assurance of its file format is provisional.
