@@ -30,13 +30,13 @@ and tests the package and runs the notebook too, as CI does.
 Keys and fingerprints differ on every run.
 
 ```text
-[1] afterq 0.2.0 with the Rust library 0.2.0
+[1] afterq 0.2.1 with the Rust library 0.2.1
 reads PQE1
 [2] -----BEGIN AFTERQ PUBLIC KEY-----
-UFFQMf56CMo3eDODZoKAl8qb/KHNxcsxk4F2X4afeyp8CPqZDKtuSftJOPILtncu
-xCg ...
-fingerprint: edcfd343fffed91694b2a0fb8deea2dd1edbc71b6d4e5c02647a892661aa6473
-SecretKey(X-Wing, key_id edcfd343fffed91694b2a0fb8deea2dd, [REDACTED])
+UFFQMf56UcM6G/FzFesjvNNmBJo7mtdByjQYs/KfpKEJa7gaJ1zGDXxXZwRtvesX
+pMF ...
+fingerprint: 34f3f2baf05c303d8243204ff3ecf95c465155ddc461a789801950160e4458a8
+SecretKey(X-Wing, key_id 34f3f2baf05c303d8243204ff3ecf95c, [REDACTED])
 [3] 21 bytes sealed into 2957
 alice reads b'the quarterly numbers'
 bob reads b'the quarterly numbers'

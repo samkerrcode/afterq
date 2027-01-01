@@ -229,7 +229,7 @@ The target architecture, with a diagram: [docs/DESIGN.md › Layered architectur
 
 ## Roadmap
 
-**Status:** Phases 0–2 are done. The current release, 0.2.1, is a maintenance release of 0.2, which consolidated the public API. The [Python package](crates/afterq-py/README.md) 0.2.0 wraps the Rust library 0.2.0. Next is the second cryptographic backend, in 0.3.0.
+**Status:** Phases 0–2 are done. The current release, 0.2.1, is a maintenance release of 0.2, which consolidated the public API. The [Python package](crates/afterq-py/README.md) 0.2.1 wraps the Rust library 0.2.1. Next is the second cryptographic backend, in 0.3.0.
 
 | Release | What it brings | Status |
 |---|---|---|
@@ -238,6 +238,7 @@ The target architecture, with a diagram: [docs/DESIGN.md › Layered architectur
 | 0.2.0 | Public API consolidation, a safer `--force`, cleanup of leftover files, and compatibility checks against the last release in CI | Released |
 | 0.2.1 | Maintenance: exact file names in the CLI's messages, tests on a 32-bit target, and stricter release checks | Current release |
 | Python 0.2.0 | A first Python package, `afterq` on PyPI, wrapping Rust 0.2 (Phase 7A, [`crates/afterq-py`](crates/afterq-py/README.md)) | Released |
+| Python 0.2.1 | Maintenance: a clearer README and project page on PyPI, over Rust 0.2.1 | Released |
 | 0.3.0 | A second cryptographic backend, libcrux (Phase 3A) | Planned |
 | Later | aws-lc-rs and embedded targets (Phases 3B–3C), key lifecycle and rotation (4), KMS and HSM key stores (5), sender signatures and COSE (6), C and WASM bindings (7B), hardening (8) | Planned |
 
