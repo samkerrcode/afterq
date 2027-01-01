@@ -19,6 +19,11 @@ files of the ML-KEM, HPKE-PQ and Wycheproof vectors changed since the pinned com
 not). **Result:** no revision, codepoint, pin or vector changes for 0.2.0. Newer crate versions
 that are not taken yet are in the [watch list](#watch-list-and-triggers).
 
+Partial check: **2026-12-31**, before 0.2.1. It covered the revisions of the X-Wing, HPKE, HPKE-PQ,
+concrete-hybrid, AEAD-limits, XChaCha and COSE drafts below, the newest versions of the crates in the
+watch list and its `getrandom` fix, and `cargo deny check advisories`. **Result:** no trigger is due,
+and nothing changes for 0.2.1.
+
 ## Documents
 
 | Document | Revision used | State on 2026-12-29 | Codepoints taken | Effect in AfterQ |
@@ -34,7 +39,7 @@ that are not taken yet are in the [watch list](#watch-list-and-triggers).
 | [draft-irtf-cfrg-aead-limits-13](https://datatracker.ietf.org/doc/draft-irtf-cfrg-aead-limits/13/) | 13 | CFRG draft | — | Per-object AEAD limits ([SPEC.md § 9](SPEC.md#9-limits)): §6.2.1 single-key AES-GCM gives 2^38 bytes per object at a 2^-60 advantage (the TLS 1.3 target, [RFC 8446 §5.5](https://www.rfc-editor.org/rfc/rfc8446#section-5.5)); §6.3.1 gives no confidentiality limit for ChaCha20-Poly1305. The multi-key view (§7) is a reviewer question |
 | [RFC 9052](https://www.rfc-editor.org/rfc/rfc9052) COSE structures, [RFC 9053](https://www.rfc-editor.org/rfc/rfc9053) COSE algorithms | Final | RFC | — | Recorded for the COSE_Encrypt mode (Phase 6); not implemented |
 | [draft-ietf-cose-hpke-27](https://datatracker.ietf.org/doc/draft-ietf-cose-hpke/27/) | 27 | COSE working group draft, with the IESG | — | Phase 6: HPKE in COSE_Encrypt. Not implemented |
-| [draft-ietf-cose-hpke-pq-pqt-01](https://datatracker.ietf.org/doc/draft-ietf-cose-hpke-pq-pqt-01/) | 01 | COSE working group draft | — | Phase 6: PQ and PQ/T hybrid KEMs for COSE-HPKE. Not implemented |
+| [draft-ietf-cose-hpke-pq-pqt-01](https://datatracker.ietf.org/doc/draft-ietf-cose-hpke-pq-pqt/01/) | 01 | COSE working group draft | — | Phase 6: PQ and PQ/T hybrid KEMs for COSE-HPKE. Not implemented |
 | [draft-ietf-cose-pqc-kem-01](https://datatracker.ietf.org/doc/draft-ietf-cose-pqc-kem/01/) | 01 | COSE working group draft (replaced draft-ietf-jose-pqc-kem) | — | Phase 6: ML-KEM in COSE and JOSE. Not implemented |
 | [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869) HKDF | Final | RFC | — | HKDF-SHA256/384, two-stage |
 | [RFC 2104](https://www.rfc-editor.org/rfc/rfc2104) HMAC, [RFC 4231](https://www.rfc-editor.org/rfc/rfc4231) vectors | Final | RFC | — | HMAC-SHA256/384. MAC IDs are AfterQ-assigned (no external registry) |

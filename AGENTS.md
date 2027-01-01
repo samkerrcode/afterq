@@ -12,15 +12,15 @@ This file does **not** repeat plans or design. Read the source document instead,
 |---|---|
 | What to work on next, phase status, task checklists, demos, use cases | [ROADMAP.md](ROADMAP.md) |
 | Architecture, layers, suites, lifecycle, crypto agility, open design questions | [docs/DESIGN.md](docs/DESIGN.md) |
-| Exact wire format (once it exists, from Phase 1) | `docs/SPEC.md`, authoritative over DESIGN.md for bytes |
-| External standards and drafts, versions and codepoints in use | `docs/STANDARDS.md` (from Phase 0) |
+| Exact wire format | [docs/SPEC.md](docs/SPEC.md), authoritative over DESIGN.md for bytes |
+| External standards and drafts, versions and codepoints in use | [docs/STANDARDS.md](docs/STANDARDS.md) |
 | Which decisions are open, their proposed answers, and when each must be made | "Decisions by phase" in [ROADMAP.md](ROADMAP.md) |
 
 ## How to work in this repo
 
 - **Find the current task:** the earliest phase in ROADMAP.md that has unticked boxes, ignoring boxes marked **non-blocking** (expert sign-offs tracked as `expert-review` issues). Tick boxes as tasks are finished. Don't start later-phase work unless asked.
 - **Decisions come before the code that depends on them.** Check the phase's decisions and gate in ROADMAP.md first. If a decision is unrecorded, record the proposed answer (or ask, for ones marked Review) before writing that code. Don't decide a later phase's question early.
-- **Design changes:** edit DESIGN.md (or SPEC.md, once it exists), and the roadmap if the plan changes. If code and docs disagree, raise it; don't silently pick one.
+- **Design changes:** edit DESIGN.md (or SPEC.md, for the wire format), and the roadmap if the plan changes. If code and docs disagree, raise it; don't silently pick one.
 - **Adding or changing an algorithm:** follow the "Algorithm track" checklist in ROADMAP.md.
 - **Every phase ends with a runnable demo.** Examples and demos must run from a clean clone with no cloud accounts or secrets. Docker emulators are fine.
 - When build or test tooling is added, put the commands in the **Commands** section below. That section is the one place where this file holds facts directly.

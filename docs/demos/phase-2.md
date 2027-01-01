@@ -30,10 +30,10 @@ cargo install --locked afterq-cli           # the released CLI from crates.io, i
 ```
 
 The shell demos below are scripts in the repository. To run them against the installed CLI,
-clone the release they match and set `AFTERQ`:
+clone the release that `afterq --version` names and set `AFTERQ`:
 
 ```sh
-git clone --branch v0.1.0 https://github.com/samkerrcode/afterq && cd afterq
+git clone --branch vX.Y.Z https://github.com/samkerrcode/afterq && cd afterq   # your version
 export AFTERQ="$(command -v afterq)"
 ```
 
