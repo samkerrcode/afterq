@@ -351,11 +351,6 @@ commits, pushes, tags or publishes.
    - In an empty directory, `cargo install --locked afterq-cli@X.Y.Z` installs a working
      `afterq`, and `afterq --version` reports X.Y.Z.
    - A new project with `cargo add afterq@X.Y.Z` builds the README example.
-9. **Only after the first release through the `crates.io` environment**
-   ([#96](https://github.com/samkerrcode/afterq/issues/96)): once the workflow has published all
-   four crates, remove the Trusted Publisher that names the environment `release` from each
-   crate, then delete that environment in the repository settings. Tick the item in ROADMAP.md,
-   delete this step and close #96.
 
 ## The release preflight
 
@@ -420,10 +415,10 @@ wait and `main` holds changes that aren't ready to release (or that need a minor
    `cargo --locked xtask release prepare X.Y.Z+1` on the branch.
 
    A tag runs the release workflow of its own commit. Up to `v0.2.0` that workflow names the
-   publishing environment `release`, which `crates.io` replaces, so on a branch from one of those
+   publishing environment `release`, which `crates.io` replaced, so on a branch from one of those
    tags also change the `publish` job in `.github/workflows/release.yml` to
-   `environment: crates.io`. Otherwise crates.io refuses the token once the old Trusted
-   Publishers are gone ([#96](https://github.com/samkerrcode/afterq/issues/96)).
+   `environment: crates.io`. Otherwise crates.io refuses the token, because its Trusted
+   Publishers name only `crates.io` ([#96](https://github.com/samkerrcode/afterq/issues/96)).
 3. Commit and check as in [Steps](#steps) 3. CI runs the release preflight only on `release/` PRs, so
    run `cargo --locked xtask release check X.Y.Z+1` yourself; the tag run repeats it. Push
    the hotfix branch, then tag its last commit and push the tag as in step 5 (from the
