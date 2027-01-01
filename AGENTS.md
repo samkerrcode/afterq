@@ -50,6 +50,7 @@ cargo build --workspace                       # default backend: rustcrypto
 cargo test --workspace                        # unit, integration, doc and KAT tests
 cargo test -p afterq-core registry::tests::grease_values   # one test: -p <crate> <path filter>
 cargo test -p afterq-kat --test kat           # one integration-test file
+cargo test --workspace --target i686-unknown-linux-gnu     # as 32-bit code: x86-64 Linux with gcc-multilib
 cargo fmt --all                               # CI runs `cargo fmt --all --check`
 cargo clippy --workspace --all-targets -- -D warnings
 cargo deny check                              # advisories, licenses, sources (deny.toml)
@@ -69,7 +70,7 @@ cargo deny check                              # advisories, licenses, sources (d
 | `cargo xtask features` | Checks that no backend, or two backends, fails to build |
 | `cargo xtask targets` | `no_std` build for `thumbv7em-none-eabihf`, WASM build for `wasm32-unknown-unknown` |
 | `cargo xtask python` | Builds the Python package (`crates/afterq-py`) and checks the installed wheel: its metadata, licenses, format, clippy and cargo-deny, then the tests, the notebook and the type hints. Needs Python 3.11 or later (`AFTERQ_PYTHON` selects one) and, for the pinned maturin and mypy, network access |
-| `cargo xtask ci [--strict]` | Everything CI runs; missing targets/toolchains/tools are skipped unless `--strict` |
+| `cargo xtask ci [--strict]` | Everything CI runs; missing targets/toolchains/tools are skipped unless `--strict`. The 32-bit tests (`i686-unknown-linux-gnu`) run only on x86-64 Linux; on other hosts they are skipped with a notice, even with `--strict` |
 | `cargo --locked xtask release prepare X.Y.Z [--dry-run] [--date YYYY-MM-DD]` | Writes a release PR's metadata and nothing else: workspace version and `=` pins (`Cargo.toml`), the workspace entries of `Cargo.lock` (checked byte for byte), the `[Unreleased]` notes moved to `[X.Y.Z]` with its links (`CHANGELOG.md`), the README's demo download, the records of newly shipped golden vectors (`compat/released-artifacts.txt`). Refuses a version that is not the next patch, minor or major, and a patch with a `**Breaking:**` entry (or a near-miss spelling); `--dry-run` writes nothing; running it again changes nothing. It transforms; `release check` validates |
 | `cargo --locked xtask release check X.Y.Z` | Release preflight (CI runs it on `release/X.Y.Z` PRs, the release workflow on the tag): versions, pins, lockfile, CHANGELOG section and links, README, released golden vectors, then a locked publish dry run of the four crates and their packaged README and license files. `--locked` stops cargo from refreshing a stale `Cargo.lock` before it is checked |
 

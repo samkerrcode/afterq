@@ -580,7 +580,7 @@ Phase 7 waited behind the keyring, the stores and COSE, but a binding for `seal`
 
 **0.2.1 (patch): maintenance and supply chain.** Planned 2026-12-30, in its own milestone. It breaks no caller and changes no wire format. It does not hold up Phase 3A or the WASM adapter: an item that stalls moves to a later release. The `getrandom` update ([#83](https://github.com/samkerrcode/afterq/issues/83)) was moved out on 2026-12-31: it waits for 0.4.5 ([watch list](docs/STANDARDS.md#watch-list-and-triggers)).
 
-- [ ] Run the tests on a 32-bit target in CI ([#87](https://github.com/samkerrcode/afterq/issues/87)). Today 32-bit code is only built. Early, so that a bug it finds can be fixed in this release. Moved here from the WASM milestone, because it does not depend on the rest of it.
+- [x] Run the tests on a 32-bit target in CI ([#87](https://github.com/samkerrcode/afterq/issues/87)). Done 2026-12-31: the job `test (32-bit Linux)` runs the whole suite on `i686-unknown-linux-gnu`. It found no bug in the published crates; one test and the fuzzer's header walker assumed a 64-bit `usize`. Moved here from the WASM milestone, because it does not depend on the rest of it.
 - [ ] CLI messages tell apart file names that are not valid Unicode ([#80](https://github.com/samkerrcode/afterq/issues/80)).
 - [ ] Decide how a package records its Git commit, and refuse a release from a folder with uncommitted files ([#94](https://github.com/samkerrcode/afterq/issues/94)).
 - [ ] Rename the crates.io publishing environment from `release` to `crates-io` ([#96](https://github.com/samkerrcode/afterq/issues/96)). The new environment and Trusted Publishers come before the release; the old ones are removed after it.

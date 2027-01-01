@@ -30,6 +30,8 @@ use std::process::{Command, ExitCode, Stdio};
 const MSRV: &str = "1.88.0";
 const NO_STD_TARGET: &str = "thumbv7em-none-eabihf";
 const WASM_TARGET: &str = "wasm32-unknown-unknown";
+/// The 32-bit target whose tests run, not only build. Also the `test-32bit` job in ci.yml.
+const TEST_32BIT_TARGET: &str = "i686-unknown-linux-gnu";
 /// `getrandom` needs an entropy source on targets without an operating system. Building a
 /// library does not link, so selecting the custom backend is enough to prove it compiles.
 const CUSTOM_RNG_FLAGS: &str = "--cfg getrandom_backend=\"custom\"";
@@ -405,6 +407,29 @@ fn features() -> Result<(), String> {
     )
 }
 
+/// Runs the workspace's tests as 32-bit code. Only x86-64 Linux can: elsewhere this prints a
+/// notice, and CI covers it. Returns the target if it could run here but is not installed.
+fn tests_32bit() -> Result<Option<String>, String> {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        println!("\n==> 32-bit tests skipped: they need x86-64 Linux (CI runs them)");
+        return Ok(None);
+    }
+    if !has_target(TEST_32BIT_TARGET) {
+        return Ok(Some(format!("target {TEST_32BIT_TARGET}")));
+    }
+    run(
+        "tests on a 32-bit target (linking needs a 32-bit C library: gcc-multilib on Debian and Ubuntu)",
+        cargo().args([
+            "test",
+            "--workspace",
+            "--locked",
+            "--target",
+            TEST_32BIT_TARGET,
+        ]),
+    )?;
+    Ok(None)
+}
+
 /// Builds for a bare-metal target and for WASM. Returns the targets that are not installed.
 fn targets(strict: bool) -> Result<Vec<String>, String> {
     let mut missing = Vec::new();
@@ -491,6 +516,7 @@ fn ci(strict: bool) -> Result<(), String> {
     features()?;
 
     let mut skipped = targets(strict)?;
+    skipped.extend(tests_32bit()?);
     if !release_tags {
         skipped.push("checks against the release tags (git fetch --tags)".into());
     }

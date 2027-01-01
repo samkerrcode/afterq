@@ -7,7 +7,7 @@
 # Jobs:
 #   changes   decides whether the change is docs-only, and whether it can affect the Python
 #             package (see the job)
-#   lint, test, msrv, kat, fuzz, backends, deny, compat
+#   lint, test, test-32bit, msrv, kat, fuzz, backends, deny, compat
 #             the checks; all skipped for a docs-only change, otherwise all run
 #   compat    released golden vectors against the release tags, and the public API against the
 #             last release (docs/RELEASING.md › Compatibility checks in CI); skipped likewise
@@ -231,6 +231,29 @@ jobs:
         run: rustup toolchain install
       - run: cargo test --workspace --locked
 
+  # Lengths, chunk counters and limits with a 32-bit `usize`. The `backends` job only builds
+  # its 32-bit targets; this one runs every test. The runner's 64-bit kernel runs i686 code,
+  # and linking it needs the 32-bit C library. The target is also in xtask/src/main.rs.
+  test-32bit:
+    name: test (32-bit Linux)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the 32-bit C library
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends gcc-multilib
+      - name: Install the pinned toolchain and target
+        run: |
+          rustup toolchain install
+          rustup target add i686-unknown-linux-gnu
+      - run: cargo test --workspace --locked --target i686-unknown-linux-gnu
+
   msrv:
     name: test (MSRV 1.88)
     needs: changes
@@ -389,7 +412,7 @@ jobs:
   result:
     name: CI result
     if: ${{ always() }}
-    needs: [changes, lint, test, msrv, kat, fuzz, backends, deny, compat, release, python]
+    needs: [changes, lint, test, test-32bit, msrv, kat, fuzz, backends, deny, compat, release, python]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
