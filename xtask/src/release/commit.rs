@@ -15,19 +15,43 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 /// The files in a package that Cargo writes itself. `Cargo.toml` is the normalized manifest;
-/// the crate's own is packaged as [`ORIGINAL_MANIFEST`] and is compared.
+/// the crate's own is packaged as [`ORIGINAL_MANIFEST`] and is compared. Cargo writes the last
+/// one only in a repository it can open.
 const GENERATED: &[&str] = &["Cargo.toml", "Cargo.lock", ".cargo_vcs_info.json"];
 const ORIGINAL_MANIFEST: &str = "Cargo.toml.orig";
 
+/// Runs git on `repository`, whatever repository the caller's environment names.
 fn git(repository: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let mut command = Command::new("git");
+    command.current_dir(repository).args(args);
+    for variable in repository_variables()? {
+        command.env_remove(variable);
+    }
+    output(&mut command, args)
+}
+
+/// The variables that tie git to one repository, such as `GIT_DIR`. Git sets some of them for
+/// hooks, and they take precedence over the working directory: the commands here, and the
+/// commits that the tests make, would go to that repository. The list is git's own.
+fn repository_variables() -> Result<&'static [String], String> {
+    static VARIABLES: OnceLock<Result<Vec<String>, String>> = OnceLock::new();
+    VARIABLES
+        .get_or_init(|| {
+            let args = ["rev-parse", "--local-env-vars"];
+            let names = output(Command::new("git").args(args), &args)?;
+            let names = String::from_utf8_lossy(&names);
+            Ok(names.lines().map(str::to_owned).collect())
+        })
+        .as_deref()
+        .map_err(Clone::clone)
+}
+
+fn output(command: &mut Command, args: &[&str]) -> Result<Vec<u8>, String> {
     let failed = |reason: String| format!("git {}: {reason}", args.join(" "));
-    let output = Command::new("git")
-        .current_dir(repository)
-        .args(args)
-        .output()
-        .map_err(|e| failed(e.to_string()))?;
+    let output = command.output().map_err(|e| failed(e.to_string()))?;
     if output.status.success() {
         Ok(output.stdout)
     } else {
@@ -304,6 +328,34 @@ mod tests {
         for (problem, part) in problems.iter().zip(expected) {
             assert!(problem.contains(part), "{problem}");
         }
+    }
+
+    /// Runs another test as a git hook would, with variables that name a different repository.
+    #[test]
+    fn the_callers_repository_is_left_alone() {
+        let f = Fixture::new("caller");
+        let config = f.repo().join(".git/config");
+        let before = (
+            Commit::head(&f.repo()).unwrap().id,
+            fs::read(&config).unwrap(),
+        );
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--format=pretty", "--color=never"])
+            .arg("release::commit::tests::uncommitted_and_untracked_files_are_found")
+            .env("GIT_DIR", f.repo().join(".git"))
+            .env("GIT_WORK_TREE", f.repo())
+            .env("GIT_INDEX_FILE", f.repo().join(".git/index"))
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        assert!(child.status.success(), "{stdout}");
+        assert!(stdout.contains("1 passed"), "{stdout}");
+        let after = (
+            Commit::head(&f.repo()).unwrap().id,
+            fs::read(&config).unwrap(),
+        );
+        assert_eq!(before, after);
+        assert_eq!(uncommitted(&f.repo()).unwrap(), Vec::<String>::new());
     }
 
     #[test]

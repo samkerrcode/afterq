@@ -1487,6 +1487,8 @@ fn report(stage: &str, problems: &[String]) -> Result<(), String> {
 fn check(target: Version) -> Result<(), String> {
     let root = root();
     println!("==> release check {target}");
+    // Before anything else, so that one commit is checked even if `HEAD` moves meanwhile.
+    let commit = commit::Commit::head(&root)?;
     let uncommitted: Vec<String> = commit::uncommitted(&root)
         .map_err(|e| format!("could not tell whether everything is committed: {e}"))?
         .iter()
@@ -1588,7 +1590,6 @@ fn check(target: Version) -> Result<(), String> {
         check_package_files(package, &unpacked(&package.name), &mut problems);
     }
     let documents = report("packaged README and license files", &problems);
-    let commit = commit::Commit::head(&root)?;
     let mut problems = Vec::new();
     for package in &published {
         problems.extend(commit.check_package(

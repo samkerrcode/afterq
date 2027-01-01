@@ -218,7 +218,8 @@ them, and compares every packaged file with the commit. Keep those checks when C
 format: they don't depend on it.
 
 To check a published package, compare its files with the tag. Only `Cargo.toml` and `Cargo.lock`
-are written by Cargo; the crate's own manifest is in the package as `Cargo.toml.orig`.
+are written by Cargo, and `.cargo_vcs_info.json` once Cargo supports the format; the crate's own
+manifest is in the package as `Cargo.toml.orig`.
 
 ## One-time setup
 
@@ -373,9 +374,9 @@ the tag. It reads; it changes nothing outside `target/`. It checks that:
 - the four crates pass a locked `cargo publish --dry-run`, which packages each crate and
   builds it from its packaged sources as crates.io will; the packaged README and license
   files are then compared with the repository's;
-- every packaged file is byte for byte the commit's, except the `Cargo.toml` and `Cargo.lock` that
-  Cargo writes. This finds ignored files too, which Cargo packages here
-  ([why](#which-commit-a-package-was-built-from)).
+- every packaged file is byte for byte the commit's, except those that Cargo writes: `Cargo.toml`,
+  `Cargo.lock` and, once it supports this repository's format, `.cargo_vcs_info.json`. This finds
+  ignored files too, which Cargo packages here ([why](#which-commit-a-package-was-built-from)).
 
 It does not replace the compatibility review, and it cannot tell whether the tag will be on
 `main`: the release workflow checks that separately.
