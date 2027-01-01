@@ -1,0 +1,63 @@
+# OpenSSF Scorecard: rates how this repository is run (token permissions, pinned actions, branch
+# rules, known vulnerabilities in dependencies), for the Rust crates and the Python package
+# together. It reviews neither the code nor the cryptography. It is not part of `CI result` and
+# doesn't run on pull requests, so a score never blocks a merge.
+#
+# The result is public: https://scorecard.dev/viewer/?uri=github.com/samkerrcode/afterq, with a
+# permanent entry in Sigstore's public log.
+#
+# The publishing API rejects a result if this workflow breaks its rules
+# (https://github.com/ossf/scorecard-action#workflow-restrictions). In short:
+#   workflow   no top-level `env` or `defaults`, no write permissions at the top level, and
+#              `id-token: write` in no other job
+#   this job   an Ubuntu hosted runner; no `env`, `defaults`, `container` or `services`; no `run`
+#              steps, and only the actions on the API's list (the three below are)
+
+name: Scorecard
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "41 6 * * 1"
+
+permissions: {}
+# Without this, a push to main may write to the Actions cache, from which CI restores a program
+# that it runs (cargo-semver-checks). actionlint 1.7.12 and older don't know the key yet
+# (https://github.com/rhysd/actionlint/issues/762).
+cache-mode: none
+
+jobs:
+  analysis:
+    name: Scorecard analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # Signs the published result. Neither crates.io nor PyPI trusts this workflow, so the token
+      # can't publish a package.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The commit pins the action's definition, but that names its container image by tag, which
+      # could be moved (https://github.com/ossf/scorecard-action/issues/1676). Accepted, because
+      # this job can only read a public repository and sign its own result.
+      # `file_mode` stays at its default, `archive`: `git` refuses this repository's SHA-256
+      # commits.
+      - uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: results.json
+          results_format: json
+          publish_results: true
+          # Without this, a rejected result is only a warning. A network error or an outage of the
+          # API still is, so a green run doesn't prove that the result was published: the job
+          # summary says whether it was.
+          fail_on_publish_error: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: scorecard
+          path: results.json
+          retention-days: 5
