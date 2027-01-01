@@ -7,7 +7,7 @@ Everything here is **experimental and unaudited**.
 
 ## [Unreleased]
 
-## [0.2.1] - 2027-01-01
+## [0.2.1] - 2026-12-31
 
 ### Fixed
 
