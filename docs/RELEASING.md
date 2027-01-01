@@ -208,9 +208,11 @@ Do these in this order, so the workflow can never publish without an approval.
 
 1. **The `crates.io` environment** (repository Settings → Environments → New environment,
    named `crates.io`): add the maintainers as **required reviewers** (with one maintainer,
-   leave "Prevent self-review" off, or nobody can approve), and under deployment branches and
-   tags allow only tags matching `v*`. GitHub creates a missing environment
-   without protection the first time a job names it, so create this one first.
+   leave "Prevent self-review" off, or nobody can approve), turn off "Allow administrators to
+   bypass configured protection rules", so that an administrator can't skip the approval
+   either, and under deployment branches and tags allow only tags matching `v*`. GitHub
+   creates a missing environment without protection the first time a job names it, so create
+   this one first.
 2. **A tag ruleset** (Settings → Rules → Rulesets → New tag ruleset): target tags matching
    `v*`, restrict creations, updates and deletions, and allow only the maintainers to bypass.
    Only a maintainer can then start a release, and a pushed tag can't be moved.
@@ -333,6 +335,11 @@ commits, pushes, tags or publishes.
    - In an empty directory, `cargo install --locked afterq-cli@X.Y.Z` installs a working
      `afterq`, and `afterq --version` reports X.Y.Z.
    - A new project with `cargo add afterq@X.Y.Z` builds the README example.
+9. **Only after the first release through the `crates.io` environment**
+   ([#96](https://github.com/samkerrcode/afterq/issues/96)): once the workflow has published all
+   four crates, remove the Trusted Publisher that names the environment `release` from each
+   crate, then delete that environment in the repository settings. Tick the item in ROADMAP.md,
+   delete this step and close #96.
 
 ## The release preflight
 
@@ -477,7 +484,8 @@ approval.
    needs another one.
 2. **The `pypi` environment** (repository Settings → Environments → New environment, named `pypi`):
    the maintainers as **required reviewers** ("Prevent self-review" stays off while there is only
-   one), and under deployment branches and tags only tags matching `py-v*`.
+   one), "Allow administrators to bypass configured protection rules" off, and under deployment
+   branches and tags only tags matching `py-v*`.
 3. **A tag ruleset** (Settings → Rules → Rulesets → New tag ruleset) for tags matching `py-v*`, with
    the same rules and bypass as the one for `v*`.
 4. **The Trusted Publisher on PyPI.** The project doesn't exist before its first release, so add a

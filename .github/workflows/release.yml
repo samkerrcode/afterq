@@ -154,8 +154,8 @@ jobs:
     needs: [ci, verify, draft]
     runs-on: ubuntu-latest
     # Required reviewers on this environment make the job wait for a maintainer's approval.
-    # The crates.io Trusted Publishing configuration names it, so no other job can publish:
-    # renaming it here or there breaks publishing until both agree. GitHub creates a missing
+    # crates.io Trusted Publishing accepts only this workflow file with this environment, so
+    # renaming either here or there breaks publishing until both agree. GitHub creates a missing
     # environment without protection, so a new one is set up before this line names it.
     environment: crates.io
     # Starts after the approval: waiting for it does not count. The index lookup alone can
