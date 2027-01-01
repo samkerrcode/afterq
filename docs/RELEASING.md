@@ -568,12 +568,25 @@ No API token is needed or stored at any point.
    "Python afterq X.Y.Z"`, `git push origin py-vX.Y.Z`.
 4. The workflow checks that the tag is on `main` or a `hotfix/` branch, and builds and tests every
    file again. The job "files to publish" checks the metadata and the contents of each file, and the
-   run's summary page lists them with their SHA-256. Look at that list, then approve the `pypi`
+   run's summary page lists them with their SHA-256. Then the workflow creates a **draft** GitHub
+   release, as for the crates. Look at the list and the draft, then approve the `pypi`
    environment. The publish job runs no code from the repository: it compares the files with those
    checksums and uploads them, each with a provenance attestation.
 5. In a new environment, `pip install afterq==X.Y.Z`, then run the
    [notebook](demos/phase-7a.md). Look at the project page: the warning comes first, the links
    work, and each file shows its provenance.
+6. Only then, rewrite the draft's notes as for the crates ([Steps](#steps), step 7). Say which Rust
+   release the package wraps, and link to files at `blob/py-vX.Y.Z/...`. The py-v0.2.0 release is
+   the model. Then publish it:
+
+   ```sh
+   gh release edit py-vX.Y.Z --draft=false --latest=false
+   ```
+
+   On the web page, clear **Set as the latest release** instead: "Latest" stays with the Rust
+   release. Immutable releases are enabled in this repository, so publishing locks the tag for good,
+   even against the ruleset's bypass. The notes can still be edited. Check that the release shows
+   as immutable, and that `gh release list` still marks the Rust release as Latest.
 
 Never upload a wheel built on your own machine: it has local paths in it, no attestation, and has
 not been through the tests on the other platforms. A hotfix works as for the crates, from a branch
@@ -581,8 +594,12 @@ not been through the tests on the other platforms. A hotfix works as for the cra
 
 ### If a Python release goes wrong
 
-- **Before the publish job:** nothing is on PyPI. Delete the tag (this needs the ruleset's bypass),
-  fix the cause through a PR, and tag again.
+- **Before the publish job:** nothing is on PyPI. Delete the draft, if there is one, and the tag
+  (`gh release delete py-vX.Y.Z`; `git push origin :refs/tags/py-vX.Y.Z`; `git tag -d py-vX.Y.Z`;
+  this needs the ruleset's bypass), fix the cause through a PR, and tag again. A draft left behind
+  would be kept by the next run, with its old notes.
+- **The draft can't be created:** the publish job doesn't start. Re-run the failed job. It leaves a
+  release that already exists as it is.
 - **PyPI refuses the publisher** (`invalid-publisher`): nothing was published. Compare PyPI's
   setting with the table above, then re-run the failed job.
 - **The upload stops part-way:** re-run the failed job. PyPI accepts a file it already has if it is

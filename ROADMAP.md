@@ -591,7 +591,7 @@ Phase 7 waited behind the keyring, the stores and COSE, but a binding for `seal`
 **Python 0.2.1 (patch).** Planned 2026-12-30, in its own milestone. It follows Rust 0.2.1 and wraps it. The package's API does not change.
 
 - [ ] Logo and badges in the README, for the PyPI page ([#105](https://github.com/samkerrcode/afterq/issues/105)).
-- [ ] The workflow drafts a GitHub release for each Python release ([#107](https://github.com/samkerrcode/afterq/issues/107)). Publishing it adds notes and locks the tag, as for the crates.
+- [ ] The workflow drafts a GitHub release for each Python release ([#107](https://github.com/samkerrcode/afterq/issues/107)). Publishing it adds notes and locks the tag, as for the crates. The draft job and the steps in RELEASING.md are in place since 2026-12-31; what remains is the first release that goes through them, Python 0.2.1.
 - [ ] Release Python 0.2.1, following [RELEASING.md › Steps of a Python release](docs/RELEASING.md#steps-of-a-python-release).
 
 **WASM adapter (Phase 7B, draft): the first npm package.** Drafted 2026-12-29 from the design review above; nothing in it is decided. It starts after Python 0.2.0 is published and follows the same pattern: decisions first (D7.1-Wasm, D7.2-Wasm), a separate workspace, and a wrapper around the published crate. It is tracked in [#85](https://github.com/samkerrcode/afterq/issues/85), in its own milestone.
