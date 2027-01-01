@@ -7,6 +7,12 @@ is that of the Rust library inside; patch versions are independent. Everything h
 
 ## [Unreleased]
 
+### Changed
+
+- The project page on PyPI starts with the logo and with badges, among them the supported Python
+  versions, the security status ("unaudited") and the repository's OpenSSF Scorecard.
+  ([#105](https://github.com/samkerrcode/afterq/issues/105))
+
 ## [0.2.0] - 2026-12-30
 
 ### Added
