@@ -8,10 +8,10 @@
 #             publish dry run and the packaged README and license files
 # 3. draft    a draft GitHub release with a notes outline and the CHANGELOG section; the
 #             maintainer rewrites the notes and publishes it by hand
-# 4. publish  waits for a maintainer's approval in the `release` environment, then publishes
-#             the crates with crates.io Trusted Publishing: a short-lived token from GitHub's
-#             OIDC identity, so no crates.io API token is stored in the repository. A
-#             re-run skips the crates already on crates.io; a registry lookup that fails
+# 4. publish  waits for a maintainer's approval in the `crates.io` environment, then
+#             publishes the crates with crates.io Trusted Publishing: a short-lived token
+#             from GitHub's OIDC identity, so no crates.io API token is stored in the
+#             repository. A re-run skips the crates already on crates.io; a registry lookup that fails
 #             stops the job instead of being taken for "not published"
 #
 # No binaries are attached: the CLI is installed from crates.io (cargo install afterq-cli).
@@ -154,8 +154,10 @@ jobs:
     needs: [ci, verify, draft]
     runs-on: ubuntu-latest
     # Required reviewers on this environment make the job wait for a maintainer's approval.
-    # The crates.io Trusted Publishing configuration names it, so no other job can publish.
-    environment: release
+    # The crates.io Trusted Publishing configuration names it, so no other job can publish:
+    # renaming it here or there breaks publishing until both agree. GitHub creates a missing
+    # environment without protection, so a new one is set up before this line names it.
+    environment: crates.io
     # Starts after the approval: waiting for it does not count. The index lookup alone can
     # take about 17 minutes in the worst case (4 crates x 5 attempts of up to 30 s, plus
     # back-off) and still succeed, so this leaves room to build and publish.

@@ -186,12 +186,11 @@ A release is a pushed tag. Pushing `vX.Y.Z` starts the
    on the release PR.
 3. Creates a **draft** GitHub release with an outline of the notes, the install commands and
    the CHANGELOG section in a comment. Nobody else sees a draft.
-4. Once the draft exists, waits for a maintainer to approve the `release` environment, then
-   publishes the crates
-   that are not yet on crates.io, in order. It looks each crate up in the crates.io index
-   first: the version is there (skipped), the index answers without it (published), or the
-   lookup fails, which is retried a few times and then stops the job. A failed lookup is
-   never taken for "not yet published". It authenticates with crates.io
+4. Once the draft exists, waits for a maintainer to approve the `crates.io` environment,
+   then publishes the crates that are not yet on crates.io, in order. It looks each crate up in
+   the crates.io index first: the version is there (skipped), the index answers without it
+   (published), or the lookup fails, which is retried a few times and then stops the job. A
+   failed lookup is never taken for "not yet published". It authenticates with crates.io
    [Trusted Publishing](https://crates.io/docs/trusted-publishing): GitHub vouches for the
    workflow run and crates.io issues a token that expires after the run, so no crates.io API
    token is stored in the repository.
@@ -207,8 +206,8 @@ afterq-cli`, which builds it from the published sources (decision in
 
 Do these in this order, so the workflow can never publish without an approval.
 
-1. **The `release` environment** (repository Settings → Environments → New environment,
-   named `release`): add the maintainers as **required reviewers** (with one maintainer,
+1. **The `crates.io` environment** (repository Settings → Environments → New environment,
+   named `crates.io`): add the maintainers as **required reviewers** (with one maintainer,
    leave "Prevent self-review" off, or nobody can approve), and under deployment branches and
    tags allow only tags matching `v*`. GitHub creates a missing environment
    without protection the first time a job names it, so create this one first.
@@ -217,7 +216,7 @@ Do these in this order, so the workflow can never publish without an approval.
    Only a maintainer can then start a release, and a pushed tag can't be moved.
 3. **Trusted Publishing on crates.io:** for each of the four crates, in its Settings → Trusted
    Publishing, add a GitHub publisher with repository owner `samkerrcode`, repository
-   `afterq`, workflow `release.yml` and environment `release`.
+   `afterq`, workflow `release.yml` and environment `crates.io`.
 4. Add a second crates.io owner (`cargo owner --add`) so the crates can't be orphaned.
 5. Once a release has gone through the workflow, revoke the API token used for 0.1.0 by hand.
    Keep the steps in [Publishing by hand](#publishing-by-hand) for when the workflow can't be
@@ -314,7 +313,7 @@ commits, pushes, tags or publishes.
    ```
 
 6. Watch the **Release** run in the Actions tab. When CI and the checks pass, it creates the
-   draft release and asks for a review of the `release` environment. Inspect the commit and
+   draft release and asks for a review of the `crates.io` environment. Inspect the commit and
    the draft, then approve it (**Review deployments**) to publish the crates. Cargo
    publishes them in dependency order and waits for each to appear in the index. The tag is
    a real publication, not a test.
@@ -388,6 +387,12 @@ wait and `main` holds changes that aren't ready to release (or that need a minor
 2. Apply only the fix there (cherry-pick it from `main`, or make it on the branch and then on
    `main`) with its notes under `[Unreleased]`, then run
    `cargo --locked xtask release prepare X.Y.Z+1` on the branch.
+
+   A tag runs the release workflow of its own commit. Up to `v0.2.0` that workflow names the
+   publishing environment `release`, which `crates.io` replaces, so on a branch from one of those
+   tags also change the `publish` job in `.github/workflows/release.yml` to
+   `environment: crates.io`. Otherwise crates.io refuses the token once the old Trusted
+   Publishers are gone ([#96](https://github.com/samkerrcode/afterq/issues/96)).
 3. Check as in [Steps](#steps) 3. CI runs the release preflight only on `release/` PRs, so
    run `cargo --locked xtask release check X.Y.Z+1` yourself; the tag run repeats it. Push
    the hotfix branch, then tag its last commit and push the tag as in step 5 (from the
@@ -433,7 +438,7 @@ Only the latest minor series gets patch releases while the project is `0.x`
 - **The publish job gets no crates.io token** (the summary says "No crates.io token"):
   nothing was published. Check each crate's Trusted Publishing configuration
   ([One-time setup](#one-time-setup), step 3: repository, `release.yml`, environment
-  `release`) and re-run the failed jobs.
+  `crates.io`) and re-run the failed jobs.
 - **Publishing fails part-way:** the crates already published can't be taken back. Fix the
   cause (often a crates.io outage or the Trusted Publishing setup) and re-run the failed
   jobs: the publish job skips the crates already on crates.io. If the fix needs a code
